@@ -17,6 +17,9 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
 )
 
+// currentSnapshotVersion is the latest snapshot format version.
+const currentSnapshotVersion uint8 = 2
+
 // ConfigApplier is the interface for applying config changes from Raft.
 type ConfigApplier interface {
 	ApplyFromRaft(section string, data map[string]string) error
@@ -355,8 +358,7 @@ func (sm *ObaDBStateMachine) Snapshot() ([]byte, error) {
 
 	var buf bytes.Buffer
 
-	// Snapshot version (for backward compatibility)
-	binary.Write(&buf, binary.LittleEndian, uint8(2)) // Version 2 includes config/ACL
+	binary.Write(&buf, binary.LittleEndian, currentSnapshotVersion)
 
 	// Snapshot main database
 	mainData, err := sm.snapshotEngine(sm.mainEngine)
@@ -451,10 +453,12 @@ func (sm *ObaDBStateMachine) Restore(data []byte) error {
 
 	reader := bytes.NewReader(data)
 
-	// Check snapshot version
 	var version uint8
 	if err := binary.Read(reader, binary.LittleEndian, &version); err != nil {
-		// Old format without version, reset reader and use version 1
+		reader = bytes.NewReader(data)
+		version = 1
+	}
+	if version == 0 || version > currentSnapshotVersion {
 		reader = bytes.NewReader(data)
 		version = 1
 	}
@@ -553,14 +557,21 @@ func (sm *ObaDBStateMachine) restoreEngine(engine storage.StorageEngine, data []
 	iter.Close()
 	engine.Rollback(tx)
 
-	// Delete existing entries (in reverse order to handle children first)
-	for i := len(existingDNs) - 1; i >= 0; i-- {
-		tx, err := engine.Begin()
+	// Delete existing entries in a single transaction (reverse order for children first)
+	if len(existingDNs) > 0 {
+		deleteTx, err := engine.Begin()
 		if err != nil {
-			continue
+			return fmt.Errorf("failed to begin delete transaction: %w", err)
 		}
-		engine.Delete(tx, existingDNs[i])
-		engine.Commit(tx)
+		for i := len(existingDNs) - 1; i >= 0; i-- {
+			if err := engine.Delete(deleteTx, existingDNs[i]); err != nil {
+				engine.Rollback(deleteTx)
+				return fmt.Errorf("failed to delete entry %s: %w", existingDNs[i], err)
+			}
+		}
+		if err := engine.Commit(deleteTx); err != nil {
+			return fmt.Errorf("failed to commit deletions: %w", err)
+		}
 	}
 
 	// Read and apply each entry from snapshot

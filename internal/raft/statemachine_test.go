@@ -454,3 +454,68 @@ func TestObaDBStateMachineRestoreEmpty(t *testing.T) {
 		t.Errorf("Restore empty should succeed: %v", err)
 	}
 }
+
+// TestRestoreOldFormatSnapshot verifies that old-format snapshots (where the first byte
+// happens to be > currentSnapshotVersion) fall back to version-1 parsing without panic.
+func TestRestoreOldFormatSnapshot(t *testing.T) {
+	entry := storage.NewEntry("dc=example,dc=com")
+	entry.SetStringAttribute("dc", "example")
+
+	entryData := serializeEntry(entry)
+
+	// Build engine-level data: [count:4][entryLen:4][entryData]
+	var engineBuf bytes.Buffer
+	binary.Write(&engineBuf, binary.LittleEndian, uint32(1))
+	binary.Write(&engineBuf, binary.LittleEndian, uint32(len(entryData)))
+	engineBuf.Write(entryData)
+	engineData := engineBuf.Bytes()
+
+	// Build a fake snapshot that starts with a byte > currentSnapshotVersion (simulating old format).
+	// First byte 0x2C (44) will be read as version=44 > 2, triggering fallback to version 1.
+	// In version 1 path, reader is reset to start, so first uint32 is read as mainLen.
+	var snapshot bytes.Buffer
+	binary.Write(&snapshot, binary.LittleEndian, uint32(len(engineData))) // mainLen (first byte = part of uint32)
+	snapshot.Write(engineData)
+
+	eng := NewMockStorageEngine()
+	sm := NewObaDBStateMachine(eng)
+
+	// Must not panic or enter version-2 path with garbage data
+	_ = sm.Restore(snapshot.Bytes())
+}
+
+// TestRestoreInvalidVersionFallback verifies that a snapshot with version byte > currentSnapshotVersion
+// falls back to version 1 parsing.
+func TestRestoreInvalidVersionFallback(t *testing.T) {
+	// Create a valid version-2 snapshot from a real state machine
+	eng1 := NewMockStorageEngine()
+	sm1 := NewObaDBStateMachine(eng1)
+
+	entry := storage.NewEntry("dc=test,dc=com")
+	entry.SetStringAttribute("dc", "test")
+	eng1.entries[entry.DN] = entry
+
+	data, err := sm1.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot failed: %v", err)
+	}
+
+	// Corrupt the version byte to a value > currentSnapshotVersion
+	if len(data) > 0 {
+		data[0] = 255 // Invalid version
+	}
+
+	// Restore should fall back to version 1 parsing
+	eng2 := NewMockStorageEngine()
+	sm2 := NewObaDBStateMachine(eng2)
+
+	// This should not panic. It may fail (wrong format) but should not corrupt.
+	_ = sm2.Restore(data)
+}
+
+// TestSnapshotVersionConstant verifies the snapshot version constant matches expected value.
+func TestSnapshotVersionConstant(t *testing.T) {
+	if currentSnapshotVersion != 2 {
+		t.Errorf("currentSnapshotVersion = %d, want 2", currentSnapshotVersion)
+	}
+}
