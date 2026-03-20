@@ -409,6 +409,56 @@ func TestGenerateSaltSecure(t *testing.T) {
 			}
 		})
 	}
+
+	// Verify that two calls produce different salts (randomness check)
+	salt1, err := GenerateSaltSecure(16)
+	if err != nil {
+		t.Fatalf("GenerateSaltSecure() error = %v", err)
+	}
+	salt2, err := GenerateSaltSecure(16)
+	if err != nil {
+		t.Fatalf("GenerateSaltSecure() error = %v", err)
+	}
+	match := true
+	for i := range salt1 {
+		if salt1[i] != salt2[i] {
+			match = false
+			break
+		}
+	}
+	if match {
+		t.Error("GenerateSaltSecure() produced identical salts on two calls, expected random output")
+	}
+}
+
+// TestSSHA256UniqueSalts verifies that hashing the same password twice produces different hashes.
+func TestSSHA256UniqueSalts(t *testing.T) {
+	hash1, err := HashPassword("samepassword", SchemeSSHA256)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+	hash2, err := HashPassword("samepassword", SchemeSSHA256)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+	if hash1 == hash2 {
+		t.Error("HashPassword(SSHA256) produced identical hashes for same password, salt is not random")
+	}
+}
+
+// TestSSHA512UniqueSalts verifies that hashing the same password twice produces different hashes.
+func TestSSHA512UniqueSalts(t *testing.T) {
+	hash1, err := HashPassword("samepassword", SchemeSSHA512)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+	hash2, err := HashPassword("samepassword", SchemeSSHA512)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+	if hash1 == hash2 {
+		t.Error("HashPassword(SSHA512) produced identical hashes for same password, salt is not random")
+	}
 }
 
 // TestPasswordAttribute tests the password attribute constant.

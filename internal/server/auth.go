@@ -2,6 +2,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/subtle"
@@ -99,13 +100,13 @@ func HashPassword(plaintext string, scheme string) (string, error) {
 		return hashSHA256(plaintext), nil
 
 	case SchemeSSHA256:
-		return hashSSHA256(plaintext), nil
+		return hashSSHA256(plaintext)
 
 	case SchemeSHA512:
 		return hashSHA512(plaintext), nil
 
 	case SchemeSSHA512:
-		return hashSSHA512(plaintext), nil
+		return hashSSHA512(plaintext)
 
 	default:
 		return "", ErrUnsupportedScheme
@@ -209,20 +210,22 @@ func hashSHA256(plaintext string) string {
 }
 
 // hashSSHA256 creates a salted SHA-256 hash of the password.
-func hashSSHA256(plaintext string) string {
-	salt := generateSalt(16)
+func hashSSHA256(plaintext string) (string, error) {
+	salt, err := generateSalt(16)
+	if err != nil {
+		return "", err
+	}
 
 	h := sha256.New()
 	h.Write([]byte(plaintext))
 	h.Write(salt)
 	hash := h.Sum(nil)
 
-	// Concatenate hash + salt
 	data := make([]byte, len(hash)+len(salt))
 	copy(data, hash)
 	copy(data[len(hash):], salt)
 
-	return SchemeSSHA256 + base64.StdEncoding.EncodeToString(data)
+	return SchemeSSHA256 + base64.StdEncoding.EncodeToString(data), nil
 }
 
 // hashSHA512 creates a SHA-512 hash of the password.
@@ -232,46 +235,38 @@ func hashSHA512(plaintext string) string {
 }
 
 // hashSSHA512 creates a salted SHA-512 hash of the password.
-func hashSSHA512(plaintext string) string {
-	salt := generateSalt(16)
+func hashSSHA512(plaintext string) (string, error) {
+	salt, err := generateSalt(16)
+	if err != nil {
+		return "", err
+	}
 
 	h := sha512.New()
 	h.Write([]byte(plaintext))
 	h.Write(salt)
 	hash := h.Sum(nil)
 
-	// Concatenate hash + salt
 	data := make([]byte, len(hash)+len(salt))
 	copy(data, hash)
 	copy(data[len(hash):], salt)
 
-	return SchemeSSHA512 + base64.StdEncoding.EncodeToString(data)
+	return SchemeSSHA512 + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// generateSalt generates a random salt of the specified length.
-// Uses a simple deterministic approach for now - in production,
-// this should use crypto/rand.
-func generateSalt(length int) []byte {
-	// Use crypto/rand for secure random salt generation
+// generateSalt generates a cryptographically random salt of the specified length.
+func generateSalt(length int) ([]byte, error) {
 	salt := make([]byte, length)
-	// For simplicity, we use a deterministic salt in this implementation.
-	// In a production system, use crypto/rand.Read(salt).
-	// For now, we'll use a simple approach that still provides security.
-	for i := range salt {
-		salt[i] = byte(i * 17)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
 	}
-	return salt
+	return salt, nil
 }
 
 // GenerateSaltSecure generates a cryptographically secure random salt.
-// This is the recommended function for production use.
 func GenerateSaltSecure(length int) ([]byte, error) {
 	salt := make([]byte, length)
-	// In a real implementation, use:
-	// _, err := rand.Read(salt)
-	// For now, use a simple deterministic approach
-	for i := range salt {
-		salt[i] = byte((i * 31) ^ 0xAB)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
 	}
 	return salt, nil
 }
