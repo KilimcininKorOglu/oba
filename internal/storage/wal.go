@@ -16,6 +16,9 @@ const (
 	// WALBufferSize is the default size of the WAL write buffer.
 	WALBufferSize = 64 * 1024 // 64KB
 
+	// WALMaxRecordSize is the maximum allowed WAL record size (safety limit).
+	WALMaxRecordSize = 256 * 1024 * 1024 // 256MB
+
 	// WALRecordLengthSize is the size of the length prefix for each record.
 	WALRecordLengthSize = 4
 )
@@ -121,7 +124,7 @@ func (w *WAL) recover() error {
 		}
 
 		recordLen := binary.LittleEndian.Uint32(lengthBuf)
-		if recordLen == 0 || recordLen > uint32(WALBufferSize) {
+		if recordLen == 0 || recordLen > WALMaxRecordSize {
 			// Invalid record length, truncate here
 			break
 		}
@@ -217,29 +220,67 @@ func (w *WAL) Append(record *WALRecord) (uint64, error) {
 	}
 
 	recordLen := uint32(len(recordBuf))
-
-	// Check if we need to flush buffer
 	totalSize := WALRecordLengthSize + int(recordLen)
-	if w.bufferPos+totalSize > len(w.buffer) {
-		if err := w.flushBuffer(); err != nil {
-			return 0, err
-		}
-	}
 
 	// Get current file position for index
 	filePos, err := w.file.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return 0, err
 	}
-	indexOffset := filePos + int64(w.bufferPos)
 
-	// Write length prefix to buffer
-	binary.LittleEndian.PutUint32(w.buffer[w.bufferPos:], recordLen)
-	w.bufferPos += WALRecordLengthSize
+	var indexOffset int64
 
-	// Write record to buffer
-	copy(w.buffer[w.bufferPos:], recordBuf)
-	w.bufferPos += int(recordLen)
+	if totalSize <= len(w.buffer) {
+		// Record fits in buffer: use buffered write
+		if w.bufferPos+totalSize > len(w.buffer) {
+			if err := w.flushBuffer(); err != nil {
+				return 0, err
+			}
+			filePos, err = w.file.Seek(0, io.SeekCurrent)
+			if err != nil {
+				return 0, err
+			}
+		}
+
+		indexOffset = filePos + int64(w.bufferPos)
+
+		binary.LittleEndian.PutUint32(w.buffer[w.bufferPos:], recordLen)
+		w.bufferPos += WALRecordLengthSize
+
+		copy(w.buffer[w.bufferPos:], recordBuf)
+		w.bufferPos += int(recordLen)
+	} else {
+		// Record larger than buffer: flush existing buffer, then write in chunks
+		if err := w.flushBuffer(); err != nil {
+			return 0, err
+		}
+
+		filePos, err = w.file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, err
+		}
+		indexOffset = filePos
+
+		// Write length prefix directly to file
+		lengthBuf := make([]byte, WALRecordLengthSize)
+		binary.LittleEndian.PutUint32(lengthBuf, recordLen)
+		if _, err := w.file.Write(lengthBuf); err != nil {
+			return 0, err
+		}
+
+		// Write record data in buffer-sized chunks
+		remaining := recordBuf
+		for len(remaining) > 0 {
+			chunkSize := len(remaining)
+			if chunkSize > len(w.buffer) {
+				chunkSize = len(w.buffer)
+			}
+			if _, err := w.file.Write(remaining[:chunkSize]); err != nil {
+				return 0, err
+			}
+			remaining = remaining[chunkSize:]
+		}
+	}
 
 	// Add to index
 	w.lsnIndex[record.LSN] = indexOffset
@@ -388,7 +429,7 @@ func (w *WAL) Truncate(lsn uint64) error {
 		}
 
 		recordLen := binary.LittleEndian.Uint32(lengthBuf)
-		if recordLen == 0 {
+		if recordLen == 0 || recordLen > WALMaxRecordSize {
 			break
 		}
 
@@ -558,7 +599,7 @@ func (it *WALIterator) Record() (*WALRecord, error) {
 	}
 
 	recordLen := binary.LittleEndian.Uint32(lengthBuf)
-	if recordLen == 0 {
+	if recordLen == 0 || recordLen > WALMaxRecordSize {
 		return nil, ErrWALRecordLength
 	}
 

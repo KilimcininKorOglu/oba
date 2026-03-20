@@ -16,13 +16,13 @@ const (
 	//   - Byte 16:     Type (uint8)
 	//   - Bytes 17-24: PageID (uint64)
 	//   - Bytes 25-26: Offset (uint16)
-	//   - Bytes 27-28: OldDataLen (uint16)
-	//   - Bytes 29-30: NewDataLen (uint16)
-	//   - Bytes 31-34: Checksum (uint32)
-	WALRecordHeaderSize = 35
+	//   - Bytes 27-30: OldDataLen (uint32)
+	//   - Bytes 31-34: NewDataLen (uint32)
+	//   - Bytes 35-38: Checksum (uint32)
+	WALRecordHeaderSize = 39
 
 	// MaxWALDataSize is the maximum size for old/new data in a WAL record.
-	MaxWALDataSize = 65535
+	MaxWALDataSize = 256 * 1024 * 1024 // 256MB
 )
 
 // WALType represents the type of a WAL record.
@@ -143,8 +143,8 @@ func (r *WALRecord) SerializeTo(buf []byte) error {
 	buf[16] = byte(r.Type)
 	binary.LittleEndian.PutUint64(buf[17:25], uint64(r.PageID))
 	binary.LittleEndian.PutUint16(buf[25:27], r.Offset)
-	binary.LittleEndian.PutUint16(buf[27:29], uint16(len(r.OldData)))
-	binary.LittleEndian.PutUint16(buf[29:31], uint16(len(r.NewData)))
+	binary.LittleEndian.PutUint32(buf[27:31], uint32(len(r.OldData)))
+	binary.LittleEndian.PutUint32(buf[31:35], uint32(len(r.NewData)))
 
 	// Write data
 	offset := WALRecordHeaderSize
@@ -158,7 +158,7 @@ func (r *WALRecord) SerializeTo(buf []byte) error {
 
 	// Calculate and write checksum (over all bytes except checksum field)
 	r.Checksum = r.calculateChecksumFromBuffer(buf[:size])
-	binary.LittleEndian.PutUint32(buf[31:35], r.Checksum)
+	binary.LittleEndian.PutUint32(buf[35:39], r.Checksum)
 
 	return nil
 }
@@ -176,9 +176,9 @@ func (r *WALRecord) Deserialize(buf []byte) error {
 	r.Type = WALType(buf[16])
 	r.PageID = PageID(binary.LittleEndian.Uint64(buf[17:25]))
 	r.Offset = binary.LittleEndian.Uint16(buf[25:27])
-	oldDataLen := binary.LittleEndian.Uint16(buf[27:29])
-	newDataLen := binary.LittleEndian.Uint16(buf[29:31])
-	r.Checksum = binary.LittleEndian.Uint32(buf[31:35])
+	oldDataLen := binary.LittleEndian.Uint32(buf[27:31])
+	newDataLen := binary.LittleEndian.Uint32(buf[31:35])
+	r.Checksum = binary.LittleEndian.Uint32(buf[35:39])
 
 	// Calculate total size needed
 	totalSize := WALRecordHeaderSize + int(oldDataLen) + int(newDataLen)
@@ -207,16 +207,14 @@ func (r *WALRecord) Deserialize(buf []byte) error {
 }
 
 // calculateChecksumFromBuffer computes CRC32 checksum from the serialized buffer.
-// Checksum is calculated over all bytes except the checksum field (bytes 31-34).
+// Checksum is calculated over all bytes except the checksum field (bytes 35-38).
 func (r *WALRecord) calculateChecksumFromBuffer(buf []byte) uint32 {
-	// Create a copy without the checksum field for calculation
 	checksumBuf := make([]byte, len(buf))
 	copy(checksumBuf, buf)
-	// Zero out the checksum field
-	checksumBuf[31] = 0
-	checksumBuf[32] = 0
-	checksumBuf[33] = 0
-	checksumBuf[34] = 0
+	checksumBuf[35] = 0
+	checksumBuf[36] = 0
+	checksumBuf[37] = 0
+	checksumBuf[38] = 0
 	return crc32.ChecksumIEEE(checksumBuf)
 }
 

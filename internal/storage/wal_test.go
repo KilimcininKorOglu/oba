@@ -781,6 +781,137 @@ func TestWALRecordDataTooLarge(t *testing.T) {
 	}
 }
 
+// TestWALLargeRecord tests writing and reading a WAL record larger than WALBufferSize (64KB).
+func TestWALLargeRecord(t *testing.T) {
+	tmpDir := t.TempDir()
+	walPath := filepath.Join(tmpDir, "test.wal")
+
+	wal, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("OpenWAL() error = %v", err)
+	}
+
+	// Create a record with 128KB of data (larger than 64KB buffer)
+	largeData := make([]byte, 128*1024)
+	for i := range largeData {
+		largeData[i] = byte(i % 251)
+	}
+
+	record := NewWALUpdateRecord(0, 1, PageID(1), 0, nil, largeData)
+	lsn, err := wal.Append(record)
+	if err != nil {
+		t.Fatalf("Append() large record error = %v", err)
+	}
+	if lsn != 1 {
+		t.Errorf("LSN = %v, want 1", lsn)
+	}
+
+	// Close and reopen WAL to trigger recovery
+	if err := wal.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	wal2, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("OpenWAL() reopen error = %v", err)
+	}
+	defer wal2.Close()
+
+	// Read the record back via iterator
+	iter := wal2.Iterator(1)
+	if !iter.Next() {
+		t.Fatal("Iterator.Next() returned false, expected record")
+	}
+
+	readRecord, err := iter.Record()
+	if err != nil {
+		t.Fatalf("Iterator.Record() error = %v", err)
+	}
+
+	if readRecord.LSN != 1 {
+		t.Errorf("Read LSN = %v, want 1", readRecord.LSN)
+	}
+	if readRecord.Type != WALUpdate {
+		t.Errorf("Read Type = %v, want WALUpdate", readRecord.Type)
+	}
+	if len(readRecord.NewData) != len(largeData) {
+		t.Fatalf("Read NewData length = %v, want %v", len(readRecord.NewData), len(largeData))
+	}
+	for i := range largeData {
+		if readRecord.NewData[i] != largeData[i] {
+			t.Fatalf("Data mismatch at byte %d: got %d, want %d", i, readRecord.NewData[i], largeData[i])
+		}
+	}
+}
+
+// TestWALLargeRecordMultiple tests writing multiple large and small records interleaved.
+func TestWALLargeRecordMultiple(t *testing.T) {
+	tmpDir := t.TempDir()
+	walPath := filepath.Join(tmpDir, "test.wal")
+
+	wal, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("OpenWAL() error = %v", err)
+	}
+
+	// Write: small, large, small, large
+	smallData := []byte("small record data")
+	largeData1 := make([]byte, 100*1024) // 100KB
+	largeData2 := make([]byte, 200*1024) // 200KB
+	for i := range largeData1 {
+		largeData1[i] = byte(i % 199)
+	}
+	for i := range largeData2 {
+		largeData2[i] = byte(i % 233)
+	}
+
+	records := []*WALRecord{
+		NewWALRecord(0, 1, WALBegin),
+		NewWALUpdateRecord(0, 1, PageID(1), 0, nil, largeData1),
+		NewWALUpdateRecord(0, 1, PageID(2), 0, nil, smallData),
+		NewWALUpdateRecord(0, 1, PageID(3), 0, nil, largeData2),
+		NewWALRecord(0, 1, WALCommit),
+	}
+
+	for i, rec := range records {
+		if _, err := wal.Append(rec); err != nil {
+			t.Fatalf("Append() record %d error = %v", i, err)
+		}
+	}
+
+	// Close and reopen
+	if err := wal.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	wal2, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("OpenWAL() reopen error = %v", err)
+	}
+	defer wal2.Close()
+
+	// Verify all records via iterator
+	iter := wal2.Iterator(1)
+	expectedTypes := []WALType{WALBegin, WALUpdate, WALUpdate, WALUpdate, WALCommit}
+	expectedDataLens := []int{0, len(largeData1), len(smallData), len(largeData2), 0}
+
+	for i, expectedType := range expectedTypes {
+		if !iter.Next() {
+			t.Fatalf("Iterator.Next() returned false at record %d", i)
+		}
+		rec, err := iter.Record()
+		if err != nil {
+			t.Fatalf("Iterator.Record() at %d error = %v", i, err)
+		}
+		if rec.Type != expectedType {
+			t.Errorf("Record %d Type = %v, want %v", i, rec.Type, expectedType)
+		}
+		if expectedDataLens[i] > 0 && len(rec.NewData) != expectedDataLens[i] {
+			t.Errorf("Record %d NewData length = %v, want %v", i, len(rec.NewData), expectedDataLens[i])
+		}
+	}
+}
+
 // TestWALRecordSerializeToSmallBuffer tests serialization to a small buffer.
 func TestWALRecordSerializeToSmallBuffer(t *testing.T) {
 	record := NewWALRecord(1, 100, WALBegin)
