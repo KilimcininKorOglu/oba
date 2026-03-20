@@ -1009,6 +1009,191 @@ func TestRecoveryCleanup(t *testing.T) {
 	}
 }
 
+// TestRecoveryCrashDuringRecovery verifies that recovery is idempotent.
+// Simulates: write committed TX + uncommitted TX, run recovery, then run recovery again.
+// The second recovery must produce the same correct result (ARIES idempotency via page LSN + CLR).
+func TestRecoveryCrashDuringRecovery(t *testing.T) {
+	tmpDir := t.TempDir()
+	walPath := filepath.Join(tmpDir, "test.wal")
+	dataPath := filepath.Join(tmpDir, "test.db")
+
+	wal, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("Failed to open WAL: %v", err)
+	}
+
+	pm, err := OpenPageManager(dataPath, DefaultOptions())
+	if err != nil {
+		wal.Close()
+		t.Fatalf("Failed to open PageManager: %v", err)
+	}
+
+	pageID, err := pm.AllocatePage(PageTypeData)
+	if err != nil {
+		wal.Close()
+		pm.Close()
+		t.Fatalf("Failed to allocate page: %v", err)
+	}
+
+	// Write initial data to page
+	page, err := pm.ReadPage(pageID)
+	if err != nil {
+		wal.Close()
+		pm.Close()
+		t.Fatalf("Failed to read page: %v", err)
+	}
+	copy(page.Data[0:8], []byte("original"))
+	pm.WritePage(page)
+	pm.Sync()
+
+	// TX 1: committed - changes "original" to "commit_d"
+	wal.Append(NewWALRecord(0, 1, WALBegin))
+	wal.Append(NewWALUpdateRecord(0, 1, pageID, 0, []byte("original"), []byte("commit_d")))
+	wal.Append(NewWALRecord(0, 1, WALCommit))
+
+	// TX 2: uncommitted - changes "commit_d" to "uncommit"
+	wal.Append(NewWALRecord(0, 2, WALBegin))
+	wal.Append(NewWALUpdateRecord(0, 2, pageID, 0, []byte("commit_d"), []byte("uncommit")))
+	// No commit - simulating crash
+
+	// Apply uncommitted change to page (simulating crash mid-write)
+	copy(page.Data[0:8], []byte("uncommit"))
+	pm.WritePage(page)
+
+	wal.Sync()
+	wal.Close()
+	pm.Close()
+
+	// First recovery: should redo TX1, undo TX2
+	wal, err = OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("Failed to reopen WAL: %v", err)
+	}
+	pm, err = OpenPageManager(dataPath, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Failed to reopen PageManager: %v", err)
+	}
+
+	recovery := NewRecovery(wal, pm)
+	if err := recovery.Recover(); err != nil {
+		t.Fatalf("First recovery failed: %v", err)
+	}
+
+	// Verify page has committed data
+	page, err = pm.ReadPage(pageID)
+	if err != nil {
+		t.Fatalf("Failed to read page after first recovery: %v", err)
+	}
+	if string(page.Data[0:8]) != "commit_d" {
+		t.Fatalf("After first recovery: page data = %q, want %q", string(page.Data[0:8]), "commit_d")
+	}
+
+	wal.Close()
+	pm.Close()
+
+	// Second recovery (simulating crash during first recovery):
+	// CLRs from first recovery are in WAL, page LSN is set.
+	// Must produce same result.
+	wal, err = OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("Failed to reopen WAL for second recovery: %v", err)
+	}
+	pm, err = OpenPageManager(dataPath, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Failed to reopen PageManager for second recovery: %v", err)
+	}
+
+	recovery2 := NewRecovery(wal, pm)
+	if err := recovery2.Recover(); err != nil {
+		t.Fatalf("Second recovery failed: %v", err)
+	}
+
+	// Verify page still has committed data (idempotent)
+	page, err = pm.ReadPage(pageID)
+	if err != nil {
+		t.Fatalf("Failed to read page after second recovery: %v", err)
+	}
+	if string(page.Data[0:8]) != "commit_d" {
+		t.Fatalf("After second recovery: page data = %q, want %q", string(page.Data[0:8]), "commit_d")
+	}
+
+	wal.Close()
+	pm.Close()
+}
+
+// TestRecoveryRedoSkipsAppliedPages verifies that redo skips pages with LSN >= record LSN.
+func TestRecoveryRedoSkipsAppliedPages(t *testing.T) {
+	tmpDir := t.TempDir()
+	walPath := filepath.Join(tmpDir, "test.wal")
+	dataPath := filepath.Join(tmpDir, "test.db")
+
+	wal, err := OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("Failed to open WAL: %v", err)
+	}
+
+	pm, err := OpenPageManager(dataPath, DefaultOptions())
+	if err != nil {
+		wal.Close()
+		t.Fatalf("Failed to open PageManager: %v", err)
+	}
+
+	pageID, err := pm.AllocatePage(PageTypeData)
+	if err != nil {
+		wal.Close()
+		pm.Close()
+		t.Fatalf("Failed to allocate page: %v", err)
+	}
+
+	// Set page LSN to a high value (simulating already-applied redo)
+	page, err := pm.ReadPage(pageID)
+	if err != nil {
+		wal.Close()
+		pm.Close()
+		t.Fatalf("Failed to read page: %v", err)
+	}
+	copy(page.Data[0:8], []byte("existing"))
+	page.Header.PageLSN = 999
+	pm.WritePage(page)
+	pm.Sync()
+
+	// Write a committed TX with LSN that will be < 999
+	wal.Append(NewWALRecord(0, 1, WALBegin))
+	wal.Append(NewWALUpdateRecord(0, 1, pageID, 0, []byte("existing"), []byte("newvalue")))
+	wal.Append(NewWALRecord(0, 1, WALCommit))
+
+	wal.Sync()
+	wal.Close()
+	pm.Close()
+
+	// Recovery should skip the redo because page LSN (999) > record LSN
+	wal, err = OpenWAL(walPath)
+	if err != nil {
+		t.Fatalf("Failed to reopen WAL: %v", err)
+	}
+	pm, err = OpenPageManager(dataPath, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Failed to reopen PageManager: %v", err)
+	}
+
+	recovery := NewRecovery(wal, pm)
+	if err := recovery.Recover(); err != nil {
+		t.Fatalf("Recovery failed: %v", err)
+	}
+
+	// Page should still have "existing" (redo was skipped)
+	page, err = pm.ReadPage(pageID)
+	if err != nil {
+		t.Fatalf("Failed to read page: %v", err)
+	}
+	if string(page.Data[0:8]) != "existing" {
+		t.Fatalf("Page data = %q, want %q (redo should have been skipped)", string(page.Data[0:8]), "existing")
+	}
+
+	wal.Close()
+	pm.Close()
+}
+
 // Ensure test files are cleaned up
 func TestMain(m *testing.M) {
 	code := m.Run()

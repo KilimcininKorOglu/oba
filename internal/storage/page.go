@@ -11,7 +11,7 @@ import (
 const PageSize = 4096
 
 // PageHeaderSize is the size of the page header in bytes.
-const PageHeaderSize = 16
+const PageHeaderSize = 24
 
 // PageType represents the type of a page in the database.
 type PageType uint8
@@ -66,7 +66,7 @@ const (
 // PageID represents a unique identifier for a page.
 type PageID uint64
 
-// PageHeader represents the header of each page (first 16 bytes).
+// PageHeader represents the header of each page (first 24 bytes).
 // Layout:
 //   - Bytes 0-7:   PageID (uint64)
 //   - Byte 8:      PageType (uint8)
@@ -74,6 +74,7 @@ type PageID uint64
 //   - Bytes 10-11: ItemCount (uint16)
 //   - Bytes 12-13: FreeSpace (uint16)
 //   - Bytes 14-15: Checksum (uint16)
+//   - Bytes 16-23: PageLSN (uint64)
 type PageHeader struct {
 	PageID    PageID   // This page's ID
 	PageType  PageType // Data, Index, Free, Overflow
@@ -81,6 +82,7 @@ type PageHeader struct {
 	ItemCount uint16   // Number of items in page
 	FreeSpace uint16   // Bytes of free space
 	Checksum  uint16   // CRC16 of page content
+	PageLSN   uint64   // LSN of last modification (for ARIES recovery)
 }
 
 // Errors for page operations.
@@ -117,6 +119,7 @@ func (h *PageHeader) Serialize(buf []byte) error {
 	binary.LittleEndian.PutUint16(buf[10:12], h.ItemCount)
 	binary.LittleEndian.PutUint16(buf[12:14], h.FreeSpace)
 	binary.LittleEndian.PutUint16(buf[14:16], h.Checksum)
+	binary.LittleEndian.PutUint64(buf[16:24], h.PageLSN)
 
 	return nil
 }
@@ -134,6 +137,7 @@ func (h *PageHeader) Deserialize(buf []byte) error {
 	h.ItemCount = binary.LittleEndian.Uint16(buf[10:12])
 	h.FreeSpace = binary.LittleEndian.Uint16(buf[12:14])
 	h.Checksum = binary.LittleEndian.Uint16(buf[14:16])
+	h.PageLSN = binary.LittleEndian.Uint64(buf[16:24])
 
 	return nil
 }

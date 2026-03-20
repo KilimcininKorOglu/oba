@@ -408,8 +408,8 @@ func TestConstants(t *testing.T) {
 	if PageSize != 4096 {
 		t.Errorf("PageSize = %v, want 4096", PageSize)
 	}
-	if PageHeaderSize != 16 {
-		t.Errorf("PageHeaderSize = %v, want 16", PageHeaderSize)
+	if PageHeaderSize != 24 {
+		t.Errorf("PageHeaderSize = %v, want 24", PageHeaderSize)
 	}
 }
 

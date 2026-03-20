@@ -192,13 +192,22 @@ func (r *Recovery) analysis() error {
 			}
 
 		case WALUpdate:
-			// Page modification
 			if txInfo, exists := r.activeTx[record.TxID]; exists {
 				txInfo.LastLSN = record.LSN
 				txInfo.UndoNextLSN = record.LSN
 			}
 
-			// Track dirty pages - record the first LSN that dirtied each page
+			if _, exists := r.dirtyPages[record.PageID]; !exists {
+				r.dirtyPages[record.PageID] = record.LSN
+			}
+
+		case WALCompensation:
+			// CLR: track as page modification but use UndoNextLSN for undo chain
+			if txInfo, exists := r.activeTx[record.TxID]; exists {
+				txInfo.LastLSN = record.LSN
+				txInfo.UndoNextLSN = record.UndoNextLSN
+			}
+
 			if _, exists := r.dirtyPages[record.PageID]; !exists {
 				r.dirtyPages[record.PageID] = record.LSN
 			}
@@ -226,33 +235,29 @@ func (r *Recovery) analysis() error {
 }
 
 // redo replays all logged changes from the redo LSN.
-// This ensures all committed changes are applied to the database.
+// Follows ARIES: checks page LSN before applying to ensure idempotency.
+// Both WALUpdate and WALCompensation records are redo candidates.
 func (r *Recovery) redo() error {
-	// Find records starting from redoLSN
 	for _, record := range r.allRecords {
 		if record.LSN < r.redoLSN {
 			continue
 		}
 
-		// Only redo update records
-		if record.Type != WALUpdate {
+		// Redo both update and compensation (CLR) records
+		if record.Type != WALUpdate && record.Type != WALCompensation {
 			continue
 		}
 
-		// Check if this transaction exists in our records
 		_, exists := r.activeTx[record.TxID]
 		if !exists {
 			continue
 		}
 
-		// Redo the update by applying the new data
 		if err := r.redoUpdate(record); err != nil {
-			// Log error but continue - page might not exist yet
 			continue
 		}
 	}
 
-	// Sync changes to disk
 	if err := r.pageManager.Sync(); err != nil {
 		return err
 	}
@@ -261,31 +266,33 @@ func (r *Recovery) redo() error {
 }
 
 // redoUpdate applies a single update record during redo phase.
+// Checks page LSN to skip already-applied changes (ARIES idempotency).
 func (r *Recovery) redoUpdate(record *WALRecord) error {
 	if record.PageID == 0 {
-		return nil // Skip invalid page IDs
-	}
-
-	// Read the page
-	page, err := r.pageManager.ReadPage(record.PageID)
-	if err != nil {
-		// Page doesn't exist, skip
 		return nil
 	}
 
-	// Apply the new data at the specified offset
+	page, err := r.pageManager.ReadPage(record.PageID)
+	if err != nil {
+		return nil
+	}
+
+	// ARIES: skip if page already has this or a later change applied
+	if page.Header.PageLSN >= record.LSN {
+		return nil
+	}
+
 	if record.NewData != nil && len(record.NewData) > 0 {
 		offset := int(record.Offset)
 		if offset+len(record.NewData) <= len(page.Data) {
 			copy(page.Data[offset:], record.NewData)
+			page.Header.PageLSN = record.LSN
 			page.Header.SetDirty()
 
-			// Write the page back
 			if err := r.pageManager.WritePage(page); err != nil {
 				return err
 			}
 
-			// Update buffer pool if available
 			if r.bufferPool != nil {
 				if _, err := r.bufferPool.Put(record.PageID, page.Data); err != nil {
 					// Non-fatal, continue
@@ -298,9 +305,8 @@ func (r *Recovery) redoUpdate(record *WALRecord) error {
 }
 
 // undo rolls back all uncommitted transactions.
-// This ensures atomicity by undoing changes from transactions that didn't commit.
+// Writes Compensation Log Records (CLRs) for each undo to ensure idempotency.
 func (r *Recovery) undo() error {
-	// Collect all active (uncommitted) transactions
 	var undoTxs []*RecoveryTxInfo
 	for _, txInfo := range r.activeTx {
 		if txInfo.State == TxStateActive {
@@ -309,11 +315,10 @@ func (r *Recovery) undo() error {
 	}
 
 	if len(undoTxs) == 0 {
-		return nil // Nothing to undo
+		return nil
 	}
 
-	// Collect all update records from uncommitted transactions
-	// Process them in reverse LSN order
+	// Collect update records from uncommitted transactions (skip CLRs)
 	var undoRecords []*WALRecord
 	for _, record := range r.allRecords {
 		if record.Type != WALUpdate {
@@ -328,15 +333,34 @@ func (r *Recovery) undo() error {
 		undoRecords = append(undoRecords, record)
 	}
 
-	// Sort by LSN in descending order (undo in reverse order)
+	// Sort by LSN descending (undo in reverse order)
 	sort.Slice(undoRecords, func(i, j int) bool {
 		return undoRecords[i].LSN > undoRecords[j].LSN
 	})
 
-	// Undo each record
-	for _, record := range undoRecords {
-		if err := r.undoUpdate(record); err != nil {
-			// Log error but continue
+	// Undo each record with CLR
+	for i, record := range undoRecords {
+		// Determine UndoNextLSN: the LSN of the next record to undo
+		var undoNextLSN uint64
+		if i+1 < len(undoRecords) {
+			undoNextLSN = undoRecords[i+1].LSN
+		}
+
+		// Write CLR to WAL before applying undo
+		clr := &WALRecord{
+			TxID:        record.TxID,
+			Type:        WALCompensation,
+			PageID:      record.PageID,
+			Offset:      record.Offset,
+			NewData:     record.OldData, // CLR redo = original undo (apply old data)
+			UndoNextLSN: undoNextLSN,
+		}
+		clrLSN, err := r.wal.Append(clr)
+		if err != nil {
+			return err
+		}
+
+		if err := r.undoUpdate(record, clrLSN); err != nil {
 			continue
 		}
 	}
@@ -350,7 +374,6 @@ func (r *Recovery) undo() error {
 		txInfo.State = TxStateAborted
 	}
 
-	// Sync WAL and pages
 	if err := r.wal.Sync(); err != nil {
 		return err
 	}
@@ -362,31 +385,28 @@ func (r *Recovery) undo() error {
 }
 
 // undoUpdate reverts a single update record during undo phase.
-func (r *Recovery) undoUpdate(record *WALRecord) error {
+// Sets the page LSN to the CLR's LSN for idempotency.
+func (r *Recovery) undoUpdate(record *WALRecord, clrLSN uint64) error {
 	if record.PageID == 0 {
-		return nil // Skip invalid page IDs
-	}
-
-	// Read the page
-	page, err := r.pageManager.ReadPage(record.PageID)
-	if err != nil {
-		// Page doesn't exist, skip
 		return nil
 	}
 
-	// Apply the old data at the specified offset (undo the change)
+	page, err := r.pageManager.ReadPage(record.PageID)
+	if err != nil {
+		return nil
+	}
+
 	if record.OldData != nil && len(record.OldData) > 0 {
 		offset := int(record.Offset)
 		if offset+len(record.OldData) <= len(page.Data) {
 			copy(page.Data[offset:], record.OldData)
+			page.Header.PageLSN = clrLSN
 			page.Header.SetDirty()
 
-			// Write the page back
 			if err := r.pageManager.WritePage(page); err != nil {
 				return err
 			}
 
-			// Update buffer pool if available
 			if r.bufferPool != nil {
 				if _, err := r.bufferPool.Put(record.PageID, page.Data); err != nil {
 					// Non-fatal, continue

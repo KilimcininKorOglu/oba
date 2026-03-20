@@ -18,8 +18,9 @@ const (
 	//   - Bytes 25-26: Offset (uint16)
 	//   - Bytes 27-30: OldDataLen (uint32)
 	//   - Bytes 31-34: NewDataLen (uint32)
-	//   - Bytes 35-38: Checksum (uint32)
-	WALRecordHeaderSize = 39
+	//   - Bytes 35-42: UndoNextLSN (uint64)
+	//   - Bytes 43-46: Checksum (uint32)
+	WALRecordHeaderSize = 47
 
 	// MaxWALDataSize is the maximum size for old/new data in a WAL record.
 	MaxWALDataSize = 256 * 1024 * 1024 // 256MB
@@ -39,6 +40,8 @@ const (
 	WALUpdate
 	// WALCheckpoint marks a checkpoint in the WAL.
 	WALCheckpoint
+	// WALCompensation is a Compensation Log Record (CLR) written during undo for idempotency.
+	WALCompensation
 )
 
 // String returns the string representation of a WALType.
@@ -54,6 +57,8 @@ func (t WALType) String() string {
 		return "Update"
 	case WALCheckpoint:
 		return "Checkpoint"
+	case WALCompensation:
+		return "Compensation"
 	default:
 		return "Unknown"
 	}
@@ -63,14 +68,15 @@ func (t WALType) String() string {
 // All modifications are logged to the WAL before being applied to data pages,
 // ensuring atomicity and durability.
 type WALRecord struct {
-	LSN      uint64  // Log Sequence Number (monotonically increasing)
-	TxID     uint64  // Transaction ID
-	Type     WALType // Begin, Commit, Abort, Update, Checkpoint
-	PageID   PageID  // Affected page (for Update records)
-	Offset   uint16  // Offset within page
-	OldData  []byte  // Before image (for undo)
-	NewData  []byte  // After image (for redo)
-	Checksum uint32  // CRC32 of record
+	LSN         uint64  // Log Sequence Number (monotonically increasing)
+	TxID        uint64  // Transaction ID
+	Type        WALType // Begin, Commit, Abort, Update, Checkpoint, Compensation
+	PageID      PageID  // Affected page (for Update records)
+	Offset      uint16  // Offset within page
+	OldData     []byte  // Before image (for undo)
+	NewData     []byte  // After image (for redo)
+	UndoNextLSN uint64  // Next LSN to undo (for CLR records, 0 otherwise)
+	Checksum    uint32  // CRC32 of record
 }
 
 // Errors for WAL record operations.
@@ -145,6 +151,7 @@ func (r *WALRecord) SerializeTo(buf []byte) error {
 	binary.LittleEndian.PutUint16(buf[25:27], r.Offset)
 	binary.LittleEndian.PutUint32(buf[27:31], uint32(len(r.OldData)))
 	binary.LittleEndian.PutUint32(buf[31:35], uint32(len(r.NewData)))
+	binary.LittleEndian.PutUint64(buf[35:43], r.UndoNextLSN)
 
 	// Write data
 	offset := WALRecordHeaderSize
@@ -158,7 +165,7 @@ func (r *WALRecord) SerializeTo(buf []byte) error {
 
 	// Calculate and write checksum (over all bytes except checksum field)
 	r.Checksum = r.calculateChecksumFromBuffer(buf[:size])
-	binary.LittleEndian.PutUint32(buf[35:39], r.Checksum)
+	binary.LittleEndian.PutUint32(buf[43:47], r.Checksum)
 
 	return nil
 }
@@ -178,7 +185,8 @@ func (r *WALRecord) Deserialize(buf []byte) error {
 	r.Offset = binary.LittleEndian.Uint16(buf[25:27])
 	oldDataLen := binary.LittleEndian.Uint32(buf[27:31])
 	newDataLen := binary.LittleEndian.Uint32(buf[31:35])
-	r.Checksum = binary.LittleEndian.Uint32(buf[35:39])
+	r.UndoNextLSN = binary.LittleEndian.Uint64(buf[35:43])
+	r.Checksum = binary.LittleEndian.Uint32(buf[43:47])
 
 	// Calculate total size needed
 	totalSize := WALRecordHeaderSize + int(oldDataLen) + int(newDataLen)
@@ -207,14 +215,14 @@ func (r *WALRecord) Deserialize(buf []byte) error {
 }
 
 // calculateChecksumFromBuffer computes CRC32 checksum from the serialized buffer.
-// Checksum is calculated over all bytes except the checksum field (bytes 35-38).
+// Checksum is calculated over all bytes except the checksum field (bytes 43-46).
 func (r *WALRecord) calculateChecksumFromBuffer(buf []byte) uint32 {
 	checksumBuf := make([]byte, len(buf))
 	copy(checksumBuf, buf)
-	checksumBuf[35] = 0
-	checksumBuf[36] = 0
-	checksumBuf[37] = 0
-	checksumBuf[38] = 0
+	checksumBuf[43] = 0
+	checksumBuf[44] = 0
+	checksumBuf[45] = 0
+	checksumBuf[46] = 0
 	return crc32.ChecksumIEEE(checksumBuf)
 }
 
@@ -268,12 +276,13 @@ func (r *WALRecord) IsDataModification() bool {
 // Clone creates a deep copy of the WAL record.
 func (r *WALRecord) Clone() *WALRecord {
 	clone := &WALRecord{
-		LSN:      r.LSN,
-		TxID:     r.TxID,
-		Type:     r.Type,
-		PageID:   r.PageID,
-		Offset:   r.Offset,
-		Checksum: r.Checksum,
+		LSN:         r.LSN,
+		TxID:        r.TxID,
+		Type:        r.Type,
+		PageID:      r.PageID,
+		Offset:      r.Offset,
+		UndoNextLSN: r.UndoNextLSN,
+		Checksum:    r.Checksum,
 	}
 
 	if r.OldData != nil {
