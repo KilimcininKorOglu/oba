@@ -840,7 +840,6 @@ func (n *Node) applyLoop() {
 			n.logger.Info("applyLoop: replaying", "commitIndex", commitIndex, "lastApplied", lastApplied)
 		}
 
-	applyCommitted:
 		for lastApplied < commitIndex {
 			lastApplied++
 			entry, err := n.state.Log().Get(lastApplied)
@@ -881,13 +880,13 @@ func (n *Node) applyLoop() {
 				continue
 			case ApplyResultFatal:
 				if applyErr != nil {
-					n.logger.Error("applyLoop: fatal apply failure", "index", lastApplied, "error", applyErr.Error())
+					n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", lastApplied, "error", applyErr.Error())
 				} else {
-					n.logger.Error("applyLoop: fatal apply failure", "index", lastApplied)
+					n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", lastApplied)
 				}
 				n.notifyProposalApplied(lastApplied, applyErr)
-				lastApplied--
-				break applyCommitted
+				go n.Stop()
+				return
 			}
 		}
 

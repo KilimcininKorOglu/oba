@@ -3,6 +3,7 @@ package raft
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -481,5 +482,39 @@ func TestGetPeers(t *testing.T) {
 	// Should not include self
 	if len(peers) != 2 {
 		t.Errorf("Expected 2 peers, got %d", len(peers))
+	}
+}
+
+func TestApplyLoopFatalStopsNode(t *testing.T) {
+	cfg := &NodeConfig{
+		ID:               1,
+		Addr:             "localhost:4445",
+		Peers:            []*Peer{{ID: 1, Addr: "localhost:4445"}},
+		ElectionTimeout:  50 * time.Millisecond,
+		HeartbeatTimeout: 20 * time.Millisecond,
+	}
+
+	network := NewInMemoryNetwork()
+	transport := network.NewTransport(1, "localhost:4445")
+	sm := NewMockStateMachine()
+	sm.SetApplyError(errors.New("fatal state machine error"))
+
+	node, _ := NewNode(cfg, sm, transport)
+	node.Start()
+
+	time.Sleep(200 * time.Millisecond)
+	if !node.IsLeader() {
+		t.Fatal("single node should become leader")
+	}
+
+	cmd := &Command{Type: CmdPut, DN: "cn=fatal,dc=example,dc=com"}
+	_ = node.Propose(cmd)
+
+	// Wait for Stop() goroutine to complete
+	time.Sleep(100 * time.Millisecond)
+
+	// Node should have stopped itself
+	if atomic.LoadInt32(&node.running) != 0 {
+		t.Fatal("node should have stopped after fatal apply error")
 	}
 }
