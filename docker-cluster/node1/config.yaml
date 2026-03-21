@@ -35,6 +35,7 @@ rest:
   enabled: true
   address: ":8080"
   jwtSecret: "cluster-jwt-secret-change-in-production"
+  internalSecret: "cluster-internal-secret-change-in-production"
   tokenTTL: 24h
   rateLimit: 100
   corsOrigins:

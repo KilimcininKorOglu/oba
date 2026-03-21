@@ -48,6 +48,9 @@ type LogStore struct {
 	retryMu       sync.Mutex
 	retryRunning  bool
 	retryStopChan chan struct{}
+
+	// Shared secret for internal cluster endpoints
+	internalSecret string
 }
 
 // ClusterWriter interface for cluster-aware write operations.
@@ -61,13 +64,14 @@ type ClusterWriter interface {
 
 // LogStoreConfig holds configuration for the log store.
 type LogStoreConfig struct {
-	Enabled    bool
-	DBPath     string
-	MaxEntries int
-	MaxAge     time.Duration // Max age before archiving
-	ArchiveDir string        // Directory for archives (empty = no archiving)
-	Compress   bool          // Compress archives
-	RetainDays int           // Days to retain archives (0 = forever)
+	Enabled        bool
+	DBPath         string
+	MaxEntries     int
+	MaxAge         time.Duration // Max age before archiving
+	ArchiveDir     string        // Directory for archives (empty = no archiving)
+	Compress       bool          // Compress archives
+	RetainDays     int           // Days to retain archives (0 = forever)
+	InternalSecret string        // Shared secret for internal cluster endpoints
 }
 
 // NewLogStore creates a new log store with the given configuration.
@@ -95,12 +99,13 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	}
 
 	store := &LogStore{
-		db:         db,
-		maxEntries: maxEntries,
-		maxAge:     cfg.MaxAge,
-		dbPath:     cfg.DBPath,
-		archiveDir: cfg.ArchiveDir,
-		nextID:     1,
+		db:             db,
+		maxEntries:     maxEntries,
+		maxAge:         cfg.MaxAge,
+		dbPath:         cfg.DBPath,
+		archiveDir:     cfg.ArchiveDir,
+		nextID:         1,
+		internalSecret: cfg.InternalSecret,
 	}
 
 	// Create archive manager if archive directory is configured
@@ -397,7 +402,16 @@ func (s *LogStore) forwardToLeader(entry *storage.Entry, leaderAddr string) erro
 
 	// Retry up to 3 times with backoff
 	for i := 0; i < 3; i++ {
-		resp, err := http.Post(url, "application/json", bytes.NewReader(data))
+		req, err := http.NewRequest("POST", url, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if s.internalSecret != "" {
+			req.Header.Set("X-Internal-Secret", s.internalSecret)
+		}
+
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			time.Sleep(time.Duration(100*(i+1)) * time.Millisecond)
 			continue
@@ -549,7 +563,16 @@ func (s *LogStore) tryForwardEntry(entry *storage.Entry, httpAddr string) error 
 	}
 
 	url := fmt.Sprintf("http://%s/api/v1/internal/log", httpAddr)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(data))
+	req, err := http.NewRequest("POST", url, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if s.internalSecret != "" {
+		req.Header.Set("X-Internal-Secret", s.internalSecret)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

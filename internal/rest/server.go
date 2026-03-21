@@ -29,7 +29,8 @@ type ServerConfig struct {
 	IdleTimeout  time.Duration
 	RateLimit    int
 	CORSOrigins  []string
-	AdminDNs     []string
+	AdminDNs       []string
+	InternalSecret string
 }
 
 // DefaultServerConfig returns default configuration.
@@ -66,7 +67,7 @@ type Server struct {
 // NewServer creates a new REST server.
 func NewServer(cfg *ServerConfig, be *backend.ObaBackend, logger logging.Logger) *Server {
 	auth := NewAuthenticator(be, cfg.JWTSecret, cfg.TokenTTL)
-	handlers := NewHandlers(be, auth)
+	handlers := NewHandlers(be, auth, cfg.InternalSecret)
 
 	router := NewRouter()
 
@@ -176,7 +177,7 @@ func (s *Server) setupMiddleware() {
 		"/api/v1/config/public",
 		"/api/v1/cluster/health",
 		"/api/v1/cluster/ready",
-		"/api/v1/internal/", // Internal cluster communication
+		"/api/v1/internal/", // Internal cluster communication (authenticated via shared secret)
 	}))
 
 	// Admin-only endpoints

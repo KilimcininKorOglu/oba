@@ -341,7 +341,15 @@ type InternalLogRequest struct {
 // HandleInternalLog handles POST /api/v1/internal/log
 // This endpoint receives log entries forwarded from follower nodes.
 func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
-	// Only accept from cluster nodes (no auth required for internal traffic)
+	// Validate shared secret for internal cluster communication
+	if h.internalSecret != "" {
+		secret := r.Header.Get("X-Internal-Secret")
+		if secret != h.internalSecret {
+			writeError(w, http.StatusForbidden, "forbidden", "invalid or missing internal secret")
+			return
+		}
+	}
+
 	if h.clusterBackend == nil {
 		writeError(w, http.StatusBadRequest, "not_cluster_mode", "server is not in cluster mode")
 		return

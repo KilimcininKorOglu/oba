@@ -47,14 +47,18 @@ type Handlers struct {
 
 	// Failed login counter (last 24h tracking)
 	failedLogins24h int64
+
+	// Shared secret for internal cluster endpoints
+	internalSecret string
 }
 
 // NewHandlers creates new handlers.
-func NewHandlers(be *backend.ObaBackend, auth *Authenticator) *Handlers {
+func NewHandlers(be *backend.ObaBackend, auth *Authenticator, internalSecret string) *Handlers {
 	return &Handlers{
-		backend:   be,
-		auth:      auth,
-		startTime: time.Now(),
+		backend:        be,
+		auth:           auth,
+		internalSecret: internalSecret,
+		startTime:      time.Now(),
 	}
 }
 

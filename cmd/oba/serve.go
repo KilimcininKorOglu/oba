@@ -103,13 +103,14 @@ func NewServer(cfg *config.Config) (*LDAPServer, error) {
 	// Create log store if enabled (before creating sysLogger)
 	if cfg.Logging.Store.Enabled && cfg.Logging.Store.DBPath != "" {
 		logStore, err := logging.NewLogStore(logging.LogStoreConfig{
-			Enabled:    true,
-			DBPath:     cfg.Logging.Store.DBPath,
-			MaxEntries: cfg.Logging.Store.MaxEntries,
-			MaxAge:     cfg.Logging.Store.MaxAge,
-			ArchiveDir: cfg.Logging.Store.ArchiveDir,
-			Compress:   cfg.Logging.Store.Compress,
-			RetainDays: cfg.Logging.Store.RetainDays,
+			Enabled:        true,
+			DBPath:         cfg.Logging.Store.DBPath,
+			MaxEntries:     cfg.Logging.Store.MaxEntries,
+			MaxAge:         cfg.Logging.Store.MaxAge,
+			ArchiveDir:     cfg.Logging.Store.ArchiveDir,
+			Compress:       cfg.Logging.Store.Compress,
+			RetainDays:     cfg.Logging.Store.RetainDays,
+			InternalSecret: cfg.REST.InternalSecret,
 		})
 		if err != nil {
 			// Can't use sysLogger yet, use logger directly
@@ -225,18 +226,19 @@ func NewServer(cfg *config.Config) (*LDAPServer, error) {
 	var restServer *rest.Server
 	if cfg.REST.Enabled {
 		restCfg := &rest.ServerConfig{
-			Address:      cfg.REST.Address,
-			TLSAddress:   cfg.REST.TLSAddress,
-			TLSCert:      cfg.Server.TLSCert,
-			TLSKey:       cfg.Server.TLSKey,
-			JWTSecret:    cfg.REST.JWTSecret,
-			TokenTTL:     cfg.REST.TokenTTL,
-			RateLimit:    cfg.REST.RateLimit,
-			CORSOrigins:  cfg.REST.CORSOrigins,
-			AdminDNs:     []string{cfg.Directory.RootDN},
-			ReadTimeout:  30 * time.Second,
-			WriteTimeout: 30 * time.Second,
-			IdleTimeout:  120 * time.Second,
+			Address:        cfg.REST.Address,
+			TLSAddress:     cfg.REST.TLSAddress,
+			TLSCert:        cfg.Server.TLSCert,
+			TLSKey:         cfg.Server.TLSKey,
+			JWTSecret:      cfg.REST.JWTSecret,
+			InternalSecret: cfg.REST.InternalSecret,
+			TokenTTL:       cfg.REST.TokenTTL,
+			RateLimit:      cfg.REST.RateLimit,
+			CORSOrigins:    cfg.REST.CORSOrigins,
+			AdminDNs:       []string{cfg.Directory.RootDN},
+			ReadTimeout:    30 * time.Second,
+			WriteTimeout:   30 * time.Second,
+			IdleTimeout:    120 * time.Second,
 		}
 		restServer = rest.NewServer(restCfg, be, logger)
 

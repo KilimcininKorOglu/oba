@@ -116,11 +116,12 @@ type EncryptionConfigJSON struct {
 // RESTConfigJSON represents REST config in JSON.
 type RESTConfigJSON struct {
 	Enabled     bool     `json:"enabled"`
-	Address     string   `json:"address"`
-	RateLimit   int      `json:"rateLimit"`
-	TokenTTL    string   `json:"tokenTTL"`
-	CORSOrigins []string `json:"corsOrigins"`
-	JWTSecret   string   `json:"jwtSecret"`
+	Address        string   `json:"address"`
+	RateLimit      int      `json:"rateLimit"`
+	TokenTTL       string   `json:"tokenTTL"`
+	CORSOrigins    []string `json:"corsOrigins"`
+	JWTSecret      string   `json:"jwtSecret"`
+	InternalSecret string   `json:"internalSecret"`
 }
 
 // StorageConfigJSON represents storage config in JSON.
@@ -181,8 +182,9 @@ func (m *ConfigManager) ToJSON() *ConfigJSON {
 			Address:     m.config.REST.Address,
 			RateLimit:   m.config.REST.RateLimit,
 			TokenTTL:    m.config.REST.TokenTTL.String(),
-			CORSOrigins: m.config.REST.CORSOrigins,
-			JWTSecret:   "********",
+			CORSOrigins:    m.config.REST.CORSOrigins,
+			JWTSecret:      "********",
+			InternalSecret: "********",
 		},
 		Storage: StorageConfigJSON{
 			DataDir:            m.config.Storage.DataDir,
@@ -239,12 +241,13 @@ func (m *ConfigManager) GetSection(section string) (interface{}, error) {
 		}, nil
 	case "rest":
 		return RESTConfigJSON{
-			Enabled:     m.config.REST.Enabled,
-			Address:     m.config.REST.Address,
-			RateLimit:   m.config.REST.RateLimit,
-			TokenTTL:    m.config.REST.TokenTTL.String(),
-			CORSOrigins: m.config.REST.CORSOrigins,
-			JWTSecret:   "********",
+			Enabled:        m.config.REST.Enabled,
+			Address:        m.config.REST.Address,
+			RateLimit:      m.config.REST.RateLimit,
+			TokenTTL:       m.config.REST.TokenTTL.String(),
+			CORSOrigins:    m.config.REST.CORSOrigins,
+			JWTSecret:      "********",
+			InternalSecret: "********",
 		}, nil
 	case "storage":
 		return StorageConfigJSON{
@@ -469,6 +472,7 @@ func (m *ConfigManager) configToYAML() string {
 	sb.WriteString(fmt.Sprintf("  enabled: %t\n", m.config.REST.Enabled))
 	sb.WriteString(fmt.Sprintf("  address: %q\n", m.config.REST.Address))
 	sb.WriteString(fmt.Sprintf("  jwtSecret: %q\n", m.config.REST.JWTSecret))
+	sb.WriteString(fmt.Sprintf("  internalSecret: %q\n", m.config.REST.InternalSecret))
 	sb.WriteString(fmt.Sprintf("  tokenTTL: %s\n", m.config.REST.TokenTTL))
 	sb.WriteString(fmt.Sprintf("  rateLimit: %d\n", m.config.REST.RateLimit))
 	sb.WriteString("  corsOrigins:\n")

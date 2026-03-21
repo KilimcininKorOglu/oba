@@ -673,6 +673,10 @@ func applyRESTConfig(node *yamlNode, config *RESTConfig) error {
 			if child.value != "" {
 				config.JWTSecret = child.value
 			}
+		case "internalSecret":
+			if child.value != "" {
+				config.InternalSecret = child.value
+			}
 		case "tokenTTL":
 			if child.value != "" {
 				dur, err := parseDuration(child.value)

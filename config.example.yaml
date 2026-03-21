@@ -124,6 +124,8 @@ rest:
   tlsAddress: ""
   # JWT secret for token signing (generate with: openssl rand -hex 32)
   jwtSecret: ""
+  # Shared secret for internal cluster communication (generate with: openssl rand -hex 32)
+  internalSecret: ""
   # Token TTL (time-to-live)
   tokenTTL: 24h
   # Rate limit (requests per second per IP, 0 = disabled)
