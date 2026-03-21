@@ -293,8 +293,11 @@ func (cb *ClusterBackend) Search(baseDN string, scope storage.Scope) storage.Ite
 	if err != nil {
 		return &emptyIterator{err: err}
 	}
-	// Note: Transaction will be held until iterator is closed
-	return cb.engine.SearchByDN(tx, baseDN, scope)
+	return &txIterator{
+		inner:  cb.engine.SearchByDN(tx, baseDN, scope),
+		engine: cb.engine,
+		tx:     tx,
+	}
 }
 
 // ClusterStatus returns the current cluster status.
@@ -347,6 +350,21 @@ func (i *emptyIterator) Next() bool            { return false }
 func (i *emptyIterator) Entry() *storage.Entry { return nil }
 func (i *emptyIterator) Error() error          { return i.err }
 func (i *emptyIterator) Close()                {}
+
+// txIterator wraps an iterator and rolls back the transaction on Close.
+type txIterator struct {
+	inner  storage.Iterator
+	engine storage.StorageEngine
+	tx     interface{}
+}
+
+func (it *txIterator) Next() bool            { return it.inner.Next() }
+func (it *txIterator) Entry() *storage.Entry { return it.inner.Entry() }
+func (it *txIterator) Error() error          { return it.inner.Error() }
+func (it *txIterator) Close() {
+	it.inner.Close()
+	it.engine.Rollback(it.tx)
+}
 
 // ProposeConfigChange proposes a config change through Raft consensus.
 // Only the leader can accept config changes.
