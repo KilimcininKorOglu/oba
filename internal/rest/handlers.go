@@ -156,10 +156,34 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLogWithUser(r, req.DN, "login successful")
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oba_token",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil,
+		MaxAge:   int(h.auth.GetTokenTTL().Seconds()),
+	})
+
 	writeJSON(w, http.StatusOK, BindResponse{
 		Success: true,
 		Token:   token,
 	})
+}
+
+// HandleLogout handles POST /api/v1/auth/logout
+func (h *Handlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oba_token",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
 // HandleGetEntry handles GET /api/v1/entries/{dn}

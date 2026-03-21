@@ -1,16 +1,11 @@
 class ObaAPI {
   constructor(baseURL = '/api/v1') {
     this.baseURL = baseURL;
-    this.token = localStorage.getItem('token');
+    this.token = null;
   }
 
   setToken(token) {
     this.token = token;
-    if (token) {
-      localStorage.setItem('token', token);
-    } else {
-      localStorage.removeItem('token');
-    }
   }
 
   async request(method, path, body = null) {
@@ -22,6 +17,7 @@ class ObaAPI {
     const response = await fetch(`${this.baseURL}${path}`, {
       method,
       headers,
+      credentials: 'include',
       body: body ? JSON.stringify(body) : null
     });
 
@@ -45,19 +41,24 @@ class ObaAPI {
     const response = await fetch(`${this.baseURL}/auth/bind`, {
       method: 'POST',
       headers,
+      credentials: 'include',
       body: JSON.stringify({ dn, password })
     });
 
     const data = await response.json();
-    
+
     if (response.ok && data.success && data.token) {
       this.setToken(data.token);
     }
-    
+
     return data;
   }
 
-  logout() {
+  async logout() {
+    await fetch(`${this.baseURL}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
     this.setToken(null);
   }
 

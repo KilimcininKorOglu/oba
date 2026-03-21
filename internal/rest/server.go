@@ -96,6 +96,7 @@ func (s *Server) setupRoutes() {
 	s.router.GET("/api/v1/config/public", s.handlers.HandleGetPublicConfig)
 
 	s.router.POST("/api/v1/auth/bind", s.handlers.HandleBind)
+	s.router.POST("/api/v1/auth/logout", s.handlers.HandleLogout)
 
 	s.router.GET("/api/v1/entries/{dn}", s.handlers.HandleGetEntry)
 	s.router.POST("/api/v1/entries", s.handlers.HandleAddEntry)
@@ -174,6 +175,7 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(AuthMiddleware(s.auth, []string{
 		"/api/v1/health",
 		"/api/v1/auth/bind",
+		"/api/v1/auth/logout",
 		"/api/v1/config/public",
 		"/api/v1/cluster/health",
 		"/api/v1/cluster/ready",

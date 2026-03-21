@@ -9,14 +9,24 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
     const userDN = localStorage.getItem('userDN');
-    if (token && userDN) {
-      api.setToken(token);
-      setUser({ dn: userDN });
-      setIsAuthenticated(true);
+    if (userDN) {
+      fetch('/api/v1/stats', { credentials: 'include' })
+        .then((res) => {
+          if (res.ok) {
+            setUser({ dn: userDN });
+            setIsAuthenticated(true);
+          } else {
+            localStorage.removeItem('userDN');
+          }
+        })
+        .catch(() => {
+          localStorage.removeItem('userDN');
+        })
+        .finally(() => setLoading(false));
+    } else {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   const login = async (dn, password) => {
@@ -29,8 +39,8 @@ export function AuthProvider({ children }) {
     return result;
   };
 
-  const logout = () => {
-    api.logout();
+  const logout = async () => {
+    await api.logout();
     localStorage.removeItem('userDN');
     setUser(null);
     setIsAuthenticated(false);

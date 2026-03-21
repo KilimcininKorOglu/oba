@@ -366,6 +366,11 @@ func AuthMiddleware(auth *Authenticator, excludePaths []string) Middleware {
 
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {
+				if cookie, err := r.Cookie("oba_token"); err == nil && cookie.Value != "" {
+					authHeader = "Bearer " + cookie.Value
+				}
+			}
+			if authHeader == "" {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "missing authorization header")
 				return
 			}
