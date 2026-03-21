@@ -168,6 +168,9 @@ func (t *TCPTransport) Listen(handler RPCHandler) error {
 func (t *TCPTransport) acceptLoop() {
 	defer t.wg.Done()
 
+	backoff := 100 * time.Millisecond
+	maxBackoff := 5 * time.Second
+
 	for {
 		conn, err := t.listener.Accept()
 		if err != nil {
@@ -177,8 +180,17 @@ func (t *TCPTransport) acceptLoop() {
 			if closed {
 				return
 			}
+			time.Sleep(backoff)
+			if backoff < maxBackoff {
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+			}
 			continue
 		}
+
+		backoff = 100 * time.Millisecond
 
 		t.wg.Add(1)
 		go t.handleConn(conn)
