@@ -271,23 +271,19 @@ func (b *ObaBackend) updateChildrenDNs(txn interface{}, oldParentDN, newParentDN
 
 // replaceParentDN replaces the parent portion of a child DN with a new parent DN.
 func (b *ObaBackend) replaceParentDN(childDN, oldParentDN, newParentDN string) string {
-	// Get the relative part of the child DN (the part before the old parent)
 	childLower := strings.ToLower(childDN)
 	oldParentLower := strings.ToLower(oldParentDN)
 
-	// Find where the old parent starts in the child DN
-	idx := strings.Index(childLower, oldParentLower)
-	if idx == -1 {
-		return childDN // Should not happen, but return unchanged
+	if !strings.HasSuffix(childLower, oldParentLower) {
+		return childDN
 	}
 
-	// Get the relative part (everything before the old parent)
-	relativePart := childDN[:idx]
+	// Get the relative part (everything before the old parent suffix)
+	relativePart := childDN[:len(childDN)-len(oldParentDN)]
 
 	// Remove trailing comma if present
 	relativePart = strings.TrimSuffix(relativePart, ",")
 
-	// Construct new DN
 	if relativePart == "" {
 		return newParentDN
 	}
