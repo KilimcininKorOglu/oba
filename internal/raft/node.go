@@ -55,7 +55,8 @@ type Node struct {
 	// Channels
 	applyCh   chan *LogEntry // Committed entries to apply
 	proposeCh chan *proposeRequest
-	stopCh    chan struct{}
+	stopCh        chan struct{}
+	applyNotifyCh chan struct{}
 
 	// Pending proposals waiting for commit
 	pendingMu        sync.Mutex
@@ -107,6 +108,7 @@ func NewNode(cfg *NodeConfig, sm StateMachine, transport Transport) (*Node, erro
 		applyCh:          make(chan *LogEntry, 256),
 		proposeCh:        make(chan *proposeRequest, 256),
 		stopCh:           make(chan struct{}),
+		applyNotifyCh:    make(chan struct{}, 1),
 		pendingProposals: make(map[uint64]*proposeRequest),
 	}
 
@@ -530,6 +532,7 @@ func (n *Node) handleAppendEntries(data []byte) []byte {
 			newCommit = log.LastIndex()
 		}
 		n.state.SetCommitIndex(newCommit)
+		n.notifyApply()
 	}
 
 	reply.Success = true
@@ -570,6 +573,7 @@ func (n *Node) handleInstallSnapshot(data []byte) []byte {
 	// Update state - set both commit and applied to snapshot's last index
 	// This prevents re-applying old log entries
 	n.state.SetCommitIndex(args.LastIncludedIndex)
+	n.notifyApply()
 	n.state.SetLastApplied(args.LastIncludedIndex)
 
 	// Truncate log entries that are included in the snapshot
@@ -670,6 +674,7 @@ func (n *Node) updateCommitIndex() {
 		for idx := log.LastIndex(); idx > n.state.CommitIndex(); idx-- {
 			if log.TermAt(idx) == currentTerm {
 				n.state.SetCommitIndex(idx)
+				n.notifyApply()
 				break
 			}
 		}
@@ -692,6 +697,7 @@ func (n *Node) updateCommitIndex() {
 
 		if count > (len(n.peers)+1)/2 {
 			n.state.SetCommitIndex(idx)
+			n.notifyApply()
 			break
 		}
 	}
@@ -824,6 +830,13 @@ func (n *Node) cancelPendingProposals(err error) {
 }
 
 // applyLoop applies committed entries to the state machine.
+func (n *Node) notifyApply() {
+	select {
+	case n.applyNotifyCh <- struct{}{}:
+	default:
+	}
+}
+
 func (n *Node) applyLoop() {
 	n.logger.Info("applyLoop started")
 	for {
@@ -890,7 +903,11 @@ func (n *Node) applyLoop() {
 			}
 		}
 
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-n.applyNotifyCh:
+		case <-n.stopCh:
+			return
+		}
 	}
 }
 
