@@ -203,6 +203,12 @@ func (cm *CheckpointManager) Checkpoint() error {
 		cm.mu.Unlock()
 	}()
 
+	// Capture dirty page IDs BEFORE flushing (flush clears the dirty set)
+	var dirtyPageIDs []PageID
+	if cm.bufferPool != nil {
+		dirtyPageIDs = cm.bufferPool.GetDirtyPageIDs()
+	}
+
 	// Flush all dirty pages from buffer pool
 	if cm.bufferPool != nil {
 		if err := cm.bufferPool.FlushAll(); err != nil {
@@ -226,10 +232,7 @@ func (cm *CheckpointManager) Checkpoint() error {
 		checkpointData.ActiveTxIDs = cm.getActiveTxIDs()
 	}
 
-	// Get dirty page IDs from buffer pool
-	if cm.bufferPool != nil {
-		checkpointData.DirtyPageIDs = cm.bufferPool.GetDirtyPageIDs()
-	}
+	checkpointData.DirtyPageIDs = dirtyPageIDs
 
 	// Create checkpoint WAL record
 	checkpointRecord := NewWALRecord(0, 0, WALCheckpoint)

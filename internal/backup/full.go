@@ -619,7 +619,10 @@ func (bm *BackupManager) directoryBackup(opts *BackupOptions) (*BackupStats, err
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}
-	headerBuf, _ = header.Serialize()
+	headerBuf, err = header.Serialize()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
+	}
 	if _, err := out.Write(headerBuf); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}
