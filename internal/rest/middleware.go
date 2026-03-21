@@ -80,14 +80,14 @@ func getAuditMessage(method, path string) string {
 		case "GET":
 			return "REST get entry"
 		case "POST":
+			if strings.HasSuffix(path, "/move") {
+				return "REST move entry"
+			}
 			return "REST add entry"
 		case "PUT", "PATCH":
 			return "REST modify entry"
 		case "DELETE":
 			return "REST delete entry"
-		}
-		if strings.HasSuffix(path, "/move") {
-			return "REST move entry"
 		}
 	}
 

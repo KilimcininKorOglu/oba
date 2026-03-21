@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -88,10 +89,16 @@ func (a *Authenticator) generateToken(dn string) (string, error) {
 		"alg": "HS256",
 		"typ": "JWT",
 	}
-	headerJSON, _ := json.Marshal(header)
+	headerJSON, err := json.Marshal(header)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal header: %w", err)
+	}
 	headerB64 := base64.RawURLEncoding.EncodeToString(headerJSON)
 
-	payloadJSON, _ := json.Marshal(claims)
+	payloadJSON, err := json.Marshal(claims)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal claims: %w", err)
+	}
 	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadJSON)
 
 	message := headerB64 + "." + payloadB64
