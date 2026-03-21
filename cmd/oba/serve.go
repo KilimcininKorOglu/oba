@@ -878,6 +878,9 @@ func serveCmd(args []string) int {
 		configWatcher, err := config.NewConfigWatcher(&config.WatcherConfig{
 			FilePath: *configFile,
 			OnChange: srv.handleConfigReload,
+			OnError: func(err error) {
+				srv.logger.WithSource("config").Error("config reload failed", "error", err)
+			},
 		})
 		if err != nil {
 			srv.logger.WithSource("system").Warn("failed to create config watcher", "error", err)
