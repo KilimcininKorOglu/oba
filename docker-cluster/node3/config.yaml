@@ -34,7 +34,9 @@ logging:
 rest:
   enabled: true
   address: ":8080"
-  jwtSecret: "cluster-jwt-secret-change-in-production"
+  # IMPORTANT: Set a strong random secret (32+ bytes) in production.
+  # Generate with: openssl rand -hex 32
+  jwtSecret: ""
   internalSecret: "cluster-internal-secret-change-in-production"
   tokenTTL: 24h
   rateLimit: 100
