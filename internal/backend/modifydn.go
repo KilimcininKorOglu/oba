@@ -148,6 +148,15 @@ func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
 		return wrapStorageError(err)
 	}
 
+	// Re-check newDN existence within write transaction to prevent TOCTOU race
+	if !strings.EqualFold(normalizedDN, newDN) {
+		_, err = b.engine.Get(txn, newDN)
+		if err == nil {
+			b.engine.Rollback(txn)
+			return ErrEntryExists
+		}
+	}
+
 	// Delete the old entry
 	if err := b.engine.Delete(txn, normalizedDN); err != nil {
 		b.engine.Rollback(txn)
