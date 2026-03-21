@@ -887,14 +887,32 @@ func (rm *RestoreManager) restoreMultiFile(in *os.File, opts *RestoreOptions, da
 		}
 		fileName := string(nameBytes)
 
+		// Validate filename to prevent path traversal
+		cleanName := filepath.Clean(fileName)
+		if cleanName != filepath.Base(cleanName) || strings.Contains(cleanName, "..") {
+			return nil, fmt.Errorf("%w: invalid file name in backup: %s", ErrRestoreFailed, fileName)
+		}
+		fileName = cleanName
+
 		// Read file size
 		var fileSize int64
 		if err := binary.Read(reader, binary.LittleEndian, &fileSize); err != nil {
 			return nil, fmt.Errorf("%w: failed to read file size: %v", ErrRestoreFailed, err)
 		}
 
-		// Create output file
+		// Create output file with path traversal verification
 		outPath := filepath.Join(dataDir, fileName)
+		absDataDir, err := filepath.Abs(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		}
+		absOutPath, err := filepath.Abs(outPath)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		}
+		if !strings.HasPrefix(absOutPath, absDataDir+string(filepath.Separator)) {
+			return nil, fmt.Errorf("%w: path traversal detected: %s", ErrRestoreFailed, fileName)
+		}
 		out, err := os.Create(outPath)
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed to create file %s: %v", ErrRestoreFailed, fileName, err)
