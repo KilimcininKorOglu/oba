@@ -243,6 +243,25 @@ func RateLimitMiddleware(requestsPerSecond int) Middleware {
 	buckets := make(map[string]*tokenBucket)
 	var mu sync.Mutex
 
+	// Evict stale buckets every 60 seconds
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			mu.Lock()
+			now := time.Now()
+			for ip, bucket := range buckets {
+				bucket.mu.Lock()
+				stale := now.Sub(bucket.lastAccess) > 5*time.Minute
+				bucket.mu.Unlock()
+				if stale {
+					delete(buckets, ip)
+				}
+			}
+			mu.Unlock()
+		}
+	}()
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := getClientIP(r)
@@ -271,15 +290,18 @@ type tokenBucket struct {
 	maxTokens  float64
 	refillRate float64
 	lastRefill time.Time
+	lastAccess time.Time
 	mu         sync.Mutex
 }
 
 func newTokenBucket(rps int) *tokenBucket {
+	now := time.Now()
 	return &tokenBucket{
 		tokens:     float64(rps),
 		maxTokens:  float64(rps),
 		refillRate: float64(rps),
-		lastRefill: time.Now(),
+		lastRefill: now,
+		lastAccess: now,
 	}
 }
 
@@ -288,6 +310,7 @@ func (b *tokenBucket) Allow() bool {
 	defer b.mu.Unlock()
 
 	now := time.Now()
+	b.lastAccess = now
 	elapsed := now.Sub(b.lastRefill).Seconds()
 	b.tokens = min(b.maxTokens, b.tokens+elapsed*b.refillRate)
 	b.lastRefill = now
@@ -300,15 +323,6 @@ func (b *tokenBucket) Allow() bool {
 }
 
 func getClientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
-
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
-	}
-
 	ip := r.RemoteAddr
 	if idx := strings.LastIndex(ip, ":"); idx != -1 {
 		ip = ip[:idx]
