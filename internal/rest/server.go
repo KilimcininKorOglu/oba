@@ -260,6 +260,7 @@ func (s *Server) Stop(ctx context.Context) error {
 		}
 	}
 
+	s.handlers.StopAudit()
 	s.logger.WithSource("system").Info("REST server stopped")
 	return nil
 }

@@ -50,16 +50,30 @@ type Handlers struct {
 
 	// Shared secret for internal cluster endpoints
 	internalSecret string
+
+	// Buffered audit log channel
+	auditCh   chan auditEntry
+	auditDone chan struct{}
+}
+
+type auditEntry struct {
+	logger logging.Logger
+	msg    string
+	fields []interface{}
 }
 
 // NewHandlers creates new handlers.
 func NewHandlers(be *backend.ObaBackend, auth *Authenticator, internalSecret string) *Handlers {
-	return &Handlers{
+	h := &Handlers{
 		backend:        be,
 		auth:           auth,
 		internalSecret: internalSecret,
 		startTime:      time.Now(),
+		auditCh:        make(chan auditEntry, 1024),
+		auditDone:      make(chan struct{}),
 	}
+	go h.auditWorker()
+	return h
 }
 
 // SetACLManager sets the ACL manager for ACL-related endpoints.
@@ -87,6 +101,19 @@ func (h *Handlers) DecrementConnections() {
 	atomic.AddInt64(&h.activeConns, -1)
 }
 
+func (h *Handlers) auditWorker() {
+	defer close(h.auditDone)
+	for entry := range h.auditCh {
+		entry.logger.Info(entry.msg, entry.fields...)
+	}
+}
+
+// StopAudit drains and stops the audit log worker.
+func (h *Handlers) StopAudit() {
+	close(h.auditCh)
+	<-h.auditDone
+}
+
 // auditLog logs an audit message with user context and client IP
 func (h *Handlers) auditLog(r *http.Request, msg string, keyvals ...interface{}) {
 	h.auditLogWithUser(r, "", msg, keyvals...)
@@ -108,10 +135,11 @@ func (h *Handlers) auditLogWithUser(r *http.Request, user string, msg string, ke
 	// Add client IP
 	keyvals = append(keyvals, "remoteAddr", getClientIPFromRequest(r))
 
-	// Audit logging must never block request handling.
-	// In cluster mode, log persistence may briefly wait for Raft replay.
 	fields := append([]interface{}(nil), keyvals...)
-	go logger.Info(msg, fields...)
+	select {
+	case h.auditCh <- auditEntry{logger: logger, msg: msg, fields: fields}:
+	default:
+	}
 }
 
 // getClientIPFromRequest extracts client IP from request
