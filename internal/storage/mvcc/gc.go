@@ -230,14 +230,7 @@ func (gc *GarbageCollector) Collect() (int, error) {
 
 	startTime := time.Now()
 
-	// Get the oldest active snapshot timestamp
 	oldestSnapshot := gc.getOldestVisibleTimestamp()
-
-	// If there are no active snapshots, use the current timestamp
-	// This means all committed versions except the latest can be collected
-	if oldestSnapshot == 0 && gc.snapshotManager != nil {
-		oldestSnapshot = gc.snapshotManager.CurrentTimestamp()
-	}
 
 	// Collect garbage from the version store
 	versionsCollected := 0
@@ -278,14 +271,8 @@ func (gc *GarbageCollector) CollectEntry(dn string) error {
 		return ErrEntryNotFound
 	}
 
-	// Get the oldest active snapshot timestamp
-	oldestSnapshot := gc.getOldestVisibleTimestamp()
-	if oldestSnapshot == 0 && gc.snapshotManager != nil {
-		oldestSnapshot = gc.snapshotManager.CurrentTimestamp()
-	}
-
 	// Collect garbage for this specific entry
-	return gc.collectEntryVersions(dn, oldestSnapshot)
+	return gc.collectEntryVersions(dn, gc.getOldestVisibleTimestamp())
 }
 
 // collectEntryVersions frees the pages of the old versions of an entry.
@@ -318,14 +305,20 @@ func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint6
 	return errors.Join(errs...)
 }
 
-// getOldestVisibleTimestamp returns the oldest timestamp that is still visible
-// to any active snapshot.
+// getOldestVisibleTimestamp returns the oldest timestamp that a reader can have.
+// Without an active reader it is the current one, so every committed version
+// except the latest can go.
 func (gc *GarbageCollector) getOldestVisibleTimestamp() uint64 {
 	if gc.snapshotManager == nil {
 		return 0
 	}
 
-	return gc.snapshotManager.GetOldestActiveSnapshot()
+	// A reader that starts after the second call has at least this timestamp.
+	current := gc.snapshotManager.CurrentTimestamp()
+	if oldest := gc.snapshotManager.GetOldestActiveSnapshot(); oldest != 0 {
+		return min(oldest, current)
+	}
+	return current
 }
 
 // collectUnreferencedPages identifies and frees pages that are no longer

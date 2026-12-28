@@ -241,18 +241,20 @@ func (sm *SnapshotManager) GetSnapshot(timestamp uint64) *Snapshot {
 	return sm.snapshots[timestamp]
 }
 
-// GetOldestActiveSnapshot returns the timestamp of the oldest active snapshot.
+// GetOldestActiveSnapshot returns the timestamp of the oldest active snapshot,
+// those of the active transactions included.
 // This is used to determine which old versions can be garbage collected.
 // Returns 0 if there are no active snapshots.
 func (sm *SnapshotManager) GetOldestActiveSnapshot() uint64 {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 
-	if len(sm.snapshots) == 0 {
-		return 0
-	}
-
 	var oldest = ^uint64(0) // Max uint64
+	if sm.txManager != nil {
+		if ts, found := sm.txManager.OldestSnapshot(); found {
+			oldest = ts
+		}
+	}
 	for ts, snapshot := range sm.snapshots {
 		if !snapshot.IsReleased() && ts < oldest {
 			oldest = ts

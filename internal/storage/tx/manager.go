@@ -35,6 +35,10 @@ type TxManager struct {
 	// wal is the Write-Ahead Log for durability.
 	wal *storage.WAL
 
+	// clock returns the timestamp of the last commit that readers see. Without a
+	// clock the ID of a transaction is its snapshot.
+	clock func() uint64
+
 	// mu protects activeTx map.
 	mu sync.RWMutex
 
@@ -68,12 +72,39 @@ func (tm *TxManager) Begin() (*Transaction, error) {
 	// Create the transaction
 	tx := NewTransaction(txID, startLSN)
 
-	// Add to active transactions
+	// The snapshot is taken under the lock, so OldestSnapshot never misses a
+	// transaction that has an older one.
 	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if tm.clock != nil {
+		tx.Snapshot = tm.clock()
+	}
 	tm.activeTx[txID] = tx
-	tm.mu.Unlock()
-
 	return tx, nil
+}
+
+// SetClock sets the source of the snapshots. Call it before the first Begin.
+func (tm *TxManager) SetClock(clock func() uint64) {
+	tm.clock = clock
+}
+
+// OldestSnapshot returns the oldest snapshot of the active transactions, and
+// false when no transaction is active. Without a clock the snapshots are no
+// timestamps, so it finds none.
+func (tm *TxManager) OldestSnapshot() (uint64, bool) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+
+	oldest, found := uint64(0), false
+	if tm.clock == nil {
+		return oldest, found
+	}
+	for _, tx := range tm.activeTx {
+		if !found || tx.Snapshot < oldest {
+			oldest, found = tx.Snapshot, true
+		}
+	}
+	return oldest, found
 }
 
 // Commit commits a transaction without changes. See CommitData.

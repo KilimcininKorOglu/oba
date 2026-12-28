@@ -56,7 +56,8 @@ type Transaction struct {
 	// WriteSet contains the pages modified during this transaction.
 	WriteSet []storage.PageID
 
-	// Snapshot is the snapshot timestamp for MVCC.
+	// Snapshot is the timestamp of the last commit that the transaction sees.
+	// It does not change after Begin.
 	Snapshot uint64
 
 	// mu protects concurrent access to the transaction.
@@ -72,7 +73,7 @@ func NewTransaction(id, startLSN uint64) *Transaction {
 		StartLSN:  startLSN,
 		ReadSet:   make([]storage.PageID, 0),
 		WriteSet:  make([]storage.PageID, 0),
-		Snapshot:  id, // Use transaction ID as snapshot timestamp
+		Snapshot:  id, // TxManager.Begin replaces it when it has a clock
 	}
 }
 

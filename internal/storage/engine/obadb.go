@@ -186,6 +186,9 @@ func (db *ObaDB) openFiles() error {
 	}
 	db.versionStore = mvcc.NewVersionStore(db.pageManager)
 	db.snapshotManager = mvcc.NewSnapshotManager(db.txManager)
+	if db.txManager != nil {
+		db.txManager.SetClock(db.snapshotManager.CurrentTimestamp)
+	}
 	return nil
 }
 
@@ -369,8 +372,11 @@ func (db *ObaDB) commit(txnIface any, write func(*tx.TxManager, *tx.Transaction,
 		}
 		return err
 	}
-	db.versionStore.CommitVersion(txn, db.snapshotManager.AdvanceTimestamp())
+	// The timestamp becomes the current one last, so a new transaction sees all
+	// changes of this one or none.
+	db.versionStore.CommitVersion(txn, db.snapshotManager.CurrentTimestamp()+1)
 	db.values.commit(txn.ID)
+	db.snapshotManager.AdvanceTimestamp()
 	db.dirty = db.dirty || len(data) > 0
 	return nil
 }
