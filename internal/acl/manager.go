@@ -539,11 +539,7 @@ func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolic
 
 // AddRuleFromRaft adds a rule from Raft replication.
 func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
-	if ruleData == nil {
-		return fmt.Errorf("rule data cannot be nil")
-	}
-
-	rule, err := ruleDataToACL(ruleData)
+	rule, err := newRuleFromRaft(ruleData)
 	if err != nil {
 		return err
 	}
@@ -568,11 +564,7 @@ func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
 
 // UpdateRuleFromRaft updates a rule from Raft replication.
 func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
-	if ruleData == nil {
-		return fmt.Errorf("rule data cannot be nil")
-	}
-
-	rule, err := ruleDataToACL(ruleData)
+	rule, err := newRuleFromRaft(ruleData)
 	if err != nil {
 		return err
 	}
@@ -690,47 +682,42 @@ func (m *Manager) RestoreACLSnapshot(data []byte) error {
 
 // ruleDataToACL converts raft.ACLRuleData to ACL.
 func ruleDataToACL(data *raft.ACLRuleData) (*ACL, error) {
-	rule := &ACL{
+	rights, err := ParseRights(data.Rights)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := ParseScope(data.Scope)
+	if err != nil {
+		return nil, err
+	}
+	return &ACL{
 		Target:     data.Target,
 		Subject:    data.Subject,
+		Scope:      scope,
+		Rights:     rights,
 		Attributes: data.Attributes,
 		Deny:       data.Deny,
-	}
+	}, nil
+}
 
-	// Parse scope
-	switch strings.ToLower(data.Scope) {
-	case "base", "":
-		rule.Scope = ScopeBase
-	case "one", "onelevel":
-		rule.Scope = ScopeOne
-	case "sub", "subtree":
-		rule.Scope = ScopeSubtree
-	default:
-		return nil, fmt.Errorf("invalid scope: %s", data.Scope)
+// newRuleFromRaft converts the rule of an add or update command. It refuses the
+// rules that AddRule refuses.
+func newRuleFromRaft(data *raft.ACLRuleData) (*ACL, error) {
+	if data == nil {
+		return nil, fmt.Errorf("rule data cannot be nil")
 	}
-
-	// Parse rights
-	for _, r := range data.Rights {
-		switch strings.ToLower(r) {
-		case "read":
-			rule.Rights |= Read
-		case "write":
-			rule.Rights |= Write
-		case "add":
-			rule.Rights |= Add
-		case "delete":
-			rule.Rights |= Delete
-		case "search":
-			rule.Rights |= Search
-		case "compare":
-			rule.Rights |= Compare
-		case "all":
-			rule.Rights = All
-		default:
-			return nil, fmt.Errorf("invalid right: %s", r)
-		}
+	rule, err := ruleDataToACL(data)
+	if err != nil {
+		return nil, err
 	}
-
+	switch {
+	case rule.Target == "":
+		return nil, ErrMissingTarget
+	case rule.Subject == "":
+		return nil, ErrMissingSubject
+	case rule.Rights == 0:
+		return nil, ErrMissingRights
+	}
 	return rule, nil
 }
 
