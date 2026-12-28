@@ -427,5 +427,5 @@ done
 
 1. Changes must be made on the leader node. Followers will reject write operations.
 2. File-based operations (reload, save) only affect the local node.
-3. Initial ACL configuration is loaded from local `aclFile` on each node startup.
-4. For consistent initial state, ensure all nodes have identical `acl.yaml` files.
+3. The local `aclFile` of each node applies until the first ACL change through the REST API. Ensure all nodes have identical `acl.yaml` files.
+4. Each change through the REST API stores the complete rules and the default policy in the Raft log. From then on the cluster uses these after every restart, and the content of `aclFile` has no effect on them.

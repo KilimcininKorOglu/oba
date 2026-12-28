@@ -225,11 +225,6 @@ func CreateACLAddRuleCommand(rule *ACLRuleData, index int, version uint64) (*Com
 	return newACLCommand(CmdACLAddRule, &ACLCommand{Rule: rule, RuleIndex: index, Version: version})
 }
 
-// CreateACLUpdateRuleCommand creates a Raft command for updating an ACL rule.
-func CreateACLUpdateRuleCommand(rule *ACLRuleData, index int, version uint64) (*Command, error) {
-	return newACLCommand(CmdACLUpdateRule, &ACLCommand{Rule: rule, RuleIndex: index, Version: version})
-}
-
 // CreateACLDeleteRuleCommand creates a Raft command for deleting an ACL rule.
 func CreateACLDeleteRuleCommand(index int, version uint64) (*Command, error) {
 	return newACLCommand(CmdACLDeleteRule, &ACLCommand{RuleIndex: index, Version: version})

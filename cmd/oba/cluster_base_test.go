@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/raft"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 const clusterUsers = "ou=users,dc=example,dc=com"
@@ -34,6 +36,26 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
+const clusterACL = `defaultPolicy: deny
+rules:
+  - target: "ou=users,dc=example,dc=com"
+    subject: "authenticated"
+    rights: [read]
+`
+
+// aclFileIn returns the ACL file of a node. It writes one at the first start.
+func aclFileIn(t *testing.T, nodeDir string) string {
+	t.Helper()
+	path := filepath.Join(nodeDir, "acl.yaml")
+	_, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		testutil.NoError(t, os.MkdirAll(nodeDir, 0o700))
+		err = os.WriteFile(path, []byte(clusterACL), 0o600)
+	}
+	testutil.NoError(t, err)
+	return path
+}
+
 // startCluster starts one server for each peer, with its data below dir.
 func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPServer {
 	t.Helper()
@@ -41,7 +63,10 @@ func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPSe
 	for _, peer := range peers {
 		nodeDir := filepath.Join(dir, strconv.FormatUint(peer.ID, 10))
 		cfg := config.DefaultConfig()
-		cfg.Directory.BaseDN = "dc=example,dc=com"
+		cfg.ACLFile = aclFileIn(t, nodeDir)
+		cfg.Directory = config.DirectoryConfig{BaseDN: "dc=example,dc=com", RootDN: rootDN, RootPassword: rootPW}
+		cfg.REST.Enabled = true
+		cfg.REST.Address = freeAddr(t)
 		cfg.Cluster = config.ClusterConfig{
 			Enabled:  true,
 			NodeID:   peer.ID,
@@ -56,6 +81,7 @@ func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPSe
 		if err != nil {
 			t.Fatalf("NewServer: %v", err)
 		}
+		srv.setConfigFile(&serveOptions{configFile: filepath.Join(nodeDir, "config.yaml")}) // The settings replicate only with a file.
 		if err := srv.Start(); err != nil {
 			t.Fatalf("Start: %v", err)
 		}

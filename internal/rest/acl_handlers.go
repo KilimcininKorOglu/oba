@@ -2,6 +2,7 @@ package rest
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -129,51 +130,47 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// In cluster mode, route through Raft
-	if h.clusterBackend != nil {
-		if !h.requireLeader(w) {
-			return
-		}
-
-		ruleData := aclRuleToRaftData(&req.Rule)
-		version := h.aclManager.GetVersion() + 1
-
-		if err := h.clusterBackend.ProposeACLAddRule(ruleData, req.Index, version); err != nil {
-			writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-			return
-		}
-
-		h.auditLog(r, "ACL rule added via Raft", "target", rule.Target, "subject", rule.Subject)
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"message":    "rule added and replicated",
-			"rule":       aclRuleToJSON(rule),
-			"replicated": true,
-		})
-		return
+	if h.changeACL(w, acl.InsertRule(rule, req.Index), http.StatusCreated, "rule added", map[string]any{"rule": aclRuleToJSON(rule)}) {
+		h.auditLog(r, "ACL rule added", "target", rule.Target, "subject", rule.Subject)
 	}
-
-	// Standalone mode - direct add
-	if err := h.aclManager.AddRule(rule, req.Index); err != nil {
-		writeError(w, http.StatusBadRequest, "add_failed", err.Error())
-		return
-	}
-
-	h.auditLog(r, "ACL rule added", "target", rule.Target, "subject", rule.Subject)
-	h.writeSaved(w, http.StatusCreated, map[string]any{
-		"message": "rule added",
-		"rule":    aclRuleToJSON(rule),
-	}, h.aclManager.SaveChange())
 }
 
-// requireLeader tells if this node may write to the Raft log, and answers the
-// request if not.
-func (h *Handlers) requireLeader(w http.ResponseWriter) bool {
-	if h.clusterBackend.IsLeader() {
+// changeACL makes the edit and answers the request. It tells if the rules
+// changed. A cluster writes the new rules to its Raft log, and a single server
+// writes them to its ACL file.
+func (h *Handlers) changeACL(w http.ResponseWriter, edit acl.Edit, status int, message string, answer map[string]any) bool {
+	if h.clusterBackend == nil {
+		if err := h.aclManager.Change(edit); err != nil {
+			h.refuseACLChange(w, err)
+			return false
+		}
+		answer["message"] = message
+		h.writeSaved(w, status, answer, h.aclManager.SaveChange())
 		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, "not_leader",
-		"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
-	return false
+
+	err := h.clusterBackend.ProposeACL(func() (*raft.ACLCommand, error) { return h.aclManager.Proposal(edit) })
+	if err != nil {
+		h.refuseACLChange(w, err)
+		return false
+	}
+	answer["message"], answer["replicated"] = message+" and replicated", true
+	writeJSON(w, status, answer)
+	return true
+}
+
+func (h *Handlers) refuseACLChange(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, acl.ErrInvalidChange):
+		writeError(w, http.StatusBadRequest, "change_failed", err.Error())
+	case errors.Is(err, raft.ErrNotLeader):
+		writeError(w, http.StatusServiceUnavailable, "not_leader",
+			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+	case errors.Is(err, raft.ErrLeaderNotReady):
+		writeError(w, http.StatusServiceUnavailable, "leader_not_ready", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
+	}
 }
 
 // ruleIndex returns the index in the path of an existing rule. For any other
@@ -217,40 +214,9 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// In cluster mode, route through Raft
-	if h.clusterBackend != nil {
-		if !h.requireLeader(w) {
-			return
-		}
-
-		ruleData := aclRuleToRaftData(&req)
-		version := h.aclManager.GetVersion() + 1
-
-		if err := h.clusterBackend.ProposeACLUpdateRule(ruleData, index, version); err != nil {
-			writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-			return
-		}
-
-		h.auditLog(r, "ACL rule updated via Raft", "index", index, "target", rule.Target)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"message":    "rule updated and replicated",
-			"rule":       aclRuleToJSON(rule),
-			"replicated": true,
-		})
-		return
+	if h.changeACL(w, acl.ReplaceRule(index, rule), http.StatusOK, "rule updated", map[string]any{"rule": aclRuleToJSON(rule)}) {
+		h.auditLog(r, "ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
 	}
-
-	// Standalone mode - direct update
-	if err := h.aclManager.UpdateRule(index, rule); err != nil {
-		writeError(w, http.StatusBadRequest, "update_failed", err.Error())
-		return
-	}
-
-	h.auditLog(r, "ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
-	h.writeSaved(w, http.StatusOK, map[string]any{
-		"message": "rule updated",
-		"rule":    aclRuleToJSON(rule),
-	}, h.aclManager.SaveChange())
 }
 
 // HandleDeleteACLRule handles DELETE /api/v1/acl/rules/{index}
@@ -267,35 +233,9 @@ func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// In cluster mode, route through Raft
-	if h.clusterBackend != nil {
-		if !h.requireLeader(w) {
-			return
-		}
-
-		version := h.aclManager.GetVersion() + 1
-
-		if err := h.clusterBackend.ProposeACLDeleteRule(index, version); err != nil {
-			writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-			return
-		}
-
-		h.auditLog(r, "ACL rule deleted via Raft", "index", index)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"message":    "rule deleted and replicated",
-			"replicated": true,
-		})
-		return
+	if h.changeACL(w, acl.RemoveRule(index), http.StatusOK, "rule deleted", map[string]any{}) {
+		h.auditLog(r, "ACL rule deleted", "index", index)
 	}
-
-	// Standalone mode - direct delete
-	if err := h.aclManager.DeleteRule(index); err != nil {
-		writeError(w, http.StatusNotFound, "delete_failed", err.Error())
-		return
-	}
-
-	h.auditLog(r, "ACL rule deleted", "index", index)
-	h.writeSaved(w, http.StatusOK, map[string]any{"message": "rule deleted"}, h.aclManager.SaveChange())
 }
 
 // HandleSetDefaultPolicy handles PUT /api/v1/acl/default
@@ -320,39 +260,9 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// In cluster mode, route through Raft
-	if h.clusterBackend != nil {
-		if !h.requireLeader(w) {
-			return
-		}
-
-		version := h.aclManager.GetVersion() + 1
-
-		if err := h.clusterBackend.ProposeACLSetDefault(req.Policy, version); err != nil {
-			writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-			return
-		}
-
-		h.auditLog(r, "ACL default policy changed via Raft", "policy", req.Policy)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"message":    "default policy updated and replicated",
-			"policy":     req.Policy,
-			"replicated": true,
-		})
-		return
+	if h.changeACL(w, acl.ReplacePolicy(req.Policy), http.StatusOK, "default policy updated", map[string]any{"policy": req.Policy}) {
+		h.auditLog(r, "ACL default policy changed", "policy", req.Policy)
 	}
-
-	// Standalone mode - direct update
-	if err := h.aclManager.SetDefaultPolicy(req.Policy); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_policy", err.Error())
-		return
-	}
-
-	h.auditLog(r, "ACL default policy changed", "policy", req.Policy)
-	h.writeSaved(w, http.StatusOK, map[string]any{
-		"message": "default policy updated",
-		"policy":  req.Policy,
-	}, h.aclManager.SaveChange())
 }
 
 // HandleReloadACL handles POST /api/v1/acl/reload
@@ -533,16 +443,4 @@ func extractPathParam(path, prefix string) string {
 		return after
 	}
 	return ""
-}
-
-// aclRuleToRaftData converts ACLRuleJSON to raft.ACLRuleData for Raft replication.
-func aclRuleToRaftData(j *ACLRuleJSON) *raft.ACLRuleData {
-	return &raft.ACLRuleData{
-		Target:     j.Target,
-		Subject:    j.Subject,
-		Scope:      j.Scope,
-		Rights:     j.Rights,
-		Attributes: j.Attributes,
-		Deny:       j.Deny,
-	}
 }

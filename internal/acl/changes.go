@@ -2,6 +2,7 @@ package acl
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,41 +11,30 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/raft"
 )
 
-// ruleEdit changes a copy of the configuration.
-type ruleEdit func(config *Config) error
+// ErrInvalidChange reports a change that the rules do not allow.
+var ErrInvalidChange = errors.New("invalid ACL change")
 
-// change makes an edited copy of the configuration current. A reader that holds
-// the configuration from before keeps it unchanged. After an error nothing is
-// different.
-func (m *Manager) change(edit ruleEdit) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// Edit changes a copy of the configuration.
+type Edit func(config *Config) error
 
-	changed := &Config{DefaultPolicy: m.config.DefaultPolicy, Rules: slices.Clone(m.config.Rules)}
-	if err := edit(changed); err != nil {
-		return err
-	}
-	m.config = changed
-	m.evaluator = NewEvaluator(changed)
-	return nil
-}
-
-// addRule inserts the rule before index, or at the end for an index that no
-// rule has.
-func addRule(rule *ACL, index int) ruleEdit {
+// InsertRule inserts the rule before index, or at the end for an index that no
+// rule has, such as -1.
+func InsertRule(rule *ACL, index int) Edit {
 	return func(config *Config) error {
 		if err := ValidateRule(rule); err != nil {
 			return err
 		}
-		if index < 0 || index > len(config.Rules) {
-			index = len(config.Rules)
+		at := index
+		if at < 0 || at > len(config.Rules) {
+			at = len(config.Rules)
 		}
-		config.Rules = slices.Insert(config.Rules, index, rule)
+		config.Rules = slices.Insert(config.Rules, at, rule)
 		return nil
 	}
 }
 
-func updateRule(index int, rule *ACL) ruleEdit {
+// ReplaceRule replaces the rule at index.
+func ReplaceRule(index int, rule *ACL) Edit {
 	return func(config *Config) error {
 		if err := ValidateRule(rule); err != nil {
 			return err
@@ -57,7 +47,8 @@ func updateRule(index int, rule *ACL) ruleEdit {
 	}
 }
 
-func deleteRule(index int) ruleEdit {
+// RemoveRule removes the rule at index.
+func RemoveRule(index int) Edit {
 	return func(config *Config) error {
 		if err := config.checkIndex(index); err != nil {
 			return err
@@ -67,7 +58,8 @@ func deleteRule(index int) ruleEdit {
 	}
 }
 
-func setPolicy(policy string) ruleEdit {
+// ReplacePolicy sets the policy for a request that no rule matches.
+func ReplacePolicy(policy string) Edit {
 	return func(config *Config) error {
 		if err := ValidatePolicy(policy); err != nil {
 			return err
@@ -77,7 +69,7 @@ func setPolicy(policy string) ruleEdit {
 	}
 }
 
-func replaceRules(data []raft.ACLRuleData, policy string) ruleEdit {
+func replaceAll(data []raft.ACLRuleData, policy string) Edit {
 	return func(config *Config) error {
 		config.DefaultPolicy = policy
 		config.Rules = make([]*ACL, len(data))
@@ -99,6 +91,15 @@ func (c *Config) checkIndex(index int) error {
 	return nil
 }
 
+// with returns an edited copy of the configuration.
+func (c *Config) with(edit Edit) (*Config, error) {
+	changed := &Config{DefaultPolicy: c.DefaultPolicy, Rules: slices.Clone(c.Rules)}
+	if err := edit(changed); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidChange, err)
+	}
+	return changed, nil
+}
+
 // ValidatePolicy reports why policy is no default policy.
 func ValidatePolicy(policy string) error {
 	if policy = strings.ToLower(policy); policy != "allow" && policy != "deny" {
@@ -107,45 +108,39 @@ func ValidatePolicy(policy string) error {
 	return nil
 }
 
-// AddRule adds a rule before the rule at index. With -1 it is the last rule.
-func (m *Manager) AddRule(rule *ACL, index int) error {
-	if err := m.change(addRule(rule, index)); err != nil {
+// Change makes an edited copy of the configuration current. A reader that holds
+// the configuration from before keeps it unchanged. After an error nothing is
+// different.
+func (m *Manager) Change(edit Edit) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	changed, err := m.config.with(edit)
+	if err != nil {
 		return err
 	}
-	m.logInfo("ACL rule added", "index", index, "target", rule.Target, "subject", rule.Subject)
+	m.config = changed
+	m.evaluator = NewEvaluator(changed)
 	return nil
 }
 
-// UpdateRule replaces the rule at index.
-func (m *Manager) UpdateRule(index int, rule *ACL) error {
-	if err := m.change(updateRule(index, rule)); err != nil {
-		return err
+// Proposal returns the complete rules after an edit, for the Raft log. It does
+// not change the current rules.
+func (m *Manager) Proposal(edit Edit) (*raft.ACLCommand, error) {
+	changed, err := m.GetConfig().with(edit)
+	if err != nil {
+		return nil, err
 	}
-	m.logInfo("ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
-	return nil
-}
-
-// DeleteRule removes the rule at index.
-func (m *Manager) DeleteRule(index int) error {
-	if err := m.change(deleteRule(index)); err != nil {
-		return err
-	}
-	m.logInfo("ACL rule deleted", "index", index)
-	return nil
-}
-
-// SetDefaultPolicy sets the policy for a request that no rule matches.
-func (m *Manager) SetDefaultPolicy(policy string) error {
-	if err := m.change(setPolicy(policy)); err != nil {
-		return err
-	}
-	m.logInfo("ACL default policy changed", "policy", policy)
-	return nil
+	return &raft.ACLCommand{
+		DefaultPolicy: changed.DefaultPolicy,
+		Rules:         rulesToData(changed.Rules),
+		Version:       m.GetVersion() + 1,
+	}, nil
 }
 
 // applyFromRaft makes a replicated change current.
-func (m *Manager) applyFromRaft(edit ruleEdit) error {
-	if err := m.change(edit); err != nil {
+func (m *Manager) applyFromRaft(edit Edit) error {
+	if err := m.Change(edit); err != nil {
 		return err
 	}
 	m.version.Add(1)
@@ -154,7 +149,7 @@ func (m *Manager) applyFromRaft(edit ruleEdit) error {
 
 // ApplyFullConfigFromRaft applies a full ACL config from Raft replication.
 func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolicy string) error {
-	if err := m.applyFromRaft(replaceRules(rules, defaultPolicy)); err != nil {
+	if err := m.applyFromRaft(replaceAll(rules, defaultPolicy)); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -165,13 +160,15 @@ func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolic
 	return nil
 }
 
-// AddRuleFromRaft adds a rule from Raft replication.
+// AddRuleFromRaft adds a rule from the log of an older version, which stored
+// single changes. So do UpdateRuleFromRaft, DeleteRuleFromRaft and
+// SetDefaultPolicyFromRaft.
 func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
 	rule, err := newRuleFromRaft(ruleData)
 	if err != nil {
 		return err
 	}
-	if err := m.applyFromRaft(addRule(rule, index)); err != nil {
+	if err := m.applyFromRaft(InsertRule(rule, index)); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule added from Raft", "index", index, "target", rule.Target)
@@ -184,7 +181,7 @@ func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) erro
 	if err != nil {
 		return err
 	}
-	if err := m.applyFromRaft(updateRule(index, rule)); err != nil {
+	if err := m.applyFromRaft(ReplaceRule(index, rule)); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule updated from Raft", "index", index, "target", rule.Target)
@@ -193,7 +190,7 @@ func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) erro
 
 // DeleteRuleFromRaft deletes a rule from Raft replication.
 func (m *Manager) DeleteRuleFromRaft(index int) error {
-	if err := m.applyFromRaft(deleteRule(index)); err != nil {
+	if err := m.applyFromRaft(RemoveRule(index)); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule deleted from Raft", "index", index)
@@ -202,7 +199,7 @@ func (m *Manager) DeleteRuleFromRaft(index int) error {
 
 // SetDefaultPolicyFromRaft sets default policy from Raft replication.
 func (m *Manager) SetDefaultPolicyFromRaft(policy string) error {
-	if err := m.applyFromRaft(setPolicy(policy)); err != nil {
+	if err := m.applyFromRaft(ReplacePolicy(policy)); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL default policy set from Raft", "policy", policy)
@@ -232,7 +229,7 @@ func (m *Manager) RestoreACLSnapshot(data []byte) error {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return fmt.Errorf("failed to unmarshal ACL snapshot: %w", err)
 	}
-	if err := m.change(replaceRules(snapshot.Rules, snapshot.DefaultPolicy)); err != nil {
+	if err := m.Change(replaceAll(snapshot.Rules, snapshot.DefaultPolicy)); err != nil {
 		return err
 	}
 	m.version.Store(snapshot.Version)

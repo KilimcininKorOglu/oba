@@ -927,6 +927,28 @@ func (n *Node) notifyLeading(entry *LogEntry) {
 	}
 }
 
+// waitLeaderReady waits until this leader has applied an entry of its own term,
+// and so all entries of the earlier leaders.
+func (n *Node) waitLeaderReady(timeout time.Duration) error {
+	deadline := time.After(timeout)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for n.IsLeader() {
+		if n.state.Log().TermAt(n.state.LastApplied()) == n.Term() {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			return ErrLeaderNotReady
+		case <-n.stopCh:
+			return ErrNodeStopped
+		}
+	}
+	return ErrNotLeader
+}
+
 func (n *Node) applyCommand(entry *LogEntry) error {
 	if entry.Type != LogEntryCommand || n.stateMachine == nil {
 		return nil

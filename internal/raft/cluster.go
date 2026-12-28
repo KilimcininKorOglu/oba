@@ -12,6 +12,9 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
+// leaderReadyTimeout limits how long an ACL change waits for a new leader.
+const leaderReadyTimeout = 5 * time.Second
+
 // ClusterBackend wraps a storage engine with Raft consensus for cluster mode.
 // Write operations are routed through Raft for replication.
 // Read operations can be served locally or from leader based on consistency requirements.
@@ -29,7 +32,8 @@ type ClusterBackend struct {
 	configApplier ConfigApplier
 	aclApplier    ACLApplier
 
-	mu sync.RWMutex
+	mu    sync.RWMutex
+	aclMu sync.Mutex // one ACL change at a time
 }
 
 // ClusterBackendConfig holds configuration for ClusterBackend.
@@ -366,78 +370,28 @@ func (cb *ClusterBackend) ProposeConfigChange(section string, data map[string]st
 	return cb.node.Propose(cmd)
 }
 
-// ProposeACLFullUpdate proposes a full ACL update through Raft consensus.
-// Only the leader can accept ACL changes.
-func (cb *ClusterBackend) ProposeACLFullUpdate(rules []ACLRuleData, defaultPolicy string, version uint64) error {
-	if !cb.IsLeader() {
-		return ErrNotLeader
-	}
+// ProposeACL writes the complete rules that change returns to the Raft log. A
+// node reads its ACL file before it replays the log, so a command such as
+// "delete rule 3" could mean another rule after a restart. The complete rules
+// mean the same on every node and after every restart.
+//
+// change starts from the current rules, so changes run one after another, and a
+// new leader first applies everything that the earlier leaders wrote.
+func (cb *ClusterBackend) ProposeACL(change func() (*ACLCommand, error)) error {
+	cb.aclMu.Lock()
+	defer cb.aclMu.Unlock()
 
-	cmd, err := CreateACLFullUpdateCommand(rules, defaultPolicy, version)
+	if err := cb.node.waitLeaderReady(leaderReadyTimeout); err != nil {
+		return err
+	}
+	rules, err := change()
 	if err != nil {
 		return err
 	}
-
-	return cb.node.Propose(cmd)
-}
-
-// ProposeACLAddRule proposes adding an ACL rule through Raft consensus.
-// Only the leader can accept ACL changes.
-func (cb *ClusterBackend) ProposeACLAddRule(rule *ACLRuleData, index int, version uint64) error {
-	if !cb.IsLeader() {
-		return ErrNotLeader
-	}
-
-	cmd, err := CreateACLAddRuleCommand(rule, index, version)
+	cmd, err := CreateACLFullUpdateCommand(rules.Rules, rules.DefaultPolicy, rules.Version)
 	if err != nil {
 		return err
 	}
-
-	return cb.node.Propose(cmd)
-}
-
-// ProposeACLUpdateRule proposes updating an ACL rule through Raft consensus.
-// Only the leader can accept ACL changes.
-func (cb *ClusterBackend) ProposeACLUpdateRule(rule *ACLRuleData, index int, version uint64) error {
-	if !cb.IsLeader() {
-		return ErrNotLeader
-	}
-
-	cmd, err := CreateACLUpdateRuleCommand(rule, index, version)
-	if err != nil {
-		return err
-	}
-
-	return cb.node.Propose(cmd)
-}
-
-// ProposeACLDeleteRule proposes deleting an ACL rule through Raft consensus.
-// Only the leader can accept ACL changes.
-func (cb *ClusterBackend) ProposeACLDeleteRule(index int, version uint64) error {
-	if !cb.IsLeader() {
-		return ErrNotLeader
-	}
-
-	cmd, err := CreateACLDeleteRuleCommand(index, version)
-	if err != nil {
-		return err
-	}
-
-	return cb.node.Propose(cmd)
-}
-
-// ProposeACLSetDefault proposes setting the default ACL policy through Raft consensus.
-// Only the leader can accept ACL changes.
-func (cb *ClusterBackend) ProposeACLSetDefault(defaultPolicy string, version uint64) error {
-	if !cb.IsLeader() {
-		return ErrNotLeader
-	}
-
-	cmd, err := CreateACLSetDefaultCommand(defaultPolicy, version)
-	if err != nil {
-		return err
-	}
-
 	return cb.node.Propose(cmd)
 }
 

@@ -7,6 +7,10 @@ var (
 	// ErrNotLeader is returned when a write operation is attempted on a non-leader node.
 	ErrNotLeader = errors.New("raft: not the leader")
 
+	// ErrLeaderNotReady is returned when a new leader has not yet applied all
+	// entries of the earlier leaders.
+	ErrLeaderNotReady = errors.New("raft: the new leader is not ready, try again")
+
 	// ErrLeaderUnknown is returned when the leader is not known.
 	ErrLeaderUnknown = errors.New("raft: leader unknown")
 
