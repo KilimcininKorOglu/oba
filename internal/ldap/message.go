@@ -3,6 +3,8 @@
 package ldap
 
 import (
+	"bytes"
+
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 )
 
@@ -43,73 +45,53 @@ func ParseLDAPMessage(data []byte) (*LDAPMessage, error) {
 		return nil, ErrInvalidMessageID
 	}
 
-	// Record position before reading operation tag
-	opStartOffset := decoder.Offset()
-
-	// Read protocolOp tag
-	class, constructed, tagNum, err := decoder.ReadTag()
+	operation, err := parseOperation(decoder, data)
 	if err != nil {
-		return nil, NewParseError(opStartOffset, "failed to read protocolOp tag", err)
+		return nil, err
 	}
-
-	// Verify it's an APPLICATION tag
-	if class != ber.ClassApplication {
-		return nil, NewParseError(opStartOffset, "protocolOp must have APPLICATION tag class", ErrInvalidOperation)
-	}
-
-	// Read the operation length
-	opLength, err := decoder.ReadLength()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read protocolOp length", err)
-	}
-
-	// Current offset is at the start of operation content
-	opContentStart := decoder.Offset()
-	opContentEnd := opContentStart + opLength
-
-	// Verify we have enough data
-	if opContentEnd > len(data) {
-		return nil, NewParseError(opContentStart, "truncated protocolOp data", ber.ErrUnexpectedEOF)
-	}
-
-	// Extract the operation content data directly from the original data slice
-	opData := make([]byte, opLength)
-	copy(opData, data[opContentStart:opContentEnd])
-
-	// Create the raw operation
-	rawOp := &RawOperation{
-		Tag:  tagNum,
-		Data: opData,
-	}
-
-	// Store whether operation is constructed for potential future use
-	_ = constructed
-
 	msg := &LDAPMessage{
 		MessageID: int(msgID),
-		Operation: rawOp,
+		Operation: operation,
 	}
 
-	// Check if there are controls (optional, context tag [0])
-	// Controls start after the operation content
-	if opContentEnd < seqContentEnd {
-		// Create a new decoder for the remaining data
-		remainingData := data[opContentEnd:seqContentEnd]
-		if len(remainingData) > 0 {
-			controlsDecoder := ber.NewBERDecoder(remainingData)
-
-			// Check if next element is context tag [0] for controls
-			if controlsDecoder.IsContextTag(ContextTagControls) {
-				controls, err := parseControls(controlsDecoder)
-				if err != nil {
-					return nil, NewParseError(opContentEnd, "failed to parse controls", err)
-				}
-				msg.Controls = controls
+	// The optional controls follow the operation.
+	operationEnd := decoder.Offset()
+	if operationEnd < seqContentEnd {
+		rest := ber.NewBERDecoder(data[operationEnd:seqContentEnd])
+		if rest.IsContextTag(ContextTagControls) {
+			msg.Controls, err = parseControls(rest)
+			if err != nil {
+				return nil, NewParseError(operationEnd, "failed to parse controls", err)
 			}
 		}
 	}
 
 	return msg, nil
+}
+
+// parseOperation reads the protocolOp and copies its contents from data, which
+// is the data of the decoder.
+func parseOperation(decoder *ber.BERDecoder, data []byte) (*RawOperation, error) {
+	tagOffset := decoder.Offset()
+	class, _, tagNum, err := decoder.ReadTag()
+	if err != nil {
+		return nil, NewParseError(tagOffset, "failed to read protocolOp tag", err)
+	}
+	if class != ber.ClassApplication {
+		return nil, NewParseError(tagOffset, "protocolOp must have APPLICATION tag class", ErrInvalidOperation)
+	}
+
+	length, err := decoder.ReadLength()
+	if err != nil {
+		return nil, NewParseError(decoder.Offset(), "failed to read protocolOp length", err)
+	}
+	start := decoder.Offset()
+	if length > len(data)-start {
+		return nil, NewParseError(start, "truncated protocolOp data", ber.ErrUnexpectedEOF)
+	}
+	decoder.SetOffset(start + length)
+
+	return &RawOperation{Tag: tagNum, Data: bytes.Clone(data[start : start+length])}, nil
 }
 
 // parseControls parses the Controls field from the decoder.

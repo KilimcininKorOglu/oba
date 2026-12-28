@@ -132,37 +132,37 @@ func ParseBindRequest(data []byte) (*BindRequest, error) {
 
 	case AuthSASL:
 		// SASL authentication: [3] SEQUENCE { mechanism, credentials OPTIONAL }
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "SASL credentials must be constructed", ErrInvalidSASLCredentials)
-		}
-
-		saslDecoder := ber.NewBERDecoder(authData)
-		saslCreds := &SASLCredentials{}
-
-		// Read mechanism (LDAPString - OCTET STRING)
-		mechBytes, err := saslDecoder.ReadOctetString()
-		if err != nil {
-			return nil, NewParseError(decoder.Offset(), "failed to read SASL mechanism", err)
-		}
-		saslCreds.Mechanism = string(mechBytes)
-
-		// Read optional credentials (OCTET STRING)
-		if saslDecoder.Remaining() > 0 {
-			credBytes, err := saslDecoder.ReadOctetString()
-			if err != nil {
-				return nil, NewParseError(decoder.Offset(), "failed to read SASL credentials", err)
-			}
-			saslCreds.Credentials = credBytes
-		}
-
 		req.AuthMethod = AuthMethodSASL
-		req.SASLCredentials = saslCreds
+		req.SASLCredentials, err = parseSASLCredentials(authData, constructed)
+		if err != nil {
+			return nil, err
+		}
 
 	default:
 		return nil, NewParseError(decoder.Offset(), "unknown authentication method tag", ErrUnknownAuthMethod)
 	}
 
 	return req, nil
+}
+
+// parseSASLCredentials parses the mechanism and the optional credentials.
+func parseSASLCredentials(data []byte, constructed bool) (*SASLCredentials, error) {
+	if !constructed {
+		return nil, NewParseError(0, "SASL credentials must be constructed", ErrInvalidSASLCredentials)
+	}
+	decoder := ber.NewBERDecoder(data)
+	mechanism, err := decoder.ReadOctetString()
+	if err != nil {
+		return nil, NewParseError(decoder.Offset(), "failed to read SASL mechanism", err)
+	}
+	credentials := &SASLCredentials{Mechanism: string(mechanism)}
+	if decoder.Remaining() > 0 {
+		credentials.Credentials, err = decoder.ReadOctetString()
+		if err != nil {
+			return nil, NewParseError(decoder.Offset(), "failed to read SASL credentials", err)
+		}
+	}
+	return credentials, nil
 }
 
 // Encode encodes the BindRequest to BER format (without the APPLICATION tag).

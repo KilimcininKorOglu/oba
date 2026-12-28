@@ -2,8 +2,10 @@ package ldap
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
@@ -190,48 +192,17 @@ func TestParseSearchRequest_Basic(t *testing.T) {
 		t.Fatalf("ParseSearchRequest failed: %v", err)
 	}
 
-	if req.BaseObject != "dc=example,dc=com" {
-		t.Errorf("BaseObject = %q, want %q", req.BaseObject, "dc=example,dc=com")
+	want := &SearchRequest{
+		BaseObject:   "dc=example,dc=com",
+		Scope:        ScopeWholeSubtree,
+		DerefAliases: DerefNever,
+		SizeLimit:    100,
+		TimeLimit:    30,
+		Filter:       &SearchFilter{Type: FilterTagPresent, Attribute: "objectClass"},
+		Attributes:   []string{"cn", "mail"},
 	}
-
-	if req.Scope != ScopeWholeSubtree {
-		t.Errorf("Scope = %v, want ScopeWholeSubtree", req.Scope)
-	}
-
-	if req.DerefAliases != DerefNever {
-		t.Errorf("DerefAliases = %v, want DerefNever", req.DerefAliases)
-	}
-
-	if req.SizeLimit != 100 {
-		t.Errorf("SizeLimit = %d, want 100", req.SizeLimit)
-	}
-
-	if req.TimeLimit != 30 {
-		t.Errorf("TimeLimit = %d, want 30", req.TimeLimit)
-	}
-
-	if req.TypesOnly {
-		t.Error("TypesOnly should be false")
-	}
-
-	if req.Filter == nil {
-		t.Fatal("Filter is nil")
-	}
-
-	if req.Filter.Type != FilterTagPresent {
-		t.Errorf("Filter.Type = %d, want %d", req.Filter.Type, FilterTagPresent)
-	}
-
-	if req.Filter.Attribute != "objectClass" {
-		t.Errorf("Filter.Attribute = %q, want %q", req.Filter.Attribute, "objectClass")
-	}
-
-	if len(req.Attributes) != 2 {
-		t.Errorf("len(Attributes) = %d, want 2", len(req.Attributes))
-	}
-
-	if req.Attributes[0] != "cn" || req.Attributes[1] != "mail" {
-		t.Errorf("Attributes = %v, want [cn, mail]", req.Attributes)
+	if !reflect.DeepEqual(req, want) {
+		t.Errorf("request = %+v, want %+v", req, want)
 	}
 }
 
@@ -703,12 +674,8 @@ func TestParseModifyRequest_Basic(t *testing.T) {
 	}
 
 	// Check first change (add)
-	if req.Changes[0].Operation != ModifyOperationAdd {
-		t.Errorf("Changes[0].Operation = %v, want Add", req.Changes[0].Operation)
-	}
-	if req.Changes[0].Attribute.Type != "mail" {
-		t.Errorf("Changes[0].Attribute.Type = %q, want %q", req.Changes[0].Attribute.Type, "mail")
-	}
+	testutil.Equal(t, "Changes[0].Operation", req.Changes[0].Operation, ModifyOperationAdd)
+	testutil.Equal(t, "Changes[0].Attribute.Type", req.Changes[0].Attribute.Type, "mail")
 	if !bytes.Equal(req.Changes[0].Attribute.Values[0], []byte("alice@example.com")) {
 		t.Errorf("Changes[0].Attribute.Values[0] = %q, want %q", req.Changes[0].Attribute.Values[0], "alice@example.com")
 	}

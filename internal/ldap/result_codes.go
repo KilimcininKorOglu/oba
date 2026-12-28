@@ -2,6 +2,8 @@
 // as specified in RFC 4511.
 package ldap
 
+import "cmp"
+
 // ResultCode represents an LDAP result code as defined in RFC 4511 Section 4.1.9.
 // resultCode ENUMERATED {
 //
@@ -209,90 +211,51 @@ const (
 	ResultOther ResultCode = 80
 )
 
+var resultCodeNames = map[ResultCode]string{
+	ResultSuccess:                      "success",
+	ResultOperationsError:              "operationsError",
+	ResultProtocolError:                "protocolError",
+	ResultTimeLimitExceeded:            "timeLimitExceeded",
+	ResultSizeLimitExceeded:            "sizeLimitExceeded",
+	ResultCompareFalse:                 "compareFalse",
+	ResultCompareTrue:                  "compareTrue",
+	ResultAuthMethodNotSupported:       "authMethodNotSupported",
+	ResultStrongerAuthRequired:         "strongerAuthRequired",
+	ResultReferral:                     "referral",
+	ResultAdminLimitExceeded:           "adminLimitExceeded",
+	ResultUnavailableCriticalExtension: "unavailableCriticalExtension",
+	ResultConfidentialityRequired:      "confidentialityRequired",
+	ResultSASLBindInProgress:           "saslBindInProgress",
+	ResultNoSuchAttribute:              "noSuchAttribute",
+	ResultUndefinedAttributeType:       "undefinedAttributeType",
+	ResultInappropriateMatching:        "inappropriateMatching",
+	ResultConstraintViolation:          "constraintViolation",
+	ResultAttributeOrValueExists:       "attributeOrValueExists",
+	ResultInvalidAttributeSyntax:       "invalidAttributeSyntax",
+	ResultNoSuchObject:                 "noSuchObject",
+	ResultAliasProblem:                 "aliasProblem",
+	ResultInvalidDNSyntax:              "invalidDNSyntax",
+	ResultAliasDereferencingProblem:    "aliasDereferencingProblem",
+	ResultInappropriateAuthentication:  "inappropriateAuthentication",
+	ResultInvalidCredentials:           "invalidCredentials",
+	ResultInsufficientAccessRights:     "insufficientAccessRights",
+	ResultBusy:                         "busy",
+	ResultUnavailable:                  "unavailable",
+	ResultUnwillingToPerform:           "unwillingToPerform",
+	ResultLoopDetect:                   "loopDetect",
+	ResultNamingViolation:              "namingViolation",
+	ResultObjectClassViolation:         "objectClassViolation",
+	ResultNotAllowedOnNonLeaf:          "notAllowedOnNonLeaf",
+	ResultNotAllowedOnRDN:              "notAllowedOnRDN",
+	ResultEntryAlreadyExists:           "entryAlreadyExists",
+	ResultObjectClassModsProhibited:    "objectClassModsProhibited",
+	ResultAffectsMultipleDSAs:          "affectsMultipleDSAs",
+	ResultOther:                        "other",
+}
+
 // String returns the string representation of the result code.
 func (r ResultCode) String() string {
-	switch r {
-	case ResultSuccess:
-		return "success"
-	case ResultOperationsError:
-		return "operationsError"
-	case ResultProtocolError:
-		return "protocolError"
-	case ResultTimeLimitExceeded:
-		return "timeLimitExceeded"
-	case ResultSizeLimitExceeded:
-		return "sizeLimitExceeded"
-	case ResultCompareFalse:
-		return "compareFalse"
-	case ResultCompareTrue:
-		return "compareTrue"
-	case ResultAuthMethodNotSupported:
-		return "authMethodNotSupported"
-	case ResultStrongerAuthRequired:
-		return "strongerAuthRequired"
-	case ResultReferral:
-		return "referral"
-	case ResultAdminLimitExceeded:
-		return "adminLimitExceeded"
-	case ResultUnavailableCriticalExtension:
-		return "unavailableCriticalExtension"
-	case ResultConfidentialityRequired:
-		return "confidentialityRequired"
-	case ResultSASLBindInProgress:
-		return "saslBindInProgress"
-	case ResultNoSuchAttribute:
-		return "noSuchAttribute"
-	case ResultUndefinedAttributeType:
-		return "undefinedAttributeType"
-	case ResultInappropriateMatching:
-		return "inappropriateMatching"
-	case ResultConstraintViolation:
-		return "constraintViolation"
-	case ResultAttributeOrValueExists:
-		return "attributeOrValueExists"
-	case ResultInvalidAttributeSyntax:
-		return "invalidAttributeSyntax"
-	case ResultNoSuchObject:
-		return "noSuchObject"
-	case ResultAliasProblem:
-		return "aliasProblem"
-	case ResultInvalidDNSyntax:
-		return "invalidDNSyntax"
-	case ResultAliasDereferencingProblem:
-		return "aliasDereferencingProblem"
-	case ResultInappropriateAuthentication:
-		return "inappropriateAuthentication"
-	case ResultInvalidCredentials:
-		return "invalidCredentials"
-	case ResultInsufficientAccessRights:
-		return "insufficientAccessRights"
-	case ResultBusy:
-		return "busy"
-	case ResultUnavailable:
-		return "unavailable"
-	case ResultUnwillingToPerform:
-		return "unwillingToPerform"
-	case ResultLoopDetect:
-		return "loopDetect"
-	case ResultNamingViolation:
-		return "namingViolation"
-	case ResultObjectClassViolation:
-		return "objectClassViolation"
-	case ResultNotAllowedOnNonLeaf:
-		return "notAllowedOnNonLeaf"
-	case ResultNotAllowedOnRDN:
-		return "notAllowedOnRDN"
-	case ResultEntryAlreadyExists:
-		return "entryAlreadyExists"
-	case ResultObjectClassModsProhibited:
-		return "objectClassModsProhibited"
-	case ResultAffectsMultipleDSAs:
-		return "affectsMultipleDSAs"
-	case ResultOther:
-		return "other"
-	default:
-		return "unknown"
-	}
+	return cmp.Or(resultCodeNames[r], "unknown")
 }
 
 // IsSuccess returns true if the result code indicates success.

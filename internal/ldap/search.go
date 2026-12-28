@@ -180,53 +180,12 @@ func ParseSearchRequest(data []byte) (*SearchRequest, error) {
 	decoder := ber.NewBERDecoder(data)
 	req := &SearchRequest{}
 
-	// Read baseObject (LDAPDN - OCTET STRING)
-	baseBytes, err := decoder.ReadOctetString()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read baseObject", err)
+	if err := req.parseTarget(decoder); err != nil {
+		return nil, err
 	}
-	req.BaseObject = string(baseBytes)
-
-	// Read scope (ENUMERATED)
-	scope, err := decoder.ReadEnumerated()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read scope", err)
+	if err := req.parseLimits(decoder); err != nil {
+		return nil, err
 	}
-	if scope < 0 || scope > 2 {
-		return nil, ErrInvalidSearchScope
-	}
-	req.Scope = SearchScope(scope)
-
-	// Read derefAliases (ENUMERATED)
-	deref, err := decoder.ReadEnumerated()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read derefAliases", err)
-	}
-	if deref < 0 || deref > 3 {
-		return nil, ErrInvalidDerefAliases
-	}
-	req.DerefAliases = DerefAliases(deref)
-
-	// Read sizeLimit (INTEGER)
-	sizeLimit, err := decoder.ReadInteger()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read sizeLimit", err)
-	}
-	req.SizeLimit = int(sizeLimit)
-
-	// Read timeLimit (INTEGER)
-	timeLimit, err := decoder.ReadInteger()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read timeLimit", err)
-	}
-	req.TimeLimit = int(timeLimit)
-
-	// Read typesOnly (BOOLEAN)
-	typesOnly, err := decoder.ReadBoolean()
-	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read typesOnly", err)
-	}
-	req.TypesOnly = typesOnly
 
 	// Read filter (context-specific tagged)
 	filter, err := parseSearchFilter(decoder, 0)
@@ -236,23 +195,68 @@ func ParseSearchRequest(data []byte) (*SearchRequest, error) {
 	req.Filter = filter
 
 	// Read attributes (SEQUENCE OF AttributeDescription)
-	attrSeqLen, err := decoder.ExpectSequence()
+	attributes, err := decoder.ReadSequenceContents()
 	if err != nil {
 		return nil, NewParseError(decoder.Offset(), "failed to read attributes sequence", err)
 	}
-
-	attrEnd := decoder.Offset() + attrSeqLen
-	var attributes []string
-	for decoder.Offset() < attrEnd && decoder.Remaining() > 0 {
-		attrBytes, err := decoder.ReadOctetString()
+	for attributes.Remaining() > 0 {
+		attribute, err := attributes.ReadOctetString()
 		if err != nil {
-			return nil, NewParseError(decoder.Offset(), "failed to read attribute", err)
+			return nil, NewParseError(attributes.Offset(), "failed to read attribute", err)
 		}
-		attributes = append(attributes, string(attrBytes))
+		req.Attributes = append(req.Attributes, string(attribute))
 	}
-	req.Attributes = attributes
 
 	return req, nil
+}
+
+// parseTarget reads the baseObject, the scope and the derefAliases.
+func (r *SearchRequest) parseTarget(decoder *ber.BERDecoder) error {
+	base, err := decoder.ReadOctetString()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read baseObject", err)
+	}
+	r.BaseObject = string(base)
+
+	scope, err := decoder.ReadEnumerated()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read scope", err)
+	}
+	if scope < 0 || scope > 2 {
+		return ErrInvalidSearchScope
+	}
+	r.Scope = SearchScope(scope)
+
+	deref, err := decoder.ReadEnumerated()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read derefAliases", err)
+	}
+	if deref < 0 || deref > 3 {
+		return ErrInvalidDerefAliases
+	}
+	r.DerefAliases = DerefAliases(deref)
+	return nil
+}
+
+// parseLimits reads the sizeLimit, the timeLimit and the typesOnly flag.
+func (r *SearchRequest) parseLimits(decoder *ber.BERDecoder) error {
+	sizeLimit, err := decoder.ReadInteger()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read sizeLimit", err)
+	}
+	r.SizeLimit = int(sizeLimit)
+
+	timeLimit, err := decoder.ReadInteger()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read timeLimit", err)
+	}
+	r.TimeLimit = int(timeLimit)
+
+	r.TypesOnly, err = decoder.ReadBoolean()
+	if err != nil {
+		return NewParseError(decoder.Offset(), "failed to read typesOnly", err)
+	}
+	return nil
 }
 
 // maxFilterDepth is the number of filters that can be inside each other. A

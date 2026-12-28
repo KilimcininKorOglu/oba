@@ -36,54 +36,36 @@ const (
 // OperationType represents the type of LDAP operation
 type OperationType int
 
+var operationNames = map[OperationType]string{
+	ApplicationBindRequest:           "BindRequest",
+	ApplicationBindResponse:          "BindResponse",
+	ApplicationUnbindRequest:         "UnbindRequest",
+	ApplicationSearchRequest:         "SearchRequest",
+	ApplicationSearchResultEntry:     "SearchResultEntry",
+	ApplicationSearchResultDone:      "SearchResultDone",
+	ApplicationModifyRequest:         "ModifyRequest",
+	ApplicationModifyResponse:        "ModifyResponse",
+	ApplicationAddRequest:            "AddRequest",
+	ApplicationAddResponse:           "AddResponse",
+	ApplicationDelRequest:            "DelRequest",
+	ApplicationDelResponse:           "DelResponse",
+	ApplicationModifyDNRequest:       "ModifyDNRequest",
+	ApplicationModifyDNResponse:      "ModifyDNResponse",
+	ApplicationCompareRequest:        "CompareRequest",
+	ApplicationCompareResponse:       "CompareResponse",
+	ApplicationAbandonRequest:        "AbandonRequest",
+	ApplicationSearchResultReference: "SearchResultReference",
+	ApplicationExtendedRequest:       "ExtendedRequest",
+	ApplicationExtendedResponse:      "ExtendedResponse",
+	ApplicationIntermediateResponse:  "IntermediateResponse",
+}
+
 // String returns the string representation of the operation type
 func (o OperationType) String() string {
-	switch o {
-	case ApplicationBindRequest:
-		return "BindRequest"
-	case ApplicationBindResponse:
-		return "BindResponse"
-	case ApplicationUnbindRequest:
-		return "UnbindRequest"
-	case ApplicationSearchRequest:
-		return "SearchRequest"
-	case ApplicationSearchResultEntry:
-		return "SearchResultEntry"
-	case ApplicationSearchResultDone:
-		return "SearchResultDone"
-	case ApplicationModifyRequest:
-		return "ModifyRequest"
-	case ApplicationModifyResponse:
-		return "ModifyResponse"
-	case ApplicationAddRequest:
-		return "AddRequest"
-	case ApplicationAddResponse:
-		return "AddResponse"
-	case ApplicationDelRequest:
-		return "DelRequest"
-	case ApplicationDelResponse:
-		return "DelResponse"
-	case ApplicationModifyDNRequest:
-		return "ModifyDNRequest"
-	case ApplicationModifyDNResponse:
-		return "ModifyDNResponse"
-	case ApplicationCompareRequest:
-		return "CompareRequest"
-	case ApplicationCompareResponse:
-		return "CompareResponse"
-	case ApplicationAbandonRequest:
-		return "AbandonRequest"
-	case ApplicationSearchResultReference:
-		return "SearchResultReference"
-	case ApplicationExtendedRequest:
-		return "ExtendedRequest"
-	case ApplicationExtendedResponse:
-		return "ExtendedResponse"
-	case ApplicationIntermediateResponse:
-		return "IntermediateResponse"
-	default:
-		return fmt.Sprintf("Unknown(%d)", o)
+	if name, known := operationNames[o]; known {
+		return name
 	}
+	return fmt.Sprintf("Unknown(%d)", o)
 }
 
 // Context-specific tags for Controls
