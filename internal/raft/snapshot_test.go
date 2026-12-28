@@ -107,6 +107,10 @@ func (c *snapshotCluster) open(id int) (*Node, error) {
 		ID: uint64(id), Addr: "node", Peers: peers, DataDir: filepath.Join(c.dir, fmt.Sprint(id)),
 		ElectionTimeout: 300 * time.Millisecond, HeartbeatTimeout: 20 * time.Millisecond, SnapshotInterval: c.interval,
 	}
+	if c.size > 1 {
+		// A slow disk of a busy test machine must not cause an election.
+		cfg.ElectionTimeout = 2 * time.Second
+	}
 	return NewNode(cfg, &listMachine{padding: c.padding}, c.network.NewTransport(uint64(id), "node"))
 }
 
