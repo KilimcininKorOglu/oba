@@ -3,6 +3,7 @@ package radix
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
@@ -99,12 +100,8 @@ func (s *NodeSerializer) SerializeNode(node *Node, parentIndex uint16) ([]byte, 
 		return nil, nil, ErrKeyTooLong
 	}
 
-	// Get child count from ChildrenByKey if available
-	childCount := len(node.Children)
-	if len(node.ChildrenByKey) > 0 {
-		childCount = len(node.ChildrenByKey)
-	}
-
+	children := node.GetChildren()
+	childCount := len(children)
 	if childCount > 255 {
 		return nil, nil, ErrTooManyChildren
 	}
@@ -126,38 +123,19 @@ func (s *NodeSerializer) SerializeNode(node *Node, parentIndex uint16) ([]byte, 
 	binary.LittleEndian.PutUint16(header[20:22], parentIndex)        // ParentIndex
 
 	// Serialize variable data (key + child entries)
-	varDataSize := len(node.Key) + childCount*ChildEntrySize
-	varData := make([]byte, varDataSize)
-
-	// Copy key
-	copy(varData[0:len(node.Key)], node.Key)
-
-	// Serialize child entries - use ChildrenByKey if available
-	offset := len(node.Key)
-	if len(node.ChildrenByKey) > 0 {
-		for _, child := range node.ChildrenByKey {
-			childIndex, ok := s.nodeIndex[child]
-			if !ok {
-				childIndex = 0xFFFF // Will be updated later
-			}
-			firstByte := byte(0)
-			if len(child.Key) > 0 {
-				firstByte = child.Key[0]
-			}
-			varData[offset] = firstByte
-			binary.LittleEndian.PutUint16(varData[offset+1:offset+3], childIndex)
-			offset += ChildEntrySize
+	varData := make([]byte, 0, len(node.Key)+childCount*ChildEntrySize)
+	varData = append(varData, node.Key...)
+	for _, child := range children {
+		childIndex, ok := s.nodeIndex[child]
+		if !ok {
+			childIndex = 0xFFFF // Will be updated later
 		}
-	} else {
-		for firstByte, child := range node.Children {
-			childIndex, ok := s.nodeIndex[child]
-			if !ok {
-				childIndex = 0xFFFF // Will be updated later
-			}
-			varData[offset] = firstByte
-			binary.LittleEndian.PutUint16(varData[offset+1:offset+3], childIndex)
-			offset += ChildEntrySize
+		firstByte := byte(0)
+		if len(child.Key) > 0 {
+			firstByte = child.Key[0]
 		}
+		varData = append(varData, firstByte)
+		varData = binary.LittleEndian.AppendUint16(varData, childIndex)
 	}
 
 	return header, varData, nil
@@ -182,7 +160,7 @@ func (s *NodeSerializer) DeserializeNode(header []byte, varData []byte, keyOffse
 	}
 
 	// Extract key
-	key := string(varData[keyOffset : keyOffset+keyLength])
+	key := string(varData[keyOffset:requiredSize])
 
 	// Create node
 	node := &Node{
@@ -214,20 +192,10 @@ func (s *NodeSerializer) SerializeNodes(nodes []*Node, pageID storage.PageID) ([
 	}
 
 	// Calculate total size needed
-	totalHeaderSize := storage.PageHeaderSize + 2 // Page header + node count
-	totalVarDataSize := 0
-
+	totalSize := storage.PageHeaderSize + 2 // Page header + node count
 	for _, node := range nodes {
-		totalHeaderSize += SerializedNodeHeaderSize
-		// Use ChildrenByKey count if available
-		childCount := len(node.Children)
-		if len(node.ChildrenByKey) > 0 {
-			childCount = len(node.ChildrenByKey)
-		}
-		totalVarDataSize += len(node.Key) + childCount*ChildEntrySize
+		totalSize += CalculateSerializedSize(node)
 	}
-
-	totalSize := totalHeaderSize + totalVarDataSize
 	if totalSize > storage.PageSize {
 		return nil, ErrTooManyNodes
 	}
@@ -255,11 +223,9 @@ func (s *NodeSerializer) SerializeNodes(nodes []*Node, pageID storage.PageID) ([
 
 	for i, node := range nodes {
 		// Determine parent index
-		parentIndex := NoParentIndex
-		if node.Parent != nil {
-			if idx, ok := s.nodeIndex[node.Parent]; ok {
-				parentIndex = idx
-			}
+		parentIndex, ok := s.nodeIndex[node.Parent]
+		if !ok {
+			parentIndex = NoParentIndex
 		}
 
 		// Serialize node
@@ -298,98 +264,57 @@ func (s *NodeSerializer) DeserializeNodes(buf []byte) ([]*Node, error) {
 		return nil, err
 	}
 
-	// Read node count
 	nodeCount := binary.LittleEndian.Uint16(buf[storage.PageHeaderSize : storage.PageHeaderSize+2])
-
-	if nodeCount == 0 {
-		return []*Node{}, nil
+	headers := buf[storage.PageHeaderSize+2:]
+	headersSize := int(nodeCount) * SerializedNodeHeaderSize
+	if headersSize > len(headers) {
+		return nil, ErrBufferTooSmall
 	}
+	headers, varData := headers[:headersSize], headers[headersSize:]
 
-	// Calculate offsets
-	headerStart := storage.PageHeaderSize + 2
-	varDataStart := headerStart + int(nodeCount)*SerializedNodeHeaderSize
-
-	// First pass: create all nodes and collect metadata
+	// First pass: create all nodes
 	nodes := make([]*Node, nodeCount)
-	parentIndices := make([]uint16, nodeCount)
-	childEntries := make([][]struct {
-		firstByte  byte
-		childIndex uint16
-	}, nodeCount)
-
-	for i := uint16(0); i < nodeCount; i++ {
-		headerOffset := headerStart + int(i)*SerializedNodeHeaderSize
-		header := buf[headerOffset : headerOffset+SerializedNodeHeaderSize]
-
+	childEntries := make([][]byte, nodeCount)
+	for i := range nodeCount {
+		header := headers[int(i)*SerializedNodeHeaderSize:]
 		keyOffset := binary.LittleEndian.Uint16(header[0:2])
-		keyLength := binary.LittleEndian.Uint16(header[2:4])
-		childCount := header[4]
-		flags := header[5]
-		pageID := storage.PageID(binary.LittleEndian.Uint64(header[6:14]))
-		slotID := binary.LittleEndian.Uint16(header[14:16])
-		subtreeCount := binary.LittleEndian.Uint32(header[16:20])
-		parentIndex := binary.LittleEndian.Uint16(header[20:22])
+		node, err := s.DeserializeNode(header, varData, keyOffset)
+		if err != nil {
+			return nil, err
+		}
 
-		// Extract key from variable data (keyOffset is relative to varDataStart)
-		actualKeyOffset := varDataStart + int(keyOffset)
-		if actualKeyOffset+int(keyLength) > len(buf) {
+		// The child entries follow the key
+		entries := varData[int(keyOffset)+len(node.Key):]
+		entriesSize := int(header[4]) * ChildEntrySize
+		if entriesSize > len(entries) {
 			return nil, ErrBufferTooSmall
 		}
-		key := string(buf[actualKeyOffset : actualKeyOffset+int(keyLength)])
-
-		// Create node
-		nodes[i] = &Node{
-			Key:          key,
-			Children:     make(map[byte]*Node, childCount),
-			HasEntry:     flags&0x01 != 0,
-			PageID:       pageID,
-			SlotID:       slotID,
-			Parent:       nil,
-			SubtreeCount: subtreeCount,
-		}
-		s.indexNode[i] = nodes[i]
-		parentIndices[i] = parentIndex
-
-		// Read child entries (immediately after the key)
-		childEntriesOffset := actualKeyOffset + int(keyLength)
-		childEntries[i] = make([]struct {
-			firstByte  byte
-			childIndex uint16
-		}, childCount)
-
-		for j := uint8(0); j < childCount; j++ {
-			entryOffset := childEntriesOffset + int(j)*ChildEntrySize
-			if entryOffset+ChildEntrySize > len(buf) {
-				return nil, ErrBufferTooSmall
-			}
-			childEntries[i][j].firstByte = buf[entryOffset]
-			childEntries[i][j].childIndex = binary.LittleEndian.Uint16(buf[entryOffset+1 : entryOffset+3])
-		}
+		nodes[i], childEntries[i] = node, entries[:entriesSize]
+		s.indexNode[i] = node
 	}
 
 	// Second pass: restore relationships
-	for i := uint16(0); i < nodeCount; i++ {
-		// Initialize ChildrenByKey
-		if nodes[i].ChildrenByKey == nil {
-			nodes[i].ChildrenByKey = make(map[string]*Node)
+	for i, node := range nodes {
+		// NoParentIndex is above every node index
+		parentIndex := binary.LittleEndian.Uint16(headers[i*SerializedNodeHeaderSize+20:])
+		if parentIndex < nodeCount {
+			node.Parent = nodes[parentIndex]
 		}
-
-		// Set parent
-		if parentIndices[i] != NoParentIndex && parentIndices[i] < nodeCount {
-			nodes[i].Parent = nodes[parentIndices[i]]
-		}
-
-		// Set children
-		for _, entry := range childEntries[i] {
-			if entry.childIndex < nodeCount {
-				child := nodes[entry.childIndex]
-				nodes[i].Children[entry.firstByte] = child
-				nodes[i].ChildrenByKey[child.Key] = child
-			}
-		}
+		node.linkChildren(childEntries[i], nodes)
 	}
 
 	return nodes, nil
+}
+
+// linkChildren sets the children that the serialized child entries name.
+func (n *Node) linkChildren(entries []byte, nodes []*Node) {
+	for entry := range slices.Chunk(entries, ChildEntrySize) {
+		if index := int(binary.LittleEndian.Uint16(entry[1:])); index < len(nodes) {
+			child := nodes[index]
+			n.Children[entry[0]] = child
+			n.ChildrenByKey[child.Key] = child
+		}
+	}
 }
 
 // CalculateSerializedSize calculates the size needed to serialize a node.

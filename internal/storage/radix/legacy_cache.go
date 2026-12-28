@@ -57,16 +57,24 @@ func readCachedTree(data []byte, expectedCount uint64) (*Node, error) {
 			return nil, errors.Join(ErrCacheCorrupt, err)
 		}
 	}
-	for i, node := range nodes {
-		for _, child := range children[i] {
-			// A child comes after its parent, so the nodes cannot form a loop.
-			if int(child) <= i || int(child) >= len(nodes) || nodes[child].Key == "" {
-				return nil, ErrCacheCorrupt
-			}
-			node.addCachedChild(nodes[child])
+	for i := range nodes {
+		if err := linkCachedChildren(nodes, i, children[i]); err != nil {
+			return nil, err
 		}
 	}
 	return nodes[0], nil
+}
+
+// linkCachedChildren adds the nodes at the given positions to their parent.
+func linkCachedChildren(nodes []*Node, parent int, children []int32) error {
+	for _, child := range children {
+		// A child comes after its parent, so the nodes cannot form a loop.
+		if int(child) <= parent || int(child) >= len(nodes) || nodes[child].Key == "" {
+			return ErrCacheCorrupt
+		}
+		nodes[parent].addCachedChild(nodes[child])
+	}
+	return nil
 }
 
 func (n *Node) addCachedChild(child *Node) {

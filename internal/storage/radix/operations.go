@@ -421,25 +421,13 @@ func (t *RadixTree) IterateOneLevelChildren(baseDN string, iterator EntryIterato
 		pathComponents = components
 	}
 
-	// Iterate only direct children - use ChildrenByKey if available
-	if len(startNode.ChildrenByKey) > 0 {
-		for _, child := range startNode.ChildrenByKey {
-			if child.HasEntry {
-				childPath := append(pathComponents, child.Key)
-				childDN := JoinDNReverse(childPath)
-				if !iterator(childDN, child.PageID, child.SlotID) {
-					return nil
-				}
-			}
-		}
-	} else {
-		for _, child := range startNode.Children {
-			if child.HasEntry {
-				childPath := append(pathComponents, child.Key)
-				childDN := JoinDNReverse(childPath)
-				if !iterator(childDN, child.PageID, child.SlotID) {
-					return nil
-				}
+	// Iterate only direct children
+	for _, child := range startNode.GetChildren() {
+		if child.HasEntry {
+			childPath := append(pathComponents, child.Key)
+			childDN := JoinDNReverse(childPath)
+			if !iterator(childDN, child.PageID, child.SlotID) {
+				return nil
 			}
 		}
 	}

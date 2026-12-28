@@ -137,42 +137,26 @@ func (n *Node) AddChild(child *Node) {
 
 // RemoveChild removes a child node from this node.
 func (n *Node) RemoveChild(key string) *Node {
-	if len(key) == 0 {
+	child := n.GetChild(key)
+	if child == nil {
 		return nil
 	}
+	delete(n.ChildrenByKey, key)
+	child.Parent = nil
 
-	// Try to find in ChildrenByKey first
-	if n.ChildrenByKey != nil {
-		if child, exists := n.ChildrenByKey[key]; exists {
-			delete(n.ChildrenByKey, key)
-			child.Parent = nil
-
-			// Update Children map if this was the entry there
-			firstByte := key[0]
-			if existing, ok := n.Children[firstByte]; ok && existing.Key == key {
-				delete(n.Children, firstByte)
-				// If there's another child with same first byte in ChildrenByKey, promote it
-				for k, c := range n.ChildrenByKey {
-					if len(k) > 0 && k[0] == firstByte {
-						n.Children[firstByte] = c
-						break
-					}
-				}
+	// Update Children map if this was the entry there
+	firstByte := key[0]
+	if existing, ok := n.Children[firstByte]; ok && existing.Key == key {
+		delete(n.Children, firstByte)
+		// If there's another child with same first byte in ChildrenByKey, promote it
+		for k, c := range n.ChildrenByKey {
+			if len(k) > 0 && k[0] == firstByte {
+				n.Children[firstByte] = c
+				break
 			}
-
-			n.updateSubtreeCount()
-			return child
 		}
 	}
 
-	// Fallback to old behavior
-	firstByte := key[0]
-	child, exists := n.Children[firstByte]
-	if !exists || child.Key != key {
-		return nil
-	}
-	delete(n.Children, firstByte)
-	child.Parent = nil
 	n.updateSubtreeCount()
 	return child
 }

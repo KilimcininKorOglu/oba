@@ -1,9 +1,11 @@
 package radix
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNewNode(t *testing.T) {
@@ -670,11 +672,23 @@ func TestSerializeDeserializeMultipleNodes(t *testing.T) {
 	if dcDeserialized == nil {
 		t.Fatal("expected dc child")
 	}
-	if dcDeserialized.Key != "dc=example" {
-		t.Errorf("expected key 'dc=example', got '%s'", dcDeserialized.Key)
-	}
-	if dcDeserialized.Parent != rootDeserialized {
-		t.Error("expected dc's parent to be root")
+	testutil.Equal(t, "key", dcDeserialized.Key, "dc=example")
+	testutil.Equal(t, "parent", dcDeserialized.Parent, rootDeserialized)
+}
+
+// A damaged page must give an error, not a panic.
+func TestDeserializeNodesRefusesDamagedPage(t *testing.T) {
+	page := testutil.Must(SerializeToPage(NewEntryNode("dc=example", storage.PageID(1), 1), storage.PageID(100)))(t)
+	nodeCount := storage.PageHeaderSize
+	keyLength := storage.PageHeaderSize + 2 + 2
+
+	for name, offset := range map[string]int{"node count": nodeCount, "key length": keyLength} {
+		t.Run(name, func(t *testing.T) {
+			damaged := slices.Clone(page)
+			damaged[offset], damaged[offset+1] = 0xFF, 0xFF
+			_, err := NewNodeSerializer().DeserializeNodes(damaged)
+			testutil.Equal(t, "error", err, ErrBufferTooSmall)
+		})
 	}
 }
 

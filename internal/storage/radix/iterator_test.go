@@ -1,10 +1,12 @@
 package radix
 
 import (
+	"slices"
 	"sort"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // =============================================================================
@@ -213,22 +215,10 @@ func TestIteratorOneLevelScopeWithChildren(t *testing.T) {
 	child2DN := "uid=bob,ou=users,dc=example,dc=com"
 	grandchildDN := "cn=test,uid=alice,ou=users,dc=example,dc=com"
 
-	err = tree.Insert(parentDN, storage.PageID(1), 1)
-	if err != nil {
-		t.Fatalf("failed to insert parent: %v", err)
-	}
-	err = tree.Insert(child1DN, storage.PageID(2), 2)
-	if err != nil {
-		t.Fatalf("failed to insert child1: %v", err)
-	}
-	err = tree.Insert(child2DN, storage.PageID(3), 3)
-	if err != nil {
-		t.Fatalf("failed to insert child2: %v", err)
-	}
-	err = tree.Insert(grandchildDN, storage.PageID(4), 4)
-	if err != nil {
-		t.Fatalf("failed to insert grandchild: %v", err)
-	}
+	testutil.NoError(t, tree.Insert(parentDN, storage.PageID(1), 1))
+	testutil.NoError(t, tree.Insert(child1DN, storage.PageID(2), 2))
+	testutil.NoError(t, tree.Insert(child2DN, storage.PageID(3), 3))
+	testutil.NoError(t, tree.Insert(grandchildDN, storage.PageID(4), 4))
 
 	// Create iterator for onelevel scope
 	iter, err := tree.Iterator(parentDN, ScopeOneLevel)
@@ -354,37 +344,27 @@ func TestIteratorSubtreeScopeAllDescendants(t *testing.T) {
 		}
 	}
 
-	// Create iterator for subtree scope from root
-	iter, err := tree.Iterator("dc=example,dc=com", ScopeSubtree)
-	if err != nil {
-		t.Fatalf("failed to create iterator: %v", err)
-	}
+	checkIteration(t, tree, "dc=example,dc=com", ScopeSubtree, dns)
+}
+
+// checkIteration checks that the iterator returns each wanted DN once and no
+// other DN. The order is not defined.
+func checkIteration(t *testing.T, tree *RadixTree, base string, scope Scope, want []string) {
+	t.Helper()
+	iter := testutil.Must(tree.Iterator(base, scope))(t)
 	defer iter.Close()
 
-	// Collect all results
-	var results []string
+	var got []string
 	for {
 		dn, _, _, ok := iter.Next()
 		if !ok {
 			break
 		}
-		results = append(results, dn)
+		got = append(got, dn)
 	}
-
-	// Should include all entries
-	if len(results) != len(dns) {
-		t.Errorf("expected %d entries, got %d: %v", len(dns), len(results), results)
-	}
-
-	// Verify all DNs are present
-	resultSet := make(map[string]bool)
-	for _, dn := range results {
-		resultSet[dn] = true
-	}
-	for _, dn := range dns {
-		if !resultSet[dn] {
-			t.Errorf("missing DN: %s", dn)
-		}
+	slices.Sort(got)
+	if want = slices.Sorted(slices.Values(want)); !slices.Equal(got, want) {
+		t.Errorf("DNs = %v, want %v", got, want)
 	}
 }
 
@@ -414,43 +394,12 @@ func TestIteratorSubtreeScopePartialTree(t *testing.T) {
 		}
 	}
 
-	// Create iterator for subtree scope from ou=users
-	iter, err := tree.Iterator("ou=users,dc=example,dc=com", ScopeSubtree)
-	if err != nil {
-		t.Fatalf("failed to create iterator: %v", err)
-	}
-	defer iter.Close()
-
-	// Collect all results
-	var results []string
-	for {
-		dn, _, _, ok := iter.Next()
-		if !ok {
-			break
-		}
-		results = append(results, dn)
-	}
-
 	// Should include ou=users, alice, bob (not dc=example, ou=groups, cn=admins)
-	expected := []string{
+	checkIteration(t, tree, "ou=users,dc=example,dc=com", ScopeSubtree, []string{
 		"ou=users,dc=example,dc=com",
 		"uid=alice,ou=users,dc=example,dc=com",
 		"uid=bob,ou=users,dc=example,dc=com",
-	}
-
-	if len(results) != len(expected) {
-		t.Errorf("expected %d entries, got %d: %v", len(expected), len(results), results)
-	}
-
-	resultSet := make(map[string]bool)
-	for _, dn := range results {
-		resultSet[dn] = true
-	}
-	for _, dn := range expected {
-		if !resultSet[dn] {
-			t.Errorf("missing DN: %s", dn)
-		}
-	}
+	})
 }
 
 func TestIteratorSubtreeScopeSingleEntry(t *testing.T) {
