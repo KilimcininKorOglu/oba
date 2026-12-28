@@ -99,6 +99,11 @@ func (it *RadixIterator) Next() (dn string, pageID storage.PageID, slotID uint16
 		return "", 0, 0, false
 	}
 
+	// The nodes belong to the live tree, which a write can change between two
+	// calls. The next functions below expect this lock.
+	it.tree.mu.RLock()
+	defer it.tree.mu.RUnlock()
+
 	switch it.scope {
 	case ScopeBase:
 		return it.nextBase()
@@ -131,9 +136,6 @@ func (it *RadixIterator) nextBase() (string, storage.PageID, uint16, bool) {
 
 // nextOneLevel returns immediate children of the base entry.
 func (it *RadixIterator) nextOneLevel() (string, storage.PageID, uint16, bool) {
-	it.tree.mu.RLock()
-	defer it.tree.mu.RUnlock()
-
 	// Initialize child keys on first call
 	if !it.started {
 		it.started = true
@@ -161,9 +163,6 @@ func (it *RadixIterator) nextOneLevel() (string, storage.PageID, uint16, bool) {
 
 // nextSubtree returns all entries in the subtree (including base).
 func (it *RadixIterator) nextSubtree() (string, storage.PageID, uint16, bool) {
-	it.tree.mu.RLock()
-	defer it.tree.mu.RUnlock()
-
 	// Initialize stack on first call
 	if !it.started {
 		it.started = true
