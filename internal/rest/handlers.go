@@ -475,6 +475,26 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, convertEntry(entry))
 }
 
+var modificationTypes = map[string]backend.ModificationType{
+	"add":     backend.ModAdd,
+	"delete":  backend.ModDelete,
+	"replace": backend.ModReplace,
+}
+
+// modifications converts the changes of a request. An unknown operation is an
+// error.
+func modifications(changes []ModifyChange) ([]backend.Modification, error) {
+	converted := make([]backend.Modification, len(changes))
+	for i, c := range changes {
+		modType, known := modificationTypes[c.Operation]
+		if !known {
+			return nil, errors.New("operation must be add, delete, or replace")
+		}
+		converted[i] = backend.Modification{Type: modType, Attribute: c.Attribute, Values: c.Values}
+	}
+	return converted, nil
+}
+
 // HandleModifyEntry handles PUT/PATCH /api/v1/entries/{dn}
 func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&h.requestCount, 1)
@@ -498,26 +518,10 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	changes := make([]backend.Modification, len(req.Changes))
-	for i, c := range req.Changes {
-		var modType backend.ModificationType
-		switch c.Operation {
-		case "add":
-			modType = backend.ModAdd
-		case "delete":
-			modType = backend.ModDelete
-		case "replace":
-			modType = backend.ModReplace
-		default:
-			writeError(w, http.StatusBadRequest, "invalid_operation", "operation must be add, delete, or replace")
-			return
-		}
-
-		changes[i] = backend.Modification{
-			Type:      modType,
-			Attribute: c.Attribute,
-			Values:    c.Values,
-		}
+	changes, err := modifications(req.Changes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_operation", err.Error())
+		return
 	}
 
 	bindDN := BindDN(r)
@@ -899,80 +903,7 @@ func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindDN := BindDN(r)
-	results := make([]BulkOperationResult, len(req.Operations))
-	succeeded := 0
-	failed := 0
-
-	for i, op := range req.Operations {
-		result := BulkOperationResult{
-			Index:     i,
-			DN:        op.DN,
-			Operation: op.Operation,
-		}
-
-		var err error
-		switch op.Operation {
-		case "add":
-			entry := &backend.Entry{
-				DN:         op.DN,
-				Attributes: op.Attributes,
-			}
-			err = h.backend.AddWithBindDN(entry, bindDN)
-
-		case "modify":
-			changes := make([]backend.Modification, len(op.Changes))
-			for j, c := range op.Changes {
-				var modType backend.ModificationType
-				switch c.Operation {
-				case "add":
-					modType = backend.ModAdd
-				case "delete":
-					modType = backend.ModDelete
-				case "replace":
-					modType = backend.ModReplace
-				}
-				changes[j] = backend.Modification{
-					Type:      modType,
-					Attribute: c.Attribute,
-					Values:    c.Values,
-				}
-			}
-			err = h.backend.ModifyWithBindDN(op.DN, changes, bindDN)
-
-		case "delete":
-			err = h.backend.Delete(op.DN)
-
-		default:
-			err = fmt.Errorf("unknown operation: %s", op.Operation)
-		}
-
-		if err != nil {
-			result.Success = false
-			result.Error = err.Error()
-			result.ResultCode = ldapResultCodeFromError(err)
-			failed++
-
-			if req.StopOnError {
-				results[i] = result
-				for j := i + 1; j < len(req.Operations); j++ {
-					results[j] = BulkOperationResult{
-						Index:     j,
-						DN:        req.Operations[j].DN,
-						Operation: req.Operations[j].Operation,
-						Success:   false,
-						Error:     "skipped due to previous error",
-					}
-				}
-				break
-			}
-		} else {
-			result.Success = true
-			succeeded++
-		}
-
-		results[i] = result
-	}
+	results, succeeded, failed := h.runBulk(req, BindDN(r))
 
 	status := http.StatusOK
 	if failed > 0 && succeeded == 0 {
@@ -990,6 +921,48 @@ func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
 		Failed:     failed,
 		Results:    results,
 	})
+}
+
+// runBulk runs the operations in order and counts the ones that succeeded and
+// failed. After an error with stopOnError it skips the rest, which counts as
+// neither.
+func (h *Handlers) runBulk(req BulkRequest, bindDN string) (results []BulkOperationResult, succeeded, failed int) {
+	results = make([]BulkOperationResult, len(req.Operations))
+	for i, op := range req.Operations {
+		result := &results[i]
+		*result = BulkOperationResult{Index: i, DN: op.DN, Operation: op.Operation}
+
+		if req.StopOnError && failed > 0 {
+			result.Error = "skipped due to previous error"
+			continue
+		}
+		if err := h.runBulkOperation(op, bindDN); err != nil {
+			result.Error = err.Error()
+			result.ResultCode = ldapResultCodeFromError(err)
+			failed++
+			continue
+		}
+		result.Success = true
+		succeeded++
+	}
+	return results, succeeded, failed
+}
+
+func (h *Handlers) runBulkOperation(op BulkOperation, bindDN string) error {
+	switch op.Operation {
+	case "add":
+		return h.backend.AddWithBindDN(&backend.Entry{DN: op.DN, Attributes: op.Attributes}, bindDN)
+	case "modify":
+		changes, err := modifications(op.Changes)
+		if err != nil {
+			return err
+		}
+		return h.backend.ModifyWithBindDN(op.DN, changes, bindDN)
+	case "delete":
+		return h.backend.Delete(op.DN)
+	default:
+		return fmt.Errorf("unknown operation: %s", op.Operation)
+	}
 }
 
 // HandleStreamSearch handles GET /api/v1/search/stream
