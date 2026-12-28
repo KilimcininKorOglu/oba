@@ -286,50 +286,42 @@ func (t *BPlusTree) SearchRange(startKey, endKey []byte) ([]EntryRef, error) {
 		return nil, nil
 	}
 
-	var refs []EntryRef
-
-	// Find the starting leaf
-	var leaf *BPlusNode
-	var startIdx int
-	var err error
-
-	if startKey == nil {
-		// Start from the leftmost leaf
-		leaf, err = t.findLeftmostLeaf()
-		if err != nil {
-			return nil, err
-		}
-		startIdx = 0
-	} else {
-		leaf, err = t.findLeaf(startKey)
-		if err != nil {
-			return nil, err
-		}
-		startIdx, _ = leaf.FindKeyIndex(startKey)
+	leaf, idx, err := t.rangeStart(startKey)
+	if err != nil {
+		return nil, err
 	}
 
-	// Iterate through leaves collecting matching entries
-	for leaf != nil {
-		for i := startIdx; i < len(leaf.Keys); i++ {
-			// Check if we've passed the end key
-			if endKey != nil && compareKeys(leaf.Keys[i], endKey) > 0 {
+	var refs []EntryRef
+	for {
+		for ; idx < len(leaf.Keys); idx++ {
+			if endKey != nil && compareKeys(leaf.Keys[idx], endKey) > 0 {
 				return refs, nil
 			}
-			refs = append(refs, leaf.Values[i])
+			refs = append(refs, leaf.Values[idx])
 		}
-
-		// Move to next leaf
 		if leaf.Next == InvalidPageID {
-			break
+			return refs, nil
 		}
-		leaf, err = t.readNode(leaf.Next)
-		if err != nil {
+		if leaf, err = t.readNode(leaf.Next); err != nil {
 			return refs, err
 		}
-		startIdx = 0
+		idx = 0
 	}
+}
 
-	return refs, nil
+// rangeStart returns the position of the first key that is not below startKey. A
+// nil startKey selects the first key of the tree.
+func (t *BPlusTree) rangeStart(startKey []byte) (*BPlusNode, int, error) {
+	if startKey == nil {
+		leaf, err := t.findLeftmostLeaf()
+		return leaf, 0, err
+	}
+	leaf, err := t.findLeaf(startKey)
+	if err != nil {
+		return nil, 0, err
+	}
+	idx, _ := leaf.FindKeyIndex(startKey)
+	return leaf, idx, nil
 }
 
 // findLeftmostLeaf finds the leftmost leaf node in the tree.
@@ -377,41 +369,27 @@ func (t *BPlusTree) Stats() (TreeStats, error) {
 
 	// Calculate height
 	node, err := t.readNode(t.root)
-	if err != nil {
-		return stats, err
-	}
-
-	height := 1
-	for !node.IsLeaf {
-		height++
+	stats.Height = 1
+	for err == nil && !node.IsLeaf {
 		if len(node.Children) == 0 {
-			break
+			return stats, ErrInvalidNode
 		}
+		stats.Height++
 		node, err = t.readNode(node.Children[0])
-		if err != nil {
-			return stats, err
-		}
 	}
-	stats.Height = height
 
 	// Count nodes and keys by traversing leaves
-	leaf, err := t.findLeftmostLeaf()
-	if err != nil {
-		return stats, err
-	}
-
-	for leaf != nil {
+	for err == nil {
 		stats.LeafNodes++
-		stats.TotalKeys += len(leaf.Keys)
-		stats.TotalEntries += len(leaf.Values)
-
-		if leaf.Next == InvalidPageID {
+		stats.TotalKeys += len(node.Keys)
+		stats.TotalEntries += len(node.Values)
+		if node.Next == InvalidPageID {
 			break
 		}
-		leaf, err = t.readNode(leaf.Next)
-		if err != nil {
-			return stats, err
-		}
+		node, err = t.readNode(node.Next)
+	}
+	if err != nil {
+		return stats, err
 	}
 
 	// Estimate internal nodes (this is approximate)

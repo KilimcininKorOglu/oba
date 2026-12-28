@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -538,27 +539,10 @@ func TestDeleteMultipleKeys(t *testing.T) {
 		}
 	}
 
-	// Verify deleted keys are gone
-	for _, k := range keysToDelete {
-		refs, err := tree.Search([]byte(k))
-		if err != nil {
-			t.Fatalf("failed to search %s: %v", k, err)
-		}
-		if len(refs) != 0 {
-			t.Errorf("expected 0 results for deleted key %s, got %d", k, len(refs))
-		}
-	}
-
-	// Verify remaining keys are still there
-	remainingKeys := []string{"apple", "cherry", "elderberry"}
-	for _, k := range remainingKeys {
-		refs, err := tree.Search([]byte(k))
-		if err != nil {
-			t.Fatalf("failed to search %s: %v", k, err)
-		}
-		if len(refs) != 1 {
-			t.Errorf("expected 1 result for %s, got %d", k, len(refs))
-		}
+	// Only the deleted keys are gone
+	for k, want := range map[string]int{"apple": 1, "banana": 0, "cherry": 1, "date": 0, "elderberry": 1} {
+		refs := testutil.Must(tree.Search([]byte(k)))(t)
+		testutil.Equal(t, "results for "+k, len(refs), want)
 	}
 }
 
@@ -849,44 +833,24 @@ func TestConcurrentInserts(t *testing.T) {
 	numGoroutines := 10
 	keysPerGoroutine := 50
 
-	done := make(chan bool, numGoroutines)
-	errors := make(chan error, numGoroutines*keysPerGoroutine)
-
-	for g := 0; g < numGoroutines; g++ {
-		go func(goroutineID int) {
-			for i := 0; i < keysPerGoroutine; i++ {
-				key := []byte(fmt.Sprintf("g%02d_key%05d", goroutineID, i))
-				err := tree.Insert(key, EntryRef{PageID: storage.PageID(goroutineID*1000 + i), SlotID: 0})
-				if err != nil {
-					errors <- err
+	var wg sync.WaitGroup
+	for g := range numGoroutines {
+		wg.Go(func() {
+			for i := range keysPerGoroutine {
+				key := fmt.Appendf(nil, "g%02d_key%05d", g, i)
+				if err := tree.Insert(key, EntryRef{PageID: storage.PageID(g*1000 + i)}); err != nil {
+					t.Errorf("concurrent insert error: %v", err)
 				}
 			}
-			done <- true
-		}(g)
+		})
 	}
-
-	// Wait for all goroutines
-	for i := 0; i < numGoroutines; i++ {
-		<-done
-	}
-
-	close(errors)
-	for err := range errors {
-		t.Errorf("concurrent insert error: %v", err)
-	}
+	wg.Wait()
 
 	// Verify all keys were inserted
-	for g := 0; g < numGoroutines; g++ {
-		for i := 0; i < keysPerGoroutine; i++ {
-			key := []byte(fmt.Sprintf("g%02d_key%05d", g, i))
-			refs, err := tree.Search(key)
-			if err != nil {
-				t.Errorf("failed to search: %v", err)
-				continue
-			}
-			if len(refs) != 1 {
-				t.Errorf("expected 1 result for key g%02d_key%05d, got %d", g, i, len(refs))
-			}
+	for g := range numGoroutines {
+		for i := range keysPerGoroutine {
+			key := fmt.Sprintf("g%02d_key%05d", g, i)
+			testutil.Equal(t, "results for "+key, len(testutil.Must(tree.Search([]byte(key)))(t)), 1)
 		}
 	}
 }

@@ -2,6 +2,7 @@
 package btree
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -93,77 +94,58 @@ func (n *BPlusNode) Serialize(buf []byte) (int, error) {
 		return 0, ErrNodeTooLarge
 	}
 
-	// Validate keys
+	if err := n.validate(); err != nil {
+		return 0, err
+	}
+
+	// The appends stay inside buf, because its length is checked above.
+	out := n.appendHeader(buf[:0])
+	for _, key := range n.Keys {
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(key))) // #nosec G115 -- requiredSize is checked
+		out = append(out, key...)
+	}
+	if !n.IsLeaf {
+		for _, child := range n.Children {
+			out = binary.LittleEndian.AppendUint64(out, uint64(child))
+		}
+		return len(out), nil
+	}
+	for _, ref := range n.Values {
+		out = binary.LittleEndian.AppendUint64(out, uint64(ref.PageID))
+		out = binary.LittleEndian.AppendUint16(out, ref.SlotID)
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(ref.DN))) // #nosec G115 -- requiredSize is checked
+		out = append(out, ref.DN...)
+	}
+	return len(out), nil
+}
+
+// validate checks the key sizes and that keys, values and children match.
+func (n *BPlusNode) validate() error {
 	for _, key := range n.Keys {
 		if len(key) > MaxKeySize {
-			return 0, ErrKeyTooLarge
+			return ErrKeyTooLarge
 		}
 	}
-
-	// Validate internal node structure
-	if !n.IsLeaf && len(n.Children) != len(n.Keys)+1 && len(n.Keys) > 0 {
-		return 0, ErrInvalidChildCount
-	}
-
-	// Validate leaf node structure
 	if n.IsLeaf && len(n.Values) != len(n.Keys) {
-		return 0, ErrMismatchedKeyValue
+		return ErrMismatchedKeyValue
 	}
+	if !n.IsLeaf && len(n.Keys) > 0 && len(n.Children) != len(n.Keys)+1 {
+		return ErrInvalidChildCount
+	}
+	return nil
+}
 
-	offset := 0
-
-	// Write header
+// appendHeader appends the header in the layout of BPlusNodeHeaderSize.
+func (n *BPlusNode) appendHeader(out []byte) []byte {
+	leaf := byte(0)
 	if n.IsLeaf {
-		buf[offset] = 1
-	} else {
-		buf[offset] = 0
+		leaf = 1
 	}
-	offset++
-
-	binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(n.Keys))) // #nosec G115 -- requiredSize is checked
-	offset += 2
-
-	binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(n.Next))
-	offset += 8
-
-	binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(n.Prev))
-	offset += 8
-
-	// Reserved bytes
-	buf[offset] = 0
-	buf[offset+1] = 0
-	offset += 2
-
-	// Write keys (length-prefixed)
-	for _, key := range n.Keys {
-		binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(key))) // #nosec G115 -- requiredSize is checked
-		offset += 2
-		copy(buf[offset:], key)
-		offset += len(key)
-	}
-
-	// Write values or children
-	if n.IsLeaf {
-		for _, ref := range n.Values {
-			binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(ref.PageID))
-			offset += 8
-			binary.LittleEndian.PutUint16(buf[offset:offset+2], ref.SlotID)
-			offset += 2
-			// Write DN (length-prefixed)
-			dnBytes := []byte(ref.DN)
-			binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(dnBytes))) // #nosec G115 -- requiredSize is checked
-			offset += 2
-			copy(buf[offset:], dnBytes)
-			offset += len(dnBytes)
-		}
-	} else {
-		for _, child := range n.Children {
-			binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(child))
-			offset += 8
-		}
-	}
-
-	return offset, nil
+	out = append(out, leaf)
+	out = binary.LittleEndian.AppendUint16(out, uint16(len(n.Keys))) // #nosec G115 -- Serialize checks the node size
+	out = binary.LittleEndian.AppendUint64(out, uint64(n.Next))
+	out = binary.LittleEndian.AppendUint64(out, uint64(n.Prev))
+	return append(out, 0, 0) // reserved
 }
 
 // Deserialize reads a B+ tree node from a byte slice.
@@ -172,101 +154,81 @@ func (n *BPlusNode) Deserialize(buf []byte, pageID storage.PageID) error {
 	if len(buf) < BPlusNodeHeaderSize {
 		return ErrBufferTooSmall
 	}
-
-	offset := 0
-
-	// Read header
-	n.IsLeaf = buf[offset] == 1
-	offset++
-
-	keyCount := int(binary.LittleEndian.Uint16(buf[offset : offset+2]))
-	offset += 2
-
-	n.Next = storage.PageID(binary.LittleEndian.Uint64(buf[offset : offset+8]))
-	offset += 8
-
-	n.Prev = storage.PageID(binary.LittleEndian.Uint64(buf[offset : offset+8]))
-	offset += 8
-
-	// Skip reserved bytes
-	offset += 2
+	r := &nodeReader{rest: buf}
 
 	n.PageID = pageID
+	n.IsLeaf = r.take(1)[0] == 1
+	keyCount := r.uint16()
+	n.Next = r.pageID()
+	n.Prev = r.pageID()
+	r.take(2) // reserved
 
-	// Validate key count
-	if n.IsLeaf && keyCount > BPlusLeafCapacity {
+	limit := BPlusOrder - 1
+	if n.IsLeaf {
+		limit = BPlusLeafCapacity
+	}
+	if keyCount > limit {
 		return ErrInvalidKeyCount
 	}
-	if !n.IsLeaf && keyCount > BPlusOrder-1 {
-		return ErrInvalidKeyCount
-	}
 
-	// Read keys
 	n.Keys = make([][]byte, keyCount)
-	for i := 0; i < keyCount; i++ {
-		if offset+KeyLengthSize > len(buf) {
-			return ErrCorruptedNode
-		}
-
-		keyLen := int(binary.LittleEndian.Uint16(buf[offset : offset+2]))
-		offset += 2
-
-		if keyLen > MaxKeySize {
+	for i := range n.Keys {
+		length := r.uint16()
+		if length > MaxKeySize {
 			return ErrKeyTooLarge
 		}
-
-		if offset+keyLen > len(buf) {
-			return ErrCorruptedNode
-		}
-
-		n.Keys[i] = make([]byte, keyLen)
-		copy(n.Keys[i], buf[offset:offset+keyLen])
-		offset += keyLen
+		n.Keys[i] = bytes.Clone(r.take(length))
 	}
+	n.readItems(r, keyCount)
+	if r.short {
+		return ErrCorruptedNode
+	}
+	return nil
+}
 
-	// Read values or children
+// readItems reads the values of a leaf or the children of an internal node.
+func (n *BPlusNode) readItems(r *nodeReader, keyCount int) {
+	n.Values, n.Children = nil, nil
 	if n.IsLeaf {
 		n.Values = make([]EntryRef, keyCount)
-		n.Children = nil
-
-		for i := 0; i < keyCount; i++ {
-			if offset+EntryRefBaseSize > len(buf) {
-				return ErrCorruptedNode
-			}
-
-			n.Values[i].PageID = storage.PageID(binary.LittleEndian.Uint64(buf[offset : offset+8]))
-			offset += 8
-			n.Values[i].SlotID = binary.LittleEndian.Uint16(buf[offset : offset+2])
-			offset += 2
-			// Read DN (length-prefixed)
-			dnLen := int(binary.LittleEndian.Uint16(buf[offset : offset+2]))
-			offset += 2
-			if offset+dnLen > len(buf) {
-				return ErrCorruptedNode
-			}
-			n.Values[i].DN = string(buf[offset : offset+dnLen])
-			offset += dnLen
+		for i := range n.Values {
+			n.Values[i].PageID = r.pageID()
+			n.Values[i].SlotID = binary.LittleEndian.Uint16(r.take(2))
+			n.Values[i].DN = string(r.take(r.uint16()))
 		}
-	} else {
-		childCount := keyCount + 1
-		if keyCount == 0 {
-			childCount = 0
-		}
-
-		n.Children = make([]storage.PageID, childCount)
-		n.Values = nil
-
-		for i := 0; i < childCount; i++ {
-			if offset+PageIDSize > len(buf) {
-				return ErrCorruptedNode
-			}
-
-			n.Children[i] = storage.PageID(binary.LittleEndian.Uint64(buf[offset : offset+8]))
-			offset += 8
-		}
+		return
 	}
+	if keyCount > 0 {
+		n.Children = make([]storage.PageID, keyCount+1)
+	}
+	for i := range n.Children {
+		n.Children[i] = r.pageID()
+	}
+}
 
-	return nil
+// nodeReader reads the fields of a node in order. When the data ends early it
+// returns zeros and sets short.
+type nodeReader struct {
+	rest  []byte
+	short bool
+}
+
+func (r *nodeReader) take(n int) []byte {
+	if r.short || n > len(r.rest) {
+		r.short = true
+		return make([]byte, n)
+	}
+	taken := r.rest[:n]
+	r.rest = r.rest[n:]
+	return taken
+}
+
+func (r *nodeReader) uint16() int {
+	return int(binary.LittleEndian.Uint16(r.take(2)))
+}
+
+func (r *nodeReader) pageID() storage.PageID {
+	return storage.PageID(binary.LittleEndian.Uint64(r.take(PageIDSize)))
 }
 
 // SerializeToPage serializes the B+ tree node to a storage page.

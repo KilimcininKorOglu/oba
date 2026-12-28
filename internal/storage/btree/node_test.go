@@ -2,6 +2,7 @@ package btree
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -399,51 +400,25 @@ func TestLeafNodeSerializeDeserialize(t *testing.T) {
 	node.Next = storage.PageID(50)
 	node.Prev = storage.PageID(30)
 
-	// Serialize
+	checkNodeRoundTrip(t, node)
+}
+
+// checkNodeRoundTrip checks that a serialized node reads back unchanged, and
+// that data that ends early is refused.
+func checkNodeRoundTrip(t *testing.T, node *BPlusNode) {
+	t.Helper()
 	buf := make([]byte, storage.PageSize)
-	n, err := node.Serialize(buf)
-	if err != nil {
-		t.Fatalf("Serialize failed: %v", err)
-	}
-	if n <= 0 {
-		t.Error("expected positive bytes written")
-	}
+	n := testutil.Must(node.Serialize(buf))(t)
+	testutil.Equal(t, "bytes written", n, node.SerializedSize())
 
-	// Deserialize
 	restored := &BPlusNode{}
-	err = restored.Deserialize(buf, storage.PageID(42))
-	if err != nil {
-		t.Fatalf("Deserialize failed: %v", err)
+	testutil.NoError(t, restored.Deserialize(buf, node.PageID))
+	if !reflect.DeepEqual(restored, node) {
+		t.Errorf("restored node = %+v, want %+v", restored, node)
 	}
 
-	// Verify
-	if !restored.IsLeaf {
-		t.Error("restored node should be a leaf")
-	}
-	if restored.PageID != 42 {
-		t.Errorf("expected PageID 42, got %d", restored.PageID)
-	}
-	if restored.Next != 50 {
-		t.Errorf("expected Next 50, got %d", restored.Next)
-	}
-	if restored.Prev != 30 {
-		t.Errorf("expected Prev 30, got %d", restored.Prev)
-	}
-	if len(restored.Keys) != 3 {
-		t.Errorf("expected 3 keys, got %d", len(restored.Keys))
-	}
-	for i, key := range node.Keys {
-		if !bytes.Equal(restored.Keys[i], key) {
-			t.Errorf("key %d mismatch: got %v, want %v", i, restored.Keys[i], key)
-		}
-	}
-	if len(restored.Values) != 3 {
-		t.Errorf("expected 3 values, got %d", len(restored.Values))
-	}
-	for i, val := range node.Values {
-		if restored.Values[i] != val {
-			t.Errorf("value %d mismatch: got %v, want %v", i, restored.Values[i], val)
-		}
+	for size := BPlusNodeHeaderSize; size < n; size++ {
+		testutil.Equal(t, "error for short data", new(BPlusNode).Deserialize(buf[:size], node.PageID), ErrCorruptedNode)
 	}
 }
 
@@ -455,46 +430,7 @@ func TestInternalNodeSerializeDeserialize(t *testing.T) {
 	}
 	node.Children = []storage.PageID{10, 20, 30}
 
-	// Serialize
-	buf := make([]byte, storage.PageSize)
-	n, err := node.Serialize(buf)
-	if err != nil {
-		t.Fatalf("Serialize failed: %v", err)
-	}
-	if n <= 0 {
-		t.Error("expected positive bytes written")
-	}
-
-	// Deserialize
-	restored := &BPlusNode{}
-	err = restored.Deserialize(buf, storage.PageID(99))
-	if err != nil {
-		t.Fatalf("Deserialize failed: %v", err)
-	}
-
-	// Verify
-	if restored.IsLeaf {
-		t.Error("restored node should not be a leaf")
-	}
-	if restored.PageID != 99 {
-		t.Errorf("expected PageID 99, got %d", restored.PageID)
-	}
-	if len(restored.Keys) != 2 {
-		t.Errorf("expected 2 keys, got %d", len(restored.Keys))
-	}
-	for i, key := range node.Keys {
-		if !bytes.Equal(restored.Keys[i], key) {
-			t.Errorf("key %d mismatch: got %v, want %v", i, restored.Keys[i], key)
-		}
-	}
-	if len(restored.Children) != 3 {
-		t.Errorf("expected 3 children, got %d", len(restored.Children))
-	}
-	for i, child := range node.Children {
-		if restored.Children[i] != child {
-			t.Errorf("child %d mismatch: got %d, want %d", i, restored.Children[i], child)
-		}
-	}
+	checkNodeRoundTrip(t, node)
 }
 
 func TestSerializedSize(t *testing.T) {

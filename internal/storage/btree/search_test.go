@@ -3,9 +3,11 @@ package btree
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // =============================================================================
@@ -135,36 +137,21 @@ func TestIteratorPeek(t *testing.T) {
 	iter := tree.All()
 	defer iter.Close()
 
-	// Peek should return the same value multiple times
-	key1, _, ok1 := iter.Peek()
-	key2, _, ok2 := iter.Peek()
-
-	if !ok1 || !ok2 {
-		t.Error("peek should return valid results")
+	// Peek does not move the iterator, and Next does
+	steps := []struct {
+		name string
+		read func() ([]byte, EntryRef, bool)
+		want string
+	}{
+		{"first peek", iter.Peek, "key00"},
+		{"second peek", iter.Peek, "key00"},
+		{"next", iter.Next, "key00"},
+		{"peek after next", iter.Peek, "key01"},
 	}
-
-	if !bytes.Equal(key1, key2) {
-		t.Errorf("peek should return same key: %s vs %s", key1, key2)
-	}
-
-	// Next should return the same value as peek
-	key3, _, ok3 := iter.Next()
-	if !ok3 {
-		t.Error("next should return valid result")
-	}
-
-	if !bytes.Equal(key1, key3) {
-		t.Errorf("next should return same key as peek: %s vs %s", key1, key3)
-	}
-
-	// Next peek should be different
-	key4, _, ok4 := iter.Peek()
-	if !ok4 {
-		t.Error("peek should return valid result")
-	}
-
-	if bytes.Equal(key3, key4) {
-		t.Error("peek after next should return different key")
+	for _, step := range steps {
+		key, _, ok := step.read()
+		testutil.Equal(t, step.name+" has a result", ok, true)
+		testutil.Equal(t, step.name, string(key), step.want)
 	}
 }
 
@@ -1045,46 +1032,26 @@ func TestReverseIterator(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
-		key := []byte(fmt.Sprintf("key%02d", i))
-		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
-		if err != nil {
-			t.Fatalf("failed to insert: %v", err)
-		}
+	var want []string
+	for i := range 20 {
+		key := fmt.Sprintf("key%02d", i)
+		testutil.NoError(t, tree.Insert([]byte(key), EntryRef{PageID: storage.PageID(i + 1)}))
+		want = append(want, key)
 	}
+	slices.Reverse(want)
 
 	// Test reverse iteration
 	iter := tree.RangeReverse(nil, nil)
 	defer iter.Close()
 
 	var keys []string
-	for {
+	for iter.Valid() {
 		key, _, ok := iter.Next()
-		if !ok {
-			break
-		}
+		testutil.Equal(t, "Next after Valid", ok, true)
 		keys = append(keys, string(key))
 	}
-
-	if len(keys) != 20 {
-		t.Errorf("expected 20 keys, got %d", len(keys))
-	}
-
-	// Verify keys are in reverse order
-	for i := 1; i < len(keys); i++ {
-		if keys[i] > keys[i-1] {
-			t.Errorf("keys not in reverse order: %s > %s", keys[i], keys[i-1])
-		}
-	}
-
-	// First key should be key19
-	if keys[0] != "key19" {
-		t.Errorf("expected first key 'key19', got '%s'", keys[0])
-	}
-
-	// Last key should be key00
-	if keys[len(keys)-1] != "key00" {
-		t.Errorf("expected last key 'key00', got '%s'", keys[len(keys)-1])
+	if !slices.Equal(keys, want) {
+		t.Errorf("keys = %v, want %v", keys, want)
 	}
 }
 

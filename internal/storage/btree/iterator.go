@@ -83,24 +83,7 @@ func (it *BPlusIterator) Next() (key []byte, ref EntryRef, ok bool) {
 	// Get the current key
 	key = it.current.Keys[it.position]
 
-	// Check end key boundary
-	if it.endKey != nil {
-		cmp := compareKeys(key, it.endKey)
-		if it.excludeEnd {
-			// For < comparison, stop when key >= endKey
-			if cmp >= 0 {
-				return nil, EntryRef{}, false
-			}
-		} else {
-			// For <= comparison, stop when key > endKey
-			if cmp > 0 {
-				return nil, EntryRef{}, false
-			}
-		}
-	}
-
-	// Check prefix boundary
-	if it.prefix != nil && !bytes.HasPrefix(key, it.prefix) {
+	if !it.inBounds(key) {
 		return nil, EntryRef{}, false
 	}
 
@@ -110,25 +93,22 @@ func (it *BPlusIterator) Next() (key []byte, ref EntryRef, ok bool) {
 	return key, ref, true
 }
 
+// inBounds tells if the key is before the end of the range and has the prefix.
+func (it *BPlusIterator) inBounds(key []byte) bool {
+	if it.endKey != nil {
+		cmp := compareKeys(key, it.endKey)
+		if cmp > 0 || cmp == 0 && it.excludeEnd {
+			return false
+		}
+	}
+	return bytes.HasPrefix(key, it.prefix)
+}
+
 // Peek returns the next key-value pair without advancing the iterator.
 // Returns (key, ref, true) if there is a next entry, or (nil, EntryRef{}, false) if exhausted.
 func (it *BPlusIterator) Peek() (key []byte, ref EntryRef, ok bool) {
-	if it.closed || it.current == nil {
-		return nil, EntryRef{}, false
-	}
-
-	// Save current state
-	savedCurrent := it.current
-	savedPosition := it.position
-
-	// Get next
-	key, ref, ok = it.Next()
-
-	// Restore state
-	it.current = savedCurrent
-	it.position = savedPosition
-
-	return key, ref, ok
+	lookahead := *it
+	return lookahead.Next()
 }
 
 // Close releases resources associated with the iterator.
@@ -140,69 +120,8 @@ func (it *BPlusIterator) Close() {
 
 // Valid returns true if the iterator has more entries.
 func (it *BPlusIterator) Valid() bool {
-	if it.closed || it.current == nil {
-		return false
-	}
-
-	// Check if we have entries in current leaf
-	if it.position < len(it.current.Keys) {
-		key := it.current.Keys[it.position]
-
-		// Check end key boundary
-		if it.endKey != nil {
-			cmp := compareKeys(key, it.endKey)
-			if it.excludeEnd {
-				if cmp >= 0 {
-					return false
-				}
-			} else {
-				if cmp > 0 {
-					return false
-				}
-			}
-		}
-
-		// Check prefix boundary
-		if it.prefix != nil && !bytes.HasPrefix(key, it.prefix) {
-			return false
-		}
-
-		return true
-	}
-
-	// Check if there's a next leaf
-	if it.current.Next == InvalidPageID {
-		return false
-	}
-
-	// Peek at the next leaf
-	nextLeaf, err := it.tree.readNode(it.current.Next)
-	if err != nil || len(nextLeaf.Keys) == 0 {
-		return false
-	}
-
-	key := nextLeaf.Keys[0]
-
-	// Check end key boundary
-	if it.endKey != nil {
-		cmp := compareKeys(key, it.endKey)
-		if it.excludeEnd {
-			if cmp >= 0 {
-				return false
-			}
-		} else {
-			if cmp > 0 {
-				return false
-			}
-		}
-	}
-
-	// Check prefix boundary
-	if it.prefix != nil && !bytes.HasPrefix(key, it.prefix) {
-		return false
-	}
-
-	return true
+	_, _, ok := it.Peek()
+	return ok
 }
 
 // Collect returns all remaining entries as slices.
@@ -353,41 +272,9 @@ func (it *ReverseIterator) Close() {
 
 // Valid returns true if the reverse iterator has more entries.
 func (it *ReverseIterator) Valid() bool {
-	if it.closed || it.current == nil {
-		return false
-	}
-
-	// Check if we have entries in current leaf
-	if it.position >= 0 && it.position < len(it.current.Keys) {
-		key := it.current.Keys[it.position]
-
-		// Check start key boundary
-		if it.startKey != nil && compareKeys(key, it.startKey) < 0 {
-			return false
-		}
-
-		return true
-	}
-
-	// Check if there's a previous leaf
-	if it.current.Prev == InvalidPageID {
-		return false
-	}
-
-	// Peek at the previous leaf
-	prevLeaf, err := it.tree.readNode(it.current.Prev)
-	if err != nil || len(prevLeaf.Keys) == 0 {
-		return false
-	}
-
-	key := prevLeaf.Keys[len(prevLeaf.Keys)-1]
-
-	// Check start key boundary
-	if it.startKey != nil && compareKeys(key, it.startKey) < 0 {
-		return false
-	}
-
-	return true
+	lookahead := *it
+	_, _, ok := lookahead.Next()
+	return ok
 }
 
 // findRightmostLeaf finds the rightmost leaf node in the tree.
