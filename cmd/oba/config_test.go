@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -253,12 +252,8 @@ func TestConfigShowCmd_FileNotFound(t *testing.T) {
 
 func TestConfigShowCmd_EnvOverrides(t *testing.T) {
 	// Set environment variables
-	os.Setenv("OBA_SERVER_ADDRESS", ":2389")
-	os.Setenv("OBA_LOGGING_LEVEL", "debug")
-	defer func() {
-		os.Unsetenv("OBA_SERVER_ADDRESS")
-		os.Unsetenv("OBA_LOGGING_LEVEL")
-	}()
+	t.Setenv("OBA_SERVER_ADDRESS", ":2389")
+	t.Setenv("OBA_LOGGING_LEVEL", "debug")
 
 	exitCode := configShowCmd([]string{})
 	if exitCode != 0 {
@@ -585,8 +580,7 @@ func TestApplyEnvOverrides(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			os.Setenv(tt.envKey, tt.envValue)
-			defer os.Unsetenv(tt.envKey)
+			t.Setenv(tt.envKey, tt.envValue)
 
 			exitCode := configShowCmd([]string{})
 			if exitCode != 0 {
@@ -831,20 +825,11 @@ func TestConfigValidateCmd_ValidPageSizes(t *testing.T) {
 	validPageSizes := []int{4096, 8192, 16384, 32768}
 
 	for _, pageSize := range validPageSizes {
-		t.Run(strings.Replace(string(rune(pageSize)), "", "", -1), func(t *testing.T) {
+		t.Run(fmt.Sprint(pageSize), func(t *testing.T) {
 			tmpDir := t.TempDir()
 			configPath := filepath.Join(tmpDir, "config.yaml")
 
 			config := `
-server:
-  address: ":389"
-
-storage:
-  dataDir: "/var/lib/oba"
-  pageSize: ` + strings.TrimSpace(strings.Replace(string(rune(pageSize)), "", "", -1))
-
-			// Use fmt.Sprintf for proper integer formatting
-			config = `
 server:
   address: ":389"
 

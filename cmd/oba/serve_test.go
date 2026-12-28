@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestServeCmd_Help(t *testing.T) {
@@ -217,7 +218,7 @@ func TestLDAPServer_StartStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect to server: %v", err)
 	}
-	conn.Close()
+	testutil.Close(t, conn)
 
 	// Stop server
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -312,7 +313,7 @@ func TestLDAPServer_GracefulShutdown(t *testing.T) {
 		t.Fatalf("failed to connect: %v", err)
 	}
 	// Close the connection before stopping the server
-	conn.Close()
+	testutil.Close(t, conn)
 
 	// Stop server with reasonable timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -327,12 +328,8 @@ func TestApplyEnvOverrides_Server(t *testing.T) {
 	cfg := config.DefaultConfig()
 
 	// Set environment variables
-	os.Setenv("OBA_SERVER_ADDRESS", ":2389")
-	os.Setenv("OBA_SERVER_TLS_ADDRESS", ":2636")
-	defer func() {
-		os.Unsetenv("OBA_SERVER_ADDRESS")
-		os.Unsetenv("OBA_SERVER_TLS_ADDRESS")
-	}()
+	t.Setenv("OBA_SERVER_ADDRESS", ":2389")
+	t.Setenv("OBA_SERVER_TLS_ADDRESS", ":2636")
 
 	applyEnvOverrides(cfg)
 
@@ -347,12 +344,8 @@ func TestApplyEnvOverrides_Server(t *testing.T) {
 func TestApplyEnvOverrides_Storage(t *testing.T) {
 	cfg := config.DefaultConfig()
 
-	os.Setenv("OBA_STORAGE_DATA_DIR", "/custom/data")
-	os.Setenv("OBA_STORAGE_WAL_DIR", "/custom/wal")
-	defer func() {
-		os.Unsetenv("OBA_STORAGE_DATA_DIR")
-		os.Unsetenv("OBA_STORAGE_WAL_DIR")
-	}()
+	t.Setenv("OBA_STORAGE_DATA_DIR", "/custom/data")
+	t.Setenv("OBA_STORAGE_WAL_DIR", "/custom/wal")
 
 	applyEnvOverrides(cfg)
 
@@ -367,14 +360,9 @@ func TestApplyEnvOverrides_Storage(t *testing.T) {
 func TestApplyEnvOverrides_Logging(t *testing.T) {
 	cfg := config.DefaultConfig()
 
-	os.Setenv("OBA_LOGGING_LEVEL", "debug")
-	os.Setenv("OBA_LOGGING_FORMAT", "text")
-	os.Setenv("OBA_LOGGING_OUTPUT", "/var/log/oba.log")
-	defer func() {
-		os.Unsetenv("OBA_LOGGING_LEVEL")
-		os.Unsetenv("OBA_LOGGING_FORMAT")
-		os.Unsetenv("OBA_LOGGING_OUTPUT")
-	}()
+	t.Setenv("OBA_LOGGING_LEVEL", "debug")
+	t.Setenv("OBA_LOGGING_FORMAT", "text")
+	t.Setenv("OBA_LOGGING_OUTPUT", "/var/log/oba.log")
 
 	applyEnvOverrides(cfg)
 
@@ -392,14 +380,9 @@ func TestApplyEnvOverrides_Logging(t *testing.T) {
 func TestApplyEnvOverrides_Directory(t *testing.T) {
 	cfg := config.DefaultConfig()
 
-	os.Setenv("OBA_DIRECTORY_BASE_DN", "dc=test,dc=com")
-	os.Setenv("OBA_DIRECTORY_ROOT_DN", "cn=admin,dc=test,dc=com")
-	os.Setenv("OBA_DIRECTORY_ROOT_PASSWORD", "secret")
-	defer func() {
-		os.Unsetenv("OBA_DIRECTORY_BASE_DN")
-		os.Unsetenv("OBA_DIRECTORY_ROOT_DN")
-		os.Unsetenv("OBA_DIRECTORY_ROOT_PASSWORD")
-	}()
+	t.Setenv("OBA_DIRECTORY_BASE_DN", "dc=test,dc=com")
+	t.Setenv("OBA_DIRECTORY_ROOT_DN", "cn=admin,dc=test,dc=com")
+	t.Setenv("OBA_DIRECTORY_ROOT_PASSWORD", "secret")
 
 	applyEnvOverrides(cfg)
 
@@ -473,8 +456,7 @@ storage:
 	}
 
 	// Apply env override (highest priority)
-	os.Setenv("OBA_SERVER_ADDRESS", ":3389")
-	defer os.Unsetenv("OBA_SERVER_ADDRESS")
+	t.Setenv("OBA_SERVER_ADDRESS", ":3389")
 
 	applyEnvOverrides(cfg)
 
@@ -492,36 +474,8 @@ func findAvailablePort(t *testing.T) string {
 		t.Fatalf("failed to find available port: %v", err)
 	}
 	addr := listener.Addr().String()
-	listener.Close()
+	testutil.NoError(t, listener.Close())
 	return addr
-}
-
-func generateTestCert(t *testing.T) ([]byte, []byte) {
-	t.Helper()
-	// Simple self-signed certificate for testing - this one is malformed
-	// Use generateValidTestCert for actual TLS tests
-	certPEM := []byte(`-----BEGIN CERTIFICATE-----
-MIIBkTCB+wIJAKHBfpegPjMCMA0GCSqGSIb3DQEBCwUAMBExDzANBgNVBAMMBnVu
-dXNlZDAeFw0yMzAxMDEwMDAwMDBaFw0yNDAxMDEwMDAwMDBaMBExDzANBgNVBAMM
-BnVudXNlZDBcMA0GCSqGSIb3DQEBAQUAA0sAMEgCQQC7o96FCFzLLoAnyJPnbWjp
-fdLnUMJET7e/FjYnTfS/xTvPGNvqHDJeL+UAtl7gFC4P3hb3VLzEz5KnhXFu0kkP
-AgMBAAGjUzBRMB0GA1UdDgQWBBQK9Q3xwWGCPgfHFdjDjBQVax3rWjAfBgNVHSME
-GDAWgBQK9Q3xwWGCPgfHFdjDjBQVax3rWjAPBgNVHRMBAf8EBTADAQH/MA0GCSqG
-SIb3DQEBCwUAA0EAhHv2cS9FqEd7VPrcKKU0Z+9F4qNTJRPN5TPNL8TdbJFLaFxO
-P3cYN0LZMAak7b7S9WVBE1dOqJPZLPmVnQ8AAA==
------END CERTIFICATE-----`)
-
-	keyPEM := []byte(`-----BEGIN RSA PRIVATE KEY-----
-MIIBOgIBAAJBALuj3oUIXMsugCfIk+dtaOl90udQwkRPt78WNidN9L/FO88Y2+oc
-Ml4v5QC2XuAULg/eFvdUvMTPkqeFcW7SSQ8CAwEAAQJANLr8bNDulRPSLBwrXs8k
-khGNSq9EqdqzSKPmpaKDBInfVyE0RqYkPejkJDcSIqwNAeCBQ0b+lCqPL8held4V
-gQIhAOKzKhe5shJBcRKBb5sCO0AT7wFkim3kvMTjl5sO2Ys/AiEA0wqDee2JI0CD
-pqCVuOOqvN0QOk5ULLhgvHlMsnbaJYECIFYFpIfJbNOfen6cz0qpG4fPU9S8M0Ov
-O2MuKjUDwcQvAiEAqP7B2bJYemBA8X/J7gkhvOA2v6F0LL8qI+u88Zy0NYECIQC/
-j80F/ATYaGPAEfH4dif9yev0BKDwSBnveJxvfpOb0w==
------END RSA PRIVATE KEY-----`)
-
-	return certPEM, keyPEM
 }
 
 // generateValidTestCert generates a valid self-signed certificate for testing

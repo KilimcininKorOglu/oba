@@ -9,6 +9,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // mockPasswordReader is a mock password reader for testing.
@@ -386,7 +387,7 @@ func TestUserDeleteCmdImpl_NotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
-	db.Close()
+	testutil.NoError(t, db.Close())
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{
@@ -417,7 +418,7 @@ func TestUserPasswdCmdImpl_PasswordMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
-	db.Close()
+	testutil.NoError(t, db.Close())
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{
@@ -449,7 +450,7 @@ func TestUserPasswdCmdImpl_NotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
-	db.Close()
+	testutil.NoError(t, db.Close())
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{
@@ -481,7 +482,7 @@ func TestUserLockCmdImpl_NotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
-	db.Close()
+	testutil.NoError(t, db.Close())
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{
@@ -512,7 +513,7 @@ func TestUserUnlockCmdImpl_NotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
-	db.Close()
+	testutil.NoError(t, db.Close())
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{

@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestRun_NoArgs(t *testing.T) {
@@ -390,7 +392,7 @@ func TestRun_ConfigShow(t *testing.T) {
 
 func TestPrintUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printUsage(&buf)
+	testutil.NoError(t, printUsage(&buf))
 
 	output := buf.String()
 
@@ -417,7 +419,7 @@ func TestPrintUsage(t *testing.T) {
 
 func TestPrintServeUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printServeUsage(&buf)
+	testutil.NoError(t, printServeUsage(&buf))
 
 	output := buf.String()
 
@@ -438,7 +440,7 @@ func TestPrintServeUsage(t *testing.T) {
 
 func TestPrintBackupUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printBackupUsage(&buf)
+	testutil.NoError(t, printBackupUsage(&buf))
 
 	output := buf.String()
 
@@ -459,7 +461,7 @@ func TestPrintBackupUsage(t *testing.T) {
 
 func TestPrintRestoreUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printRestoreUsage(&buf)
+	testutil.NoError(t, printRestoreUsage(&buf))
 
 	output := buf.String()
 
@@ -479,7 +481,7 @@ func TestPrintRestoreUsage(t *testing.T) {
 
 func TestPrintUserUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printUserUsage(&buf)
+	testutil.NoError(t, printUserUsage(&buf))
 
 	output := buf.String()
 
@@ -502,7 +504,7 @@ func TestPrintUserUsage(t *testing.T) {
 
 func TestPrintConfigUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printConfigUsage(&buf)
+	testutil.NoError(t, printConfigUsage(&buf))
 
 	output := buf.String()
 
@@ -522,7 +524,7 @@ func TestPrintConfigUsage(t *testing.T) {
 
 func TestPrintVersionUsage(t *testing.T) {
 	var buf bytes.Buffer
-	printVersionUsage(&buf)
+	testutil.NoError(t, printVersionUsage(&buf))
 
 	output := buf.String()
 
