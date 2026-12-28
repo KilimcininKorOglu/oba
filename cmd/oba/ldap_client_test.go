@@ -127,12 +127,18 @@ type searchOptions struct {
 	// equal is an attribute and its value. Without it the filter is
 	// (objectClass=*).
 	equal [2]string
+	// rootDSE makes it a search for the root DSE instead.
+	rootDSE bool
 }
 
 func (o searchOptions) encode() []byte {
 	e := bertest.NewEncoder(256)
-	e.WriteOctetString([]byte("dc=example,dc=com"))
-	e.WriteEnumerated(int64(ldap.ScopeWholeSubtree))
+	base, scope := "dc=example,dc=com", ldap.ScopeWholeSubtree
+	if o.rootDSE {
+		base, scope = "", ldap.ScopeBaseObject
+	}
+	e.WriteOctetString([]byte(base))
+	e.WriteEnumerated(int64(scope))
 	e.WriteEnumerated(0) // derefAliases: never
 	e.WriteInteger(o.sizeLimit)
 	e.WriteInteger(0) // timeLimit

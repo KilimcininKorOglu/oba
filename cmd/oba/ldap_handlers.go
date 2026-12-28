@@ -20,10 +20,22 @@ type ldapHandlers struct {
 }
 
 // setupHandlers configures the LDAP operation handlers with backend integration.
-func setupHandlers(h *server.Handler, be backend.Backend) {
+// baseDN is the naming context that the root DSE shows.
+func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
 	handlers := &ldapHandlers{backend: be}
+	rootDSE := server.NewRootDSEProvider(server.NewRootDSEConfig().
+		WithNamingContexts(baseDN).
+		WithVendorVersion(version).
+		WithSupportedControls(server.PersistentSearchOID))
+
 	h.SetBindHandler(handlers.bind)
-	h.SetSearchHandler(handlers.search)
+	h.SetSearchHandler(func(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+		if server.IsRootDSESearch(req) {
+			entry := server.FilterRootDSEAttributes(rootDSE.GetSearchEntry(), req.Attributes, req.TypesOnly)
+			return &server.SearchResult{OperationResult: *operationResult(nil), Entries: []*server.SearchEntry{entry}}
+		}
+		return handlers.search(conn, req)
+	})
 	h.SetAddHandler(handlers.add)
 	h.SetDeleteHandler(handlers.delete)
 	h.SetModifyHandler(handlers.modify)

@@ -133,7 +133,7 @@ func (s *LDAPServer) setupStorage() error {
 	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(persistentSearchView{s.backend})
 	s.handler = server.NewHandler()
-	setupHandlers(s.handler, s.backend)
+	setupHandlers(s.handler, s.backend, s.config.Directory.BaseDN)
 	return nil
 }
 
