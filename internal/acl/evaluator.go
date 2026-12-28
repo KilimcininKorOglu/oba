@@ -79,33 +79,7 @@ func (e *Evaluator) CheckAccess(ctx *AccessContext) bool {
 		return e.config.IsDefaultAllow()
 	}
 
-	for _, rule := range e.config.Rules {
-		// Check if the rule matches the target DN
-		if !e.matcher.MatchesTarget(rule, ctx.TargetDN) {
-			continue
-		}
-
-		// Check if the rule matches the subject (bind DN)
-		if !e.matcher.MatchesSubject(rule, ctx.BindDN, ctx.TargetDN) {
-			continue
-		}
-
-		// Check if the rule applies to the requested operation
-		if !rule.Rights.Has(ctx.Operation) {
-			continue
-		}
-
-		// Rule matches target, subject, and operation
-		// First-match-wins: return based on deny/allow
-		if rule.Deny {
-			return false
-		}
-
-		return true
-	}
-
-	// No matching rule found - apply default policy
-	return e.config.IsDefaultAllow()
+	return e.AccessTo(ctx.BindDN, ctx.TargetDN).Allows(ctx.Operation)
 }
 
 // CheckAttributeAccess checks if access to a specific attribute is allowed.
@@ -113,39 +87,51 @@ func (e *Evaluator) CheckAttributeAccess(ctx *AccessContext, attr string) bool {
 	if ctx == nil {
 		return e.config.IsDefaultAllow()
 	}
+	return e.AccessTo(ctx.BindDN, ctx.TargetDN).AllowsAttribute(ctx.Operation, attr)
+}
 
+// Access holds the rules that apply to one user and one entry, so that the
+// checks of its attributes do not compare the DNs again.
+type Access struct {
+	rules        []*ACL
+	defaultAllow bool
+}
+
+// AccessTo returns the access of the user to the target entry. An empty bind DN
+// is an anonymous user.
+func (e *Evaluator) AccessTo(bindDN, targetDN string) Access {
+	access := Access{defaultAllow: e.config.IsDefaultAllow()}
 	for _, rule := range e.config.Rules {
-		// Check if the rule matches the target DN
-		if !e.matcher.MatchesTarget(rule, ctx.TargetDN) {
-			continue
+		if e.matcher.MatchesTarget(rule, targetDN) && e.matcher.MatchesSubject(rule, bindDN, targetDN) {
+			access.rules = append(access.rules, rule)
 		}
-
-		// Check if the rule matches the subject (bind DN)
-		if !e.matcher.MatchesSubject(rule, ctx.BindDN, ctx.TargetDN) {
-			continue
-		}
-
-		// Check if the rule applies to this attribute
-		if !rule.AppliesToAttribute(attr) {
-			continue
-		}
-
-		// Check if the rule applies to the requested operation
-		if !rule.Rights.Has(ctx.Operation) {
-			continue
-		}
-
-		// Rule matches target, subject, attribute, and operation
-		// First-match-wins: return based on deny/allow
-		if rule.Deny {
-			return false
-		}
-
-		return true
 	}
+	return access
+}
 
-	// No matching rule found - apply default policy
-	return e.config.IsDefaultAllow()
+// Allows checks the operation on the entry. It is true when the operation is
+// allowed for one attribute only, and a rule that denies single attributes does
+// not deny the entry.
+func (a Access) Allows(operation Right) bool {
+	return a.decide(operation, func(rule *ACL) bool {
+		return !rule.Deny || rule.coversAllAttributes()
+	})
+}
+
+// AllowsAttribute checks the operation on one attribute of the entry.
+func (a Access) AllowsAttribute(operation Right, attr string) bool {
+	return a.decide(operation, func(rule *ACL) bool { return rule.AppliesToAttribute(attr) })
+}
+
+// decide returns the decision of the first rule that has the right and applies,
+// or the default policy.
+func (a Access) decide(operation Right, applies func(*ACL) bool) bool {
+	for _, rule := range a.rules {
+		if rule.Rights.Has(operation) && applies(rule) {
+			return !rule.Deny
+		}
+	}
+	return a.defaultAllow
 }
 
 // FilterAttributes returns a new entry with only the attributes the user can read.

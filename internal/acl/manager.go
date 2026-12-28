@@ -153,6 +153,14 @@ func (m *Manager) GetConfig() *Config {
 	return m.config
 }
 
+// AccessTo returns the access of the user to the target entry.
+// Thread-safe wrapper around evaluator.
+func (m *Manager) AccessTo(bindDN, targetDN string) Access {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.evaluator.AccessTo(bindDN, targetDN)
+}
+
 // CheckAccess checks if access is allowed.
 // Thread-safe wrapper around evaluator.
 func (m *Manager) CheckAccess(ctx *AccessContext) bool {

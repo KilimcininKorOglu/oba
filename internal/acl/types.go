@@ -2,6 +2,11 @@
 // for the Oba LDAP server.
 package acl
 
+import (
+	"slices"
+	"strings"
+)
+
 // Right represents an LDAP access control right.
 // Rights are bit flags that can be combined using bitwise OR.
 type Right int
@@ -140,16 +145,17 @@ func (a *ACL) WithDeny(deny bool) *ACL {
 
 // AppliesToAttribute checks if this ACL applies to the given attribute.
 // Returns true if Attributes is empty (applies to all) or if the attribute is in the list.
+// The case of the name and its options, such as ";binary", do not matter.
 func (a *ACL) AppliesToAttribute(attr string) bool {
-	if len(a.Attributes) == 0 {
-		return true
-	}
-	for _, allowed := range a.Attributes {
-		if allowed == attr || allowed == "*" {
-			return true
-		}
-	}
-	return false
+	name, _, _ := strings.Cut(attr, ";")
+	return a.coversAllAttributes() || slices.ContainsFunc(a.Attributes, func(listed string) bool {
+		return strings.EqualFold(listed, name)
+	})
+}
+
+// coversAllAttributes tells if the rule is not limited to single attributes.
+func (a *ACL) coversAllAttributes() bool {
+	return len(a.Attributes) == 0 || slices.Contains(a.Attributes, "*")
 }
 
 // Config holds the ACL configuration including default policy and rules.
