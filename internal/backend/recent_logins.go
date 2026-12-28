@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"maps"
 	"sync"
 	"time"
 )
@@ -8,39 +9,72 @@ import (
 // maxRecentNames limits the names in the memory, because a client chooses them.
 const maxRecentNames = 10_000
 
-// recentLogins holds the failed logins that are not in the store: those of names
-// without an account, and those that wait for the store.
+// recentLogin is what happened to an account since its stored state.
+type recentLogin struct {
+	Resets int        // Good logins, which make the stored state void
+	State  loginState // The failed logins after the last good one
+}
+
+// over returns the present state of an account.
+func (r recentLogin) over(stored loginState) loginState {
+	if r.Resets > 0 {
+		return r.State
+	}
+	return stored.plus(r.State)
+}
+
+// recentLogins holds the logins that are not in the store: those of names without
+// an account, and those that wait for the store.
 type recentLogins struct {
 	mu      sync.Mutex
-	states  map[string]loginState
+	logins  map[string]recentLogin
 	waiting map[string]bool // The names that storeRecentLogins has to look at
 	running bool            // storeRecentLogins runs
 }
 
 func newRecentLogins() recentLogins {
-	return recentLogins{states: make(map[string]loginState), waiting: make(map[string]bool)}
+	return recentLogins{logins: make(map[string]recentLogin), waiting: make(map[string]bool)}
 }
 
-func (r *recentLogins) get(name string) loginState {
+func (r *recentLogins) get(name string) recentLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.states[name]
+	return r.logins[name]
 }
 
-// fail counts a failed login of a name that has storedFailures in the store. With
-// maxAttempts 0 nothing locks it. It tells if storeRecentLogins must start.
-func (r *recentLogins) fail(name string, storedFailures, maxAttempts int) bool {
+func (r *recentLogins) all() map[string]recentLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	state, known := r.states[name]
+	return maps.Clone(r.logins)
+}
+
+// fail counts a failed login. With maxAttempts 0 nothing locks the name. It tells
+// if storeRecentLogins must start.
+func (r *recentLogins) fail(name string, stored loginState, maxAttempts int) bool {
+	return r.change(name, func(login *recentLogin) {
+		login.State.Failures++
+		if maxAttempts > 0 && login.over(stored).Failures >= maxAttempts {
+			login.State.LockedAt = time.Now().UTC()
+		}
+	})
+}
+
+// succeed notes a good login. It tells if storeRecentLogins must start.
+func (r *recentLogins) succeed(name string) bool {
+	return r.change(name, func(login *recentLogin) {
+		*login = recentLogin{Resets: login.Resets + 1}
+	})
+}
+
+func (r *recentLogins) change(name string, change func(*recentLogin)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	login, known := r.logins[name]
 	if !known {
 		r.makeRoom()
 	}
-	state.Failures++
-	if maxAttempts > 0 && storedFailures+state.Failures >= maxAttempts {
-		state.LockedAt = time.Now().UTC()
-	}
-	r.states[name] = state
+	change(&login)
+	r.logins[name] = login
 	r.waiting[name] = true
 	start := !r.running
 	r.running = true
@@ -49,73 +83,61 @@ func (r *recentLogins) fail(name string, storedFailures, maxAttempts int) bool {
 
 // makeRoom drops a random name when the memory is full.
 func (r *recentLogins) makeRoom() {
-	if len(r.states) < maxRecentNames {
+	if len(r.logins) < maxRecentNames {
 		return
 	}
-	for name := range r.states {
-		delete(r.states, name)
+	for name := range r.logins {
+		delete(r.logins, name)
 		delete(r.waiting, name)
 		return
 	}
 }
 
-// next returns a waiting name with its state. Without one, the caller must end.
-func (r *recentLogins) next() (string, loginState, bool) {
+// next returns a waiting name. Without one, the caller must end.
+func (r *recentLogins) next() (string, recentLogin, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for name := range r.waiting {
 		delete(r.waiting, name)
-		return name, r.states[name], true
+		return name, r.logins[name], true
 	}
 	r.running = false
-	return "", loginState{}, false
+	return "", recentLogin{}, false
 }
 
 // retryLater keeps the name waiting. The caller must end.
 func (r *recentLogins) retryLater(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, known := r.states[name]; known {
+	if _, known := r.logins[name]; known {
 		r.waiting[name] = true
 	}
 	r.running = false
 }
 
-// stored takes away what is in the store now. Failures that came after next stay.
-func (r *recentLogins) stored(name string, state loginState) {
+// stored takes away what is in the store now. What came after next stays.
+func (r *recentLogins) stored(name string, done recentLogin) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	left, known := r.states[name]
-	if !known {
+	left, known := r.logins[name]
+	if !known || left.Resets != done.Resets {
+		return // A good login came in between, so all that is left is newer.
+	}
+	left.Resets = 0
+	left.State.Failures -= done.State.Failures
+	if left.State.Failures <= 0 {
+		delete(r.logins, name)
 		return
 	}
-	left.Failures -= state.Failures
-	if left.Failures <= 0 {
-		delete(r.states, name)
-		return
+	if left.State.LockedAt.Equal(done.State.LockedAt) {
+		left.State.LockedAt = time.Time{}
 	}
-	if left.LockedAt.Equal(state.LockedAt) {
-		left.LockedAt = time.Time{}
-	}
-	r.states[name] = left
+	r.logins[name] = left
 }
 
 func (r *recentLogins) forget(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.states, name)
+	delete(r.logins, name)
 	delete(r.waiting, name)
-}
-
-// locked returns the names whose lock holds.
-func (r *recentLogins) locked(duration time.Duration) map[string]bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	names := make(map[string]bool)
-	for name, state := range r.states {
-		if state.locked(duration) {
-			names[name] = true
-		}
-	}
-	return names
 }

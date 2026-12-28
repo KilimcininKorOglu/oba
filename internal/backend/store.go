@@ -13,11 +13,13 @@ import (
 
 // Store is the database. *replica.Store implements it, for a single server and
 // for a cluster. Data gives no way to write, so every change goes through the
-// replicated log.
+// replicated log. A change that a client asks for goes through Submit, which
+// works on every server. The Writer is for the work of the leader itself.
 type Store interface {
+	replica.Writer
 	Data() storage.Reader
-	Write(ctx context.Context, name string, build func() (replica.Operation, error)) error
-	WriteTree(ctx context.Context, build func() (replica.Operation, error)) error
+	Submit(ctx context.Context, kind string, change []byte) error
+	Handle(kind string, service replica.Service)
 	Value(name string) ([]byte, bool, error)
 	Login(dn string) ([]byte, error)
 	Logins() (map[string][]byte, error)
@@ -39,24 +41,6 @@ var refusals = map[replica.Refusal]error{
 	replica.TooLarge:    fmt.Errorf("%w: %w", engine.ErrEntryTooLarge, replica.TooLarge),
 	replica.InvalidDN:   ErrInvalidDN,
 	replica.BelowItself: ErrBelowItself,
-}
-
-// backendError returns the backend error for a refusal and every other error
-// unchanged.
-func backendError(err error) error {
-	if refusal, ok := errors.AsType[replica.Refusal](err); ok && refusals[refusal] != nil {
-		return refusals[refusal]
-	}
-	if errors.Is(err, errUnchanged) {
-		return nil
-	}
-	return err
-}
-
-// write changes the entry dn. Build reads the entry and returns the operation,
-// and no other write of the entry comes in between.
-func (b *ObaBackend) write(dn string, build func() (replica.Operation, error)) error {
-	return backendError(b.store.Write(context.Background(), dn, build))
 }
 
 // writtenDN returns the spelling under which dn is stored, or ErrInvalidDN. The

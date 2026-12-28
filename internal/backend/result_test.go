@@ -3,6 +3,7 @@ package backend
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -35,6 +36,24 @@ func TestLDAPResult(t *testing.T) {
 	}
 	code, _ := LDAPResult(nil)
 	testutil.Equal(t, "no error", code, ldap.ResultSuccess)
+}
+
+// Another server knows an error only as the first of the list that matches. When a
+// wide error comes before a narrow one, the client gets another result there.
+func TestErrorsKeepTheirResultBetweenServers(t *testing.T) {
+	known := newDirectory(t).service().Errors
+	for i, err := range known {
+		for _, wider := range known[:i] {
+			if errors.Is(err, wider) {
+				t.Errorf("%q comes after %q, which hides it", err, wider)
+			}
+		}
+	}
+	for _, result := range ldapResults {
+		if !slices.Contains(known, result.err) {
+			t.Errorf("another server cannot tell %q from an internal error", result.err)
+		}
+	}
 }
 
 // A refusal comes from the request. The client must not see it as a failure of

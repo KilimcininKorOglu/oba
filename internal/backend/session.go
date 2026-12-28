@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -205,6 +206,16 @@ func (s *Session) MatchedDN(dn string) (string, error) {
 // Add adds an entry. The user needs the add right on the entry and on each of
 // its attributes, those that its name gives included.
 func (s *Session) Add(entry *Entry) error {
+	return s.submit(request{Action: addAction, Entry: entry})
+}
+
+// submit makes a change with the rights of the user.
+func (s *Session) submit(r request) error {
+	r.User = s.bindDN
+	return s.backend.submit(context.Background(), r)
+}
+
+func (s *Session) permitAdd(entry *Entry) error {
 	if entry == nil || entry.DN == "" {
 		return ErrInvalidEntry
 	}
@@ -219,15 +230,16 @@ func (s *Session) Add(entry *Entry) error {
 	if err := s.require(acl.Add, entry.DN, names...); err != nil {
 		return err
 	}
-	if err := s.backend.checkWritable(names...); err != nil {
-		return err
-	}
-	return s.backend.AddWithBindDN(entry, s.bindDN)
+	return s.backend.checkWritable(names...)
 }
 
 // Modify changes an entry. The user needs the write right on each changed
 // attribute.
 func (s *Session) Modify(dn string, changes []Modification) error {
+	return s.submit(request{Action: modifyAction, DN: dn, Changes: changes})
+}
+
+func (s *Session) permitModify(dn string, changes []Modification) error {
 	if dn == "" {
 		return ErrInvalidDN
 	}
@@ -238,47 +250,38 @@ func (s *Session) Modify(dn string, changes []Modification) error {
 	if err := s.require(acl.Write, dn, names...); err != nil {
 		return err
 	}
-	if err := s.backend.checkWritable(names...); err != nil {
-		return err
-	}
-	return s.backend.ModifyWithBindDN(dn, changes, s.bindDN)
+	return s.backend.checkWritable(names...)
 }
 
 // Delete removes an entry. The user needs the delete right on it.
 func (s *Session) Delete(dn string) error {
-	if dn == "" {
-		return ErrInvalidDN
-	}
-	if err := s.require(acl.Delete, dn); err != nil {
-		return err
-	}
-	return s.backend.Delete(dn)
+	return s.submit(request{Action: deleteAction, DN: dn})
 }
 
 // ModifyDN renames or moves an entry with everything below it. The user needs
 // the delete right on every old DN and the add right on every new DN.
 func (s *Session) ModifyDN(req *ModifyDNRequest) error {
-	if req == nil || req.DN == "" || req.NewRDN == "" {
-		return ErrInvalidDN
+	return s.submit(request{Action: moveAction, Move: req})
+}
+
+// permitMove checks the rights for one entry of a moved tree.
+func (s *Session) permitMove(oldDN, newDN string) error {
+	if err := s.require(acl.Delete, oldDN); err != nil {
+		return err
 	}
-	return s.backend.moveTree(req, s.bindDN, func(oldDN, newDN string) error {
-		if err := s.require(acl.Delete, oldDN); err != nil {
+	if err := s.require(acl.Add, newDN); err != nil {
+		return err
+	}
+	naming, err := namingValues(newDN)
+	if err != nil {
+		return err
+	}
+	for _, value := range naming {
+		if err := s.backend.checkWritable(value.Type); err != nil {
 			return err
 		}
-		if err := s.require(acl.Add, newDN); err != nil {
-			return err
-		}
-		naming, err := namingValues(newDN)
-		if err != nil {
-			return err
-		}
-		for _, value := range naming {
-			if err := s.backend.checkWritable(value.Type); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // Compare tells if the attribute has the value, by the equality rule of its type.
@@ -321,10 +324,7 @@ func (b *ObaBackend) comparePassword(entry *Entry, attribute, value string) (boo
 // UnlockAccount unlocks an account. The user needs the write right on the
 // attribute that holds the lock.
 func (s *Session) UnlockAccount(dn string) error {
-	if err := s.require(acl.Write, dn, AccountLockedAttribute); err != nil {
-		return err
-	}
-	return s.backend.UnlockAccount(dn, s.bindDN)
+	return s.backend.unlockAccount(request{Action: unlockAction, DN: dn, User: s.bindDN})
 }
 
 // LockStatus tells if an account is locked. The user needs the read right on the

@@ -17,23 +17,23 @@ import (
 
 const testNobodyDN = "uid=nobody,ou=users,dc=example,dc=com"
 
-// slowStore can hold its writes and refuse them like a server without a leader.
+// slowStore can hold its changes and refuse them like a server without a leader.
 type slowStore struct {
 	Store
-	hold   chan struct{} // A write waits until it is closed.
-	writes atomic.Int64
-	down   atomic.Bool
+	hold    chan struct{} // A change waits until it is closed.
+	changes atomic.Int64
+	down    atomic.Bool
 }
 
-func (s *slowStore) Write(ctx context.Context, name string, build func() (replica.Operation, error)) error {
+func (s *slowStore) Submit(ctx context.Context, kind string, change []byte) error {
 	if s.hold != nil {
 		<-s.hold
 	}
 	if s.down.Load() {
 		return replica.ErrUnavailable
 	}
-	s.writes.Add(1)
-	return s.Store.Write(ctx, name, build)
+	s.changes.Add(1)
+	return s.Store.Submit(ctx, kind, change)
 }
 
 func withSlowStore(b *ObaBackend) *slowStore {
@@ -97,6 +97,68 @@ func TestSuccessfulLoginStartsTheCountAgain(t *testing.T) {
 	testutil.Equal(t, "locked", b.IsAccountLocked(testAliceDN), false)
 }
 
+// docs/cluster-design.md, promise 1: logins go on without a leader. The good login
+// counts as soon as a leader is back, and failures after it start at one.
+func TestSuccessfulLoginWithoutALeader(t *testing.T) {
+	b := newDirectory(t)
+	failLogins(b, testAliceDN, 2)
+	b.loginWriter.Wait()
+	store := withSlowStore(b)
+	store.hold = make(chan struct{})
+	b.RecordAuthSuccess(testAliceDN) // This would hang.
+	failLogins(b, testAliceDN, 1)
+	testutil.Equal(t, "locked on this server", b.IsAccountLocked(testAliceDN), false)
+	close(store.hold)
+
+	other := restarted(b)
+	failLogins(other, testAliceDN, 1)
+	testutil.Equal(t, "locked after 2 of 3 attempts", other.IsAccountLocked(testAliceDN), false)
+	failLogins(other, testAliceDN, 1)
+	testutil.Equal(t, "locked after 3 of 3 attempts", other.IsAccountLocked(testAliceDN), true)
+}
+
+// A good login can come while the failures before it are on their way to the
+// store. It must still make them void.
+func TestSuccessfulLoginDuringAWrite(t *testing.T) {
+	recent := newRecentLogins()
+	recent.fail(testAliceDN, loginState{}, 3)
+	name, sent, _ := recent.next()
+	recent.succeed(name)
+	recent.stored(name, sent)
+	left := recent.get(name)
+	testutil.Equal(t, "state after the write", left.over(sent.State), loginState{})
+	recent.stored(name, left)
+	testutil.Equal(t, "names in memory", len(recent.all()), 0)
+}
+
+// Two servers that each count less than the limit must lock the account together.
+func TestAttemptsOnTwoServersCountTogether(t *testing.T) {
+	b := newDirectory(t)
+	other := restarted(b)
+	for _, server := range []*ObaBackend{b, other} {
+		server.store = &slowStore{Store: server.store, hold: make(chan struct{})}
+		failLogins(server, testAliceDN, 2)
+		testutil.Equal(t, "locked by one server", server.IsAccountLocked(testAliceDN), false)
+	}
+	for _, server := range []*ObaBackend{b, other} {
+		close(server.store.(*slowStore).hold)
+		server.loginWriter.Wait()
+	}
+	testutil.Equal(t, "locked", restarted(b).IsAccountLocked(testAliceDN), true)
+}
+
+// An unlock removes both locks or none.
+func TestUnlockIsOneChange(t *testing.T) {
+	b := newDirectory(t)
+	failLogins(b, testAliceDN, 3)
+	b.loginWriter.Wait()
+	testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModReplace, AccountLockedAttribute, "20260101000000Z")}))
+	before := b.store.(*testStore).Status().Applied
+	testutil.NoError(t, b.UnlockAccount(testAliceDN, testRootDN))
+	testutil.Equal(t, "commands", b.store.(*testStore).Status().Applied-before, 1)
+	testutil.Equal(t, "locked", testutil.Must(restarted(b).LockStatus(testAliceDN))(t), false)
+}
+
 func TestLockEndsAfterItsDuration(t *testing.T) {
 	b := newDirectory(t)
 	b.SetRateLimitConfig(true, 1, 200*time.Millisecond)
@@ -125,7 +187,7 @@ func TestFailedLoginDoesNotWaitForTheStore(t *testing.T) {
 	close(store.hold)
 	b.loginWriter.Wait()
 	testutil.Equal(t, "locked accounts after the write", lockedCount(t, b), 2)
-	testutil.Equal(t, "accounts in memory", b.recent.get(testAliceDN), loginState{})
+	testutil.Equal(t, "accounts in memory", b.recent.get(testAliceDN), recentLogin{})
 	testutil.Equal(t, "locked on every server", restarted(b).IsAccountLocked(testAliceDN), true)
 }
 
@@ -137,13 +199,13 @@ func TestGuessedNamesAreLimited(t *testing.T) {
 		b.RecordAuthFailure(fmt.Sprintf("uid=guess%d,dc=example,dc=com", i))
 	}
 	b.loginWriter.Wait()
-	testutil.Equal(t, "names in memory", len(b.recent.states), maxRecentNames)
-	testutil.Equal(t, "writes", store.writes.Load(), 0)
+	testutil.Equal(t, "names in memory", len(b.recent.all()), maxRecentNames)
+	testutil.Equal(t, "changes", store.changes.Load(), 0)
 
 	long := "uid=" + strings.Repeat("a", engine.MaxDNSize) + ",dc=example,dc=com"
 	for _, dn := range []string{long, "no-dn", "=a,dc=b"} {
 		b.RecordAuthFailure(dn)
-		if state := b.recent.get(normalizeDN(dn)); state != (loginState{}) {
+		if state := b.recent.get(normalizeDN(dn)); state != (recentLogin{}) {
 			t.Errorf("the impossible name %.20q is counted", dn)
 		}
 	}
@@ -157,9 +219,6 @@ func TestLockoutWorksWithoutALeader(t *testing.T) {
 	failLogins(b, testAliceDN, 3)
 	b.loginWriter.Wait()
 	testutil.Equal(t, "locked", b.IsAccountLocked(testAliceDN), true)
-	if err := b.UnlockAccount(testBobDN, testRootDN); err != nil {
-		t.Errorf("unlock of an account without a lock = %v", err)
-	}
 
 	// With the leader back, the next failed login stores all of them.
 	store.down.Store(false)

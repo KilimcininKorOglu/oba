@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
@@ -8,11 +9,15 @@ import (
 
 // Delete removes an entry from the directory.
 func (b *ObaBackend) Delete(dn string) error {
+	return b.submit(context.Background(), request{Action: deleteAction, Own: true, DN: dn})
+}
+
+func (b *ObaBackend) delete(ctx context.Context, w replica.Writer, dn string) error {
 	name, err := writtenDN(dn)
 	if err != nil {
 		return err
 	}
-	return b.write(name, func() (replica.Operation, error) { return replica.Delete{DN: name}, nil })
+	return write(ctx, w, name, func() (replica.Operation, error) { return replica.Delete{DN: name}, nil })
 }
 
 // Modify modifies an existing entry.
@@ -24,6 +29,10 @@ func (b *ObaBackend) Modify(dn string, changes []Modification) error {
 // ModifyWithBindDN modifies an existing entry with operational attributes.
 // The bindDN is used to set modifiersName.
 func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN string) error {
+	return b.submit(context.Background(), request{Action: modifyAction, Own: true, DN: dn, Changes: changes, User: bindDN})
+}
+
+func (b *ObaBackend) modify(ctx context.Context, w replica.Writer, dn string, changes []Modification, bindDN string) error {
 	name, err := writtenDN(dn)
 	if err != nil {
 		return err
@@ -35,19 +44,22 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 	if err != nil {
 		return err
 	}
-	return b.modifyEntry(name, func(entry *Entry) error {
-		if err := b.applyChanges(entry, changes); err != nil {
-			return err
-		}
-		SetOperationalAttrs(entry, OpModify, bindDN)
-		return b.checkEntry(entry)
-	})
+	return b.modifyEntry(ctx, w, name, func(entry *Entry) error { return b.change(entry, changes, bindDN) })
+}
+
+// change makes the changes of the user bindDN to an entry and checks the result.
+func (b *ObaBackend) change(entry *Entry, changes []Modification, bindDN string) error {
+	if err := b.applyChanges(entry, changes); err != nil {
+		return err
+	}
+	SetOperationalAttrs(entry, OpModify, bindDN)
+	return b.checkEntry(entry)
 }
 
 // modifyEntry stores what change makes of an entry. An error of change leaves
 // the entry as it was.
-func (b *ObaBackend) modifyEntry(name string, change func(entry *Entry) error) error {
-	return b.write(name, func() (replica.Operation, error) {
+func (b *ObaBackend) modifyEntry(ctx context.Context, w replica.Writer, name string, change func(entry *Entry) error) error {
+	return write(ctx, w, name, func() (replica.Operation, error) {
 		entry, err := b.getEntry(name)
 		if err != nil {
 			return nil, err

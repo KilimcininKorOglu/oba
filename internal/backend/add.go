@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -17,7 +18,7 @@ var ErrNoParent = fmt.Errorf("%w: the parent entry does not exist", ErrEntryNotF
 const baseEntriesName = "base-entries"
 
 // CreateBaseEntries creates the entry baseDN with ou=users and ou=groups below
-// it in a new database. An interrupted run is finished by the next one.
+// it in a new database, all of them or none. It waits until this server leads.
 func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
 	if baseDN == "" {
 		return nil
@@ -29,14 +30,33 @@ func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
 	if err != nil {
 		return fmt.Errorf("base DN %q: %w", baseDN, err)
 	}
-	for _, entry := range []*Entry{baseEntry(base), organizationalUnit("users", base), organizationalUnit("groups", base)} {
-		if err := b.add(entry, "", entry.DN == base); err != nil && !errors.Is(err, ErrEntryExists) {
-			return fmt.Errorf("create base entry %s: %w", entry.DN, err)
-		}
+	err = b.store.WriteTree(context.Background(), func() (replica.Operation, error) { return b.baseEntries(base) })
+	if err := backendError(err); err != nil {
+		return fmt.Errorf("create the base entries: %w", err)
 	}
-	return b.write(baseEntriesName, func() (replica.Operation, error) {
-		return replica.Set{Name: baseEntriesName, Value: []byte(base)}, nil
-	})
+	return nil
+}
+
+func (b *ObaBackend) baseEntries(base string) (replica.Operation, error) {
+	if _, created, err := b.store.Value(baseEntriesName); err != nil || created {
+		return nil, errors.Join(err, errUnchanged)
+	}
+	batch := replica.Batch{replica.Set{Name: baseEntriesName, Value: []byte(base)}}
+	for _, entry := range []*Entry{baseEntry(base), organizationalUnit("users", base), organizationalUnit("groups", base)} {
+		_, err := b.getStored(entry.DN)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, ErrEntryNotFound) {
+			return nil, err
+		}
+		stored, err := b.newEntry(entry, "")
+		if err != nil {
+			return nil, err
+		}
+		batch = append(batch, replica.Add{Entry: stored, Top: entry.DN == base})
+	}
+	return batch, nil
 }
 
 // Add adds a new entry to the directory.
@@ -48,33 +68,39 @@ func (b *ObaBackend) Add(entry *Entry) error {
 // AddWithBindDN adds a new entry to the directory with operational attributes.
 // The bindDN is used to set creatorsName and modifiersName.
 func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
-	return b.add(entry, bindDN, false)
+	return b.submit(context.Background(), request{Action: addAction, Own: true, Entry: entry, User: bindDN})
 }
 
-// add stores a new entry. Only the top entry of the directory needs no parent.
-func (b *ObaBackend) add(entry *Entry, bindDN string, top bool) error {
-	if entry == nil || entry.DN == "" {
-		return ErrInvalidEntry
-	}
-	dn, err := writtenDN(entry.DN)
+func (b *ObaBackend) add(ctx context.Context, w replica.Writer, entry *Entry, bindDN string) error {
+	stored, err := b.newEntry(entry, bindDN)
 	if err != nil {
 		return err
 	}
+	return write(ctx, w, stored.DN, func() (replica.Operation, error) { return replica.Add{Entry: stored}, nil })
+}
+
+// newEntry returns the form in which a new entry is stored.
+func (b *ObaBackend) newEntry(entry *Entry, bindDN string) (*storage.Entry, error) {
+	if entry == nil || entry.DN == "" {
+		return nil, ErrInvalidEntry
+	}
+	dn, err := writtenDN(entry.DN)
+	if err != nil {
+		return nil, err
+	}
 	if entry, err = b.completeEntry(entry); err != nil {
-		return err
+		return nil, err
 	}
 	entry.DN = dn
 	SetOperationalAttrs(entry, OpAdd, bindDN)
 
 	if err := b.protectEntry(entry, bindDN); err != nil {
-		return err
+		return nil, err
 	}
 	if err := b.checkEntry(entry); err != nil {
-		return err
+		return nil, err
 	}
-	return b.write(dn, func() (replica.Operation, error) {
-		return replica.Add{Entry: convertToStorageEntry(entry), Top: top}, nil
-	})
+	return convertToStorageEntry(entry), nil
 }
 
 // GetEntry retrieves an entry by its DN.

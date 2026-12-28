@@ -1,0 +1,134 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"encoding/gob"
+	"errors"
+	"fmt"
+
+	"github.com/KilimcininKorOglu/oba/internal/acl"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
+)
+
+// entryChanges is the kind of the requests of this package.
+const entryChanges = "entry"
+
+// action tells what a request changes. Servers of different versions exchange
+// it, so a name keeps its meaning.
+type action string
+
+const (
+	addAction    action = "add"
+	modifyAction action = "modify"
+	deleteAction action = "delete"
+	moveAction   action = "move"
+	unlockAction action = "unlock"
+	loginAction  action = "login"
+)
+
+// request is a change as the client asked for it. The leader checks the rights
+// and the rules, because only its data shows every confirmed change.
+type request struct {
+	Action action
+	User   string // The DN of the user who makes the change
+	Own    bool   // The work of a server itself, which needs no rights
+
+	DN      string
+	Entry   *Entry
+	Changes []Modification
+	Move    *ModifyDNRequest
+	Login   recentLogin
+}
+
+// submit has the leader make the change and waits until this server shows it.
+func (b *ObaBackend) submit(ctx context.Context, r request) error {
+	var data bytes.Buffer
+	if err := gob.NewEncoder(&data).Encode(r); err != nil {
+		return fmt.Errorf("backend: encode a change: %w", err)
+	}
+	return b.store.Submit(ctx, entryChanges, data.Bytes())
+}
+
+// service makes the changes on the leader.
+func (b *ObaBackend) service() replica.Service {
+	// The callers of submit look for the errors with a result code and for these.
+	known := []error{ErrAccountDisabled, ErrStorageError}
+	for _, result := range ldapResults {
+		known = append(known, result.err)
+	}
+	return replica.Service{Run: b.run, Errors: known}
+}
+
+func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) error {
+	var r request
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&r); err != nil {
+		return fmt.Errorf("backend: decode a change: %w", err)
+	}
+	allowed := func(string, string) error { return nil }
+	if !r.Own {
+		session := b.As(r.User)
+		if err := session.permit(&r); err != nil {
+			return err
+		}
+		allowed = session.permitMove
+	}
+
+	switch r.Action {
+	case addAction:
+		return b.add(ctx, w, r.Entry, r.User)
+	case modifyAction:
+		return b.modify(ctx, w, r.DN, r.Changes, r.User)
+	case deleteAction:
+		return b.delete(ctx, w, r.DN)
+	case moveAction:
+		return b.moveTree(ctx, w, r.Move, r.User, allowed)
+	case unlockAction:
+		return b.unlock(ctx, w, r.DN, r.User)
+	case loginAction:
+		return b.addLogins(ctx, w, r.DN, r.Login)
+	}
+	return fmt.Errorf("backend: unknown change %q", r.Action)
+}
+
+// permit checks a request against the rights of its user.
+func (s *Session) permit(r *request) error {
+	switch r.Action {
+	case addAction:
+		return s.permitAdd(r.Entry)
+	case modifyAction:
+		return s.permitModify(r.DN, r.Changes)
+	case deleteAction:
+		if r.DN == "" {
+			return ErrInvalidDN
+		}
+		return s.require(acl.Delete, r.DN)
+	case moveAction:
+		if r.Move == nil || r.Move.DN == "" || r.Move.NewRDN == "" {
+			return ErrInvalidDN
+		}
+		return nil // moveTree asks permitMove for each entry of the tree.
+	case unlockAction:
+		return s.require(acl.Write, r.DN, AccountLockedAttribute)
+	}
+	return ErrInsufficientAccess
+}
+
+// write changes the entry dn. Build reads the entry and returns the operation,
+// and no other write of the entry comes in between. A request can come a second
+// time, so only build may look at the stored data.
+func write(ctx context.Context, w replica.Writer, dn string, build func() (replica.Operation, error)) error {
+	return backendError(w.Write(ctx, dn, build))
+}
+
+// backendError returns the backend error for a refusal and every other error
+// unchanged.
+func backendError(err error) error {
+	if refusal, ok := errors.AsType[replica.Refusal](err); ok && refusals[refusal] != nil {
+		return refusals[refusal]
+	}
+	if errors.Is(err, errUnchanged) {
+		return nil
+	}
+	return err
+}

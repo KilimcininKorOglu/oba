@@ -129,6 +129,7 @@ func NewBackend(store Store, feed *ChangeFeed, cfg *config.Config) *ObaBackend {
 		}
 	}
 
+	store.Handle(entryChanges, b.service())
 	return b
 }
 

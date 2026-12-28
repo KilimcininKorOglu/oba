@@ -24,9 +24,15 @@ const (
 type looseStore struct {
 	storage.Reader
 	entries map[string]*storage.Entry
+	service replica.Service
 }
 
-func (s *looseStore) Data() storage.Reader { return s }
+func (s *looseStore) Data() storage.Reader                     { return s }
+func (s *looseStore) Handle(_ string, service replica.Service) { s.service = service }
+
+func (s *looseStore) Submit(ctx context.Context, _ string, change []byte) error {
+	return s.service.Run(ctx, s, change)
+}
 
 func (s *looseStore) Write(_ context.Context, _ string, build func() (replica.Operation, error)) error {
 	operation, err := build()

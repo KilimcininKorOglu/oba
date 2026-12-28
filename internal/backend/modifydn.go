@@ -27,13 +27,13 @@ type ModifyDNRequest struct {
 
 // ModifyDN renames or moves an entry with everything below it.
 func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
-	return b.moveTree(req, "", func(string, string) error { return nil })
+	return b.submit(context.Background(), request{Action: moveAction, Own: true, Move: req})
 }
 
 // moveTree moves an entry with everything below it for the user bindDN. Allowed
 // gets the old and the new DN of each entry, and its error stops the move. No
 // other write comes between this check and the move.
-func (b *ObaBackend) moveTree(req *ModifyDNRequest, bindDN string, allowed func(oldDN, newDN string) error) error {
+func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *ModifyDNRequest, bindDN string, allowed func(oldDN, newDN string) error) error {
 	if req == nil {
 		return ErrInvalidEntry
 	}
@@ -50,7 +50,7 @@ func (b *ObaBackend) moveTree(req *ModifyDNRequest, bindDN string, allowed func(
 		return err
 	}
 
-	err = b.store.WriteTree(context.Background(), func() (replica.Operation, error) {
+	err = w.WriteTree(ctx, func() (replica.Operation, error) {
 		entry, err := b.getEntry(oldDN)
 		if err != nil {
 			return nil, err

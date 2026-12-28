@@ -29,7 +29,7 @@ func (b *ObaBackend) HashStoredPasswords(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return i, err
 		}
-		if err := b.hashPasswordsOf(dn); err != nil {
+		if err := b.hashPasswordsOf(ctx, dn); err != nil {
 			return i, fmt.Errorf("hash the password of %s: %w", dn, err)
 		}
 	}
@@ -39,8 +39,8 @@ func (b *ObaBackend) HashStoredPasswords(ctx context.Context) (int, error) {
 // hashPasswordsOf hashes the plain passwords of one entry. It reads the entry
 // again, because a client can have changed or deleted it since the scan. The
 // operational attributes stay, because no user changed the entry.
-func (b *ObaBackend) hashPasswordsOf(dn string) error {
-	err := b.modifyEntry(dn, func(entry *Entry) error {
+func (b *ObaBackend) hashPasswordsOf(ctx context.Context, dn string) error {
+	err := b.modifyEntry(ctx, b.store, dn, func(entry *Entry) error {
 		if !holdsPlainPassword(entry) {
 			return errUnchanged
 		}
