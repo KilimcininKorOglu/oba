@@ -1,0 +1,15 @@
+version: "2"
+
+linters:
+  # The standard linters stay on; this only adds to them.
+  enable:
+    - gocyclo
+  settings:
+    gocyclo:
+      # Reports every function above this cyclomatic complexity, tests included.
+      min-complexity: 10
+
+issues:
+  # Show every finding, not only the first ones of each linter.
+  max-issues-per-linter: 0
+  max-same-issues: 0

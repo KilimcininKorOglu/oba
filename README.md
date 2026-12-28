@@ -198,7 +198,7 @@ oba/
 ```bash
 make test        # Run tests
 make test-race   # Run tests with race detector
-make lint        # Run fmt and vet
+make lint        # Run fmt, vet and golangci-lint
 make build       # Build binary
 make up          # Build and start all services
 make down        # Stop all services

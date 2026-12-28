@@ -7,6 +7,7 @@ BINARY_NAME=oba
 BUILD_DIR=bin
 CMD_DIR=cmd/oba
 DOCKER_IMAGE=oba:latest
+GOLANGCI_LINT=github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOOS=$(shell go env GOOS)
 GOARCH=$(shell go env GOARCH)
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "1.0.0")
@@ -47,6 +48,7 @@ vet:
 	go vet ./...
 
 lint: fmt vet
+	go run $(GOLANGCI_LINT) run ./...
 
 docker:
 	docker build \
@@ -110,7 +112,7 @@ help:
 	@echo "  run          - Build and run the server"
 	@echo "  fmt          - Format code"
 	@echo "  vet          - Run go vet"
-	@echo "  lint         - Run fmt and vet"
+	@echo "  lint         - Run fmt, vet and golangci-lint"
 	@echo "  docker       - Build Docker image"
 	@echo "  docker-run   - Run server in Docker container"
 	@echo "  docker-stop  - Stop Docker container"

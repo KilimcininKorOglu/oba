@@ -5,6 +5,7 @@ set BINARY_NAME=oba
 set BUILD_DIR=bin
 set CMD_DIR=cmd\oba
 set DOCKER_IMAGE=oba:latest
+set GOLANGCI_LINT=github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 :: Get version info
 for /f "tokens=*" %%i in ('git describe --tags --always --dirty 2^>nul') do set VERSION=%%i
@@ -67,6 +68,7 @@ goto %~1
 :lint
     call :fmt
     call :vet
+    go run %GOLANGCI_LINT% run ./...
     goto end
 
 :docker
@@ -141,7 +143,7 @@ goto %~1
     echo   run             - Build and run the server
     echo   fmt             - Format code
     echo   vet             - Run go vet
-    echo   lint            - Run fmt and vet
+    echo   lint            - Run fmt, vet and golangci-lint
     echo   docker          - Build Docker image
     echo   docker-run      - Run server in Docker container
     echo   docker-stop     - Stop Docker container
