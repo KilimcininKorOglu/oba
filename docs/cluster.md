@@ -134,7 +134,7 @@ Change `cluster.address` in the configuration of the server and restart it. It t
 
 ### Make a cluster from a single server
 
-Give the server a certificate, set `cluster.enabled` and `cluster.address`, leave `peers` empty and restart it. It keeps its data. Then add the other servers as described above.
+A single server has the ID 1, or its old ID if it is the last one of a former cluster. Give it a certificate for this ID (`oba cluster issue-cert -node 1`), set `cluster.enabled` and `cluster.address`, leave `peers` empty and restart it. It keeps its data. Then add the other servers as described above.
 
 ## Certificates
 
@@ -171,7 +171,7 @@ Set an alert on a server that is not ready for longer than a minute, and on the 
 
 ## Backup and Disaster
 
-Back up one server with `oba backup`. A cluster does not replace a backup, because it repeats a wrong deletion on all servers.
+Back up one server with `oba backup`. The server can run meanwhile. A cluster does not replace a backup, because it repeats a wrong deletion on all servers.
 
 If the majority of the servers is lost for good, or to go back to a backup:
 
