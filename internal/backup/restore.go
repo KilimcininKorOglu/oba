@@ -500,7 +500,7 @@ func (rm *RestoreManager) RestoreChain(backups []string, opts *RestoreOptions) (
 
 // GetBackupType returns the type of a backup file ("full" or "incremental").
 func (rm *RestoreManager) GetBackupType(path string) (string, error) {
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return "", err
 	}
@@ -528,7 +528,7 @@ func (rm *RestoreManager) VerifyBackup(path string) error {
 		return err
 	}
 
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
@@ -591,7 +591,7 @@ func (rm *RestoreManager) GetBackupInfo(path string) (interface{}, error) {
 		return nil, err
 	}
 
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}

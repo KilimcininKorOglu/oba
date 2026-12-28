@@ -213,7 +213,7 @@ func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) ([]LogE
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	file, err := os.Open(archivePath)
+	file, err := os.Open(archivePath) // #nosec G304 -- callers pass paths that ListArchives found
 	if err != nil {
 		return nil, err
 	}

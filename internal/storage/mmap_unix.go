@@ -56,7 +56,7 @@ func (m *MmapManager) syncFile() error {
 
 	// MS_SYNC: synchronous sync - wait for completion
 	_, _, errno := syscall.Syscall(syscall.SYS_MSYNC,
-		uintptr(unsafe.Pointer(&m.data[0])),
+		uintptr(unsafe.Pointer(&m.data[0])), // #nosec G103 -- m.data is a live mapping of len(m.data) bytes
 		uintptr(len(m.data)),
 		uintptr(syscall.MS_SYNC))
 
@@ -82,7 +82,7 @@ func (m *MmapManager) Advise(advice int) error {
 	}
 
 	_, _, errno := syscall.Syscall(syscall.SYS_MADVISE,
-		uintptr(unsafe.Pointer(&m.data[0])),
+		uintptr(unsafe.Pointer(&m.data[0])), // #nosec G103 -- m.data is a live mapping of len(m.data) bytes
 		uintptr(len(m.data)),
 		uintptr(advice))
 

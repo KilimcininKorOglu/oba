@@ -41,7 +41,7 @@ type FileRuleConfig struct {
 
 // LoadFromFile loads ACL configuration from a YAML file.
 func LoadFromFile(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the aclFile setting
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrFileNotFound

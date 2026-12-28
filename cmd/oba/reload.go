@@ -56,8 +56,9 @@ func reloadACL(pidFile string) int {
 		pidFile = envPid
 	}
 
-	// Read PID from file
-	data, err := os.ReadFile(pidFile)
+	// The path comes from the flag or environment of the user who runs the
+	// command, so it reaches no file that user cannot read already.
+	data, err := os.ReadFile(pidFile) // #nosec G304 G703
 	if err != nil {
 		if os.IsNotExist(err) {
 			fmt.Fprintf(os.Stderr, "Error: PID file not found: %s\n", pidFile)

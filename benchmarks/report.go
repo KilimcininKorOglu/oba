@@ -484,7 +484,7 @@ func (r *Report) GenerateJSONReport(w io.Writer) error {
 
 // SaveReport saves the report to a file.
 func (r *Report) SaveReport(filename string, format string) error {
-	f, err := os.Create(filename)
+	f, err := os.Create(filename) // #nosec G304 -- the developer who runs the benchmark names the file
 	if err != nil {
 		return fmt.Errorf("failed to create report file: %w", err)
 	}

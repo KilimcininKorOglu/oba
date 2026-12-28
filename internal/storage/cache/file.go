@@ -62,7 +62,7 @@ func WriteFile(path string, cacheType uint8, data []byte, entryCount, lastTxID u
 // Returns the data and header if valid, or an error if cache is missing/stale/corrupt.
 func ReadFile(path string, expectedType uint8, expectedTxID uint64) ([]byte, *Header, error) {
 	// Open file
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- fixed file name in the operator's data directory
 	if err != nil {
 		return nil, nil, err
 	}

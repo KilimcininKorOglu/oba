@@ -166,7 +166,7 @@ func (s *NodeState) loadPersistedState() error {
 	// Load last applied index from disk if available.
 	// If missing, resume from commitIndex to avoid expensive full replays.
 	path := filepath.Join(s.dataDir, "last_applied.dat")
-	lastAppliedData, err := os.ReadFile(path)
+	lastAppliedData, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
 	if err == nil && len(lastAppliedData) >= 8 {
 		s.lastApplied = binary.LittleEndian.Uint64(lastAppliedData)
 		if s.lastApplied > s.commitIndex {
@@ -183,7 +183,7 @@ func (s *NodeState) loadPersistedState() error {
 // or truncated file, because a node that forgot its vote could vote twice.
 func (s *NodeState) loadTermAndVote() error {
 	path := filepath.Join(s.dataDir, "term.dat")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -215,7 +215,7 @@ func (s *NodeState) LoadLastApplied() error {
 	}
 
 	path := filepath.Join(s.dataDir, "last_applied.dat")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil

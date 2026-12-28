@@ -436,7 +436,8 @@ func (n *Node) resetHeartbeatTimer() {
 }
 
 func (n *Node) randomElectionTimeout() time.Duration {
-	return n.config.ElectionTimeout + time.Duration(rand.Int63n(int64(n.config.ElectionTimeout)))
+	jitter := rand.Int63n(int64(n.config.ElectionTimeout)) // #nosec G404 -- only spreads elections over time
+	return n.config.ElectionTimeout + time.Duration(jitter)
 }
 
 // handleRPC handles incoming RPC messages.

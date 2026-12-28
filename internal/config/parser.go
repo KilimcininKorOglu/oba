@@ -27,7 +27,7 @@ var (
 // It reads the file, substitutes environment variables, parses YAML,
 // and applies defaults for missing values.
 func LoadConfig(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the --config flag of the operator
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrFileNotFound

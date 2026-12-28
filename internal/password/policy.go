@@ -322,7 +322,7 @@ type PolicyAttribute string
 
 const (
 	// AttrPwdPolicySubentry is the DN of the applicable password policy
-	AttrPwdPolicySubentry PolicyAttribute = "pwdPolicySubentry"
+	AttrPwdPolicySubentry PolicyAttribute = "pwdPolicySubentry" // #nosec G101 -- LDAP attribute name, not a credential
 
 	// AttrPwdChangedTime is the timestamp of the last password change
 	AttrPwdChangedTime PolicyAttribute = "pwdChangedTime"

@@ -429,7 +429,7 @@ func (bm *BackupManager) ldifRestore(opts *RestoreOptions) (*BackupStats, error)
 // VerifyBackup verifies the integrity of a backup file.
 func (bm *BackupManager) VerifyBackup(path string) error {
 	// Open input file
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
@@ -484,7 +484,7 @@ func (bm *BackupManager) VerifyBackup(path string) error {
 // GetBackupInfo returns information about a backup file.
 func (bm *BackupManager) GetBackupInfo(path string) (*BackupHeader, error) {
 	// Open input file
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
@@ -590,7 +590,7 @@ func (bm *BackupManager) directoryBackup(opts *BackupOptions) (*BackupStats, err
 		}
 
 		// Copy file content
-		f, err := os.Open(filePath)
+		f, err := os.Open(filePath) // #nosec G304 -- fixed file name in the operator's data directory
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 		}

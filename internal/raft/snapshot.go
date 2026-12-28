@@ -150,7 +150,7 @@ func (s *SnapshotStore) loadMeta() (*SnapshotMeta, error) {
 }
 
 func (s *SnapshotStore) loadFromFile(filename string) (*Snapshot, error) {
-	f, err := os.Open(filename)
+	f, err := os.Open(filename) // #nosec G304 -- name is built from numbers in the raft data directory
 	if err != nil {
 		return nil, err
 	}

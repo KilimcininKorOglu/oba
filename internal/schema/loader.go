@@ -17,7 +17,7 @@ var (
 
 // LoadSchema loads a schema from an LDIF file at the given path.
 func LoadSchema(path string) (*Schema, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is a schema file the operator names
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrSchemaFileNotFound

@@ -164,7 +164,9 @@ func (h *Handlers) HandleExportLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	format := r.URL.Query().Get("format")
-	if format == "" {
+	switch format {
+	case "csv", "jsonl":
+	default:
 		format = "json"
 	}
 
@@ -208,8 +210,13 @@ func (h *Handlers) HandleExportLogs(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", "attachment; filename=logs."+format)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	w.Write(data)
+	// Browsers never render the body as HTML: it is a download with a fixed
+	// non-HTML type and sniffing is off.
+	if _, err := w.Write(data); err != nil { // #nosec G705
+		h.auditLog(r, "log export aborted", "error", err.Error())
+	}
 }
 
 // getLogStore returns the log store from the logger.

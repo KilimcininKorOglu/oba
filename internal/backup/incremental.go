@@ -519,7 +519,7 @@ func (ibm *IncrementalBackupManager) IncrementalRestore(opts *RestoreOptions) (*
 func (ibm *IncrementalBackupManager) readLastBackupLSN() (uint64, error) {
 	metadataPath := filepath.Join(ibm.metadataDir, MetadataFileName)
 
-	data, err := os.ReadFile(metadataPath)
+	data, err := os.ReadFile(metadataPath) // #nosec G304 -- fixed file name in the operator's metadata directory
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, ErrMetadataNotFound
@@ -573,7 +573,7 @@ func (ibm *IncrementalBackupManager) writeLastBackupLSN(lsn uint64, backupType, 
 func (ibm *IncrementalBackupManager) GetLastBackupInfo() (*BackupMetadata, error) {
 	metadataPath := filepath.Join(ibm.metadataDir, MetadataFileName)
 
-	data, err := os.ReadFile(metadataPath)
+	data, err := os.ReadFile(metadataPath) // #nosec G304 -- fixed file name in the operator's metadata directory
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrMetadataNotFound
@@ -626,7 +626,7 @@ func (ibm *IncrementalBackupManager) RecordFullBackup(lsn uint64, backupPath str
 // VerifyIncrementalBackup verifies the integrity of an incremental backup file.
 func (ibm *IncrementalBackupManager) VerifyIncrementalBackup(path string) error {
 	// Open input file
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
@@ -683,7 +683,7 @@ func (ibm *IncrementalBackupManager) VerifyIncrementalBackup(path string) error 
 // GetIncrementalBackupInfo returns information about an incremental backup file.
 func (ibm *IncrementalBackupManager) GetIncrementalBackupInfo(path string) (*IncrementalHeader, error) {
 	// Open input file
-	in, err := os.Open(path)
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
