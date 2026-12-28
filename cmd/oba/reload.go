@@ -72,8 +72,9 @@ func reloadACL(pidFile string) int {
 	// Parse PID
 	pidStr := strings.TrimRight(string(data), "\r\n ")
 
+	// Zero and negative numbers name groups of processes and no server.
 	pid, err := strconv.Atoi(pidStr)
-	if err != nil {
+	if err != nil || pid <= 0 {
 		fmt.Fprintf(os.Stderr, "Error: invalid PID in %s: %s\n", pidFile, pidStr)
 		return 1
 	}
