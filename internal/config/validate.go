@@ -44,6 +44,21 @@ func ValidateConfig(config *Config) []error {
 	// Validate ACL configuration
 	errs = append(errs, validateACLConfig(&config.ACL)...)
 
+	// Validate REST configuration
+	errs = append(errs, validateRESTConfig(&config.REST)...)
+
+	return errs
+}
+
+// validateRESTConfig validates the limits of the REST API.
+func validateRESTConfig(config *RESTConfig) []error {
+	var errs []error
+	if config.RateLimit < 0 {
+		errs = append(errs, ValidationError{Field: "rest.rateLimit", Message: "must be non-negative"})
+	}
+	if config.TokenTTL <= 0 {
+		errs = append(errs, ValidationError{Field: "rest.tokenTTL", Message: "must be positive"})
+	}
 	return errs
 }
 
