@@ -255,13 +255,15 @@ func TestFailedCommitIsRolledBack(t *testing.T) {
 	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
 	putAll(t, db, want)
 
-	// Each entry fits one WAL record, but the commit writes both in one.
+	// Each entry has an allowed size, but the commit writes all in one WAL record.
+	const entries = 5
 	err := storage.Update(db, func(tx any) error {
-		photo := make([]byte, storage.MaxWALDataSize/2)
-		return errors.Join(
-			db.Put(tx, newPhotoEntry(testDN, photo)),
-			db.Put(tx, newPhotoEntry("uid=other,dc=example,dc=com", photo)),
-		)
+		photo := make([]byte, storage.MaxWALDataSize/entries)
+		err := db.Put(tx, newPhotoEntry(testDN, photo))
+		for i := 1; i < entries && err == nil; i++ {
+			err = db.Put(tx, newPhotoEntry(fmt.Sprintf("uid=other%d,dc=example,dc=com", i), photo))
+		}
+		return err
 	})
 	if !errors.Is(err, storage.ErrWALDataTooLarge) {
 		t.Fatalf("Update = %v, want ErrWALDataTooLarge", err)
