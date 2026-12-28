@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -303,56 +304,52 @@ func filterToString(f *ldap.SearchFilter) string {
 
 	switch f.Type {
 	case ldap.FilterTagAnd:
-		result := "(&"
-		for _, child := range f.Children {
-			result += filterToString(child)
-		}
-		return result + ")"
-
+		return "(&" + filtersToString(f.Children) + ")"
 	case ldap.FilterTagOr:
-		result := "(|"
-		for _, child := range f.Children {
-			result += filterToString(child)
-		}
-		return result + ")"
-
+		return "(|" + filtersToString(f.Children) + ")"
 	case ldap.FilterTagNot:
 		return "(!" + filterToString(f.Child) + ")"
-
-	case ldap.FilterTagEquality:
-		return "(" + f.Attribute + "=" + string(f.Value) + ")"
-
 	case ldap.FilterTagPresent:
 		return "(" + f.Attribute + "=*)"
-
 	case ldap.FilterTagSubstrings:
-		result := "(" + f.Attribute + "="
-		if f.Substrings != nil {
-			if len(f.Substrings.Initial) > 0 {
-				result += string(f.Substrings.Initial)
-			}
-			result += "*"
-			for _, any := range f.Substrings.Any {
-				result += string(any) + "*"
-			}
-			if len(f.Substrings.Final) > 0 {
-				result += string(f.Substrings.Final)
-			}
-		}
-		return result + ")"
+		return "(" + f.Attribute + "=" + substringsToString(f.Substrings) + ")"
+	}
 
-	case ldap.FilterTagGreaterOrEqual:
-		return "(" + f.Attribute + ">=" + string(f.Value) + ")"
-
-	case ldap.FilterTagLessOrEqual:
-		return "(" + f.Attribute + "<=" + string(f.Value) + ")"
-
-	case ldap.FilterTagApproxMatch:
-		return "(" + f.Attribute + "~=" + string(f.Value) + ")"
-
-	default:
+	operator, known := comparisonOperators[f.Type]
+	if !known {
 		return "(unknown)"
 	}
+	return "(" + f.Attribute + operator + string(f.Value) + ")"
+}
+
+var comparisonOperators = map[int]string{
+	ldap.FilterTagEquality:       "=",
+	ldap.FilterTagGreaterOrEqual: ">=",
+	ldap.FilterTagLessOrEqual:    "<=",
+	ldap.FilterTagApproxMatch:    "~=",
+}
+
+func filtersToString(filters []*ldap.SearchFilter) string {
+	var sb strings.Builder
+	for _, f := range filters {
+		sb.WriteString(filterToString(f))
+	}
+	return sb.String()
+}
+
+func substringsToString(s *ldap.SubstringComponents) string {
+	if s == nil {
+		return ""
+	}
+	var sb strings.Builder
+	sb.Write(s.Initial)
+	sb.WriteString("*")
+	for _, part := range s.Any {
+		sb.Write(part)
+		sb.WriteString("*")
+	}
+	sb.Write(s.Final)
+	return sb.String()
 }
 
 // FilterToString exports the filterToString function for use in handlers.

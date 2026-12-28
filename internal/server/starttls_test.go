@@ -628,6 +628,26 @@ func TestCreateExtendedResponse(t *testing.T) {
 	}
 }
 
+// startTLSClient waits for the StartTLS response, upgrades the connection and
+// sends the text over TLS.
+func startTLSClient(t *testing.T, address, text string) error {
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		return err
+	}
+	defer closeConn(t, conn)
+
+	if _, err := conn.Read(make([]byte, 256)); err != nil {
+		return err
+	}
+	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
+	if err := tlsConn.Handshake(); err != nil {
+		return err
+	}
+	_, err = tlsConn.Write([]byte(text))
+	return err
+}
+
 // TestHandleStartTLS_FullFlow tests the complete StartTLS flow.
 func TestHandleStartTLS_FullFlow(t *testing.T) {
 	tlsConfig := createTestTLSConfig(t)
@@ -644,36 +664,7 @@ func TestHandleStartTLS_FullFlow(t *testing.T) {
 	done := make(chan error, 1)
 
 	// Start client
-	go func() {
-		clientConn, err := net.Dial("tcp", listener.Addr().String())
-		if err != nil {
-			done <- err
-			return
-		}
-		defer closeConn(t, clientConn)
-
-		// Read the extended response (we'll just read some bytes)
-		buf := make([]byte, 256)
-		_, err = clientConn.Read(buf)
-		if err != nil {
-			done <- err
-			return
-		}
-
-		// Upgrade to TLS
-		clientTLSConfig := &tls.Config{
-			InsecureSkipVerify: true,
-		}
-		tlsClientConn := tls.Client(clientConn, clientTLSConfig)
-		if err := tlsClientConn.Handshake(); err != nil {
-			done <- err
-			return
-		}
-
-		// Send test data over TLS
-		_, err = tlsClientConn.Write([]byte("secure data"))
-		done <- err
-	}()
+	go func() { done <- startTLSClient(t, listener.Addr().String(), "secure data") }()
 
 	// Accept the connection
 	serverConn, err := listener.Accept()

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
@@ -105,26 +106,14 @@ func (e *SecurityEnforcer) CheckTLS(conn *Connection) error {
 	}
 
 	// Check minimum TLS version
-	if e.policy.MinTLSVersion > 0 {
-		tlsVersion := conn.GetTLSVersion()
-		if tlsVersion < e.policy.MinTLSVersion {
-			return ErrTLSVersionTooLow
-		}
+	if conn.GetTLSVersion() < e.policy.MinTLSVersion {
+		return ErrTLSVersionTooLow
 	}
 
 	// Check cipher suite
-	if len(e.policy.AllowedCipherSuites) > 0 {
-		cipherSuite := conn.GetCipherSuite()
-		allowed := false
-		for _, suite := range e.policy.AllowedCipherSuites {
-			if suite == cipherSuite {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return ErrCipherSuiteNotAllowed
-		}
+	allowed := e.policy.AllowedCipherSuites
+	if len(allowed) > 0 && !slices.Contains(allowed, conn.GetCipherSuite()) {
+		return ErrCipherSuiteNotAllowed
 	}
 
 	// Check client certificate requirement

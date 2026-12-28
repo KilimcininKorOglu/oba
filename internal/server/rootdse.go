@@ -163,93 +163,28 @@ func (p *RootDSEProvider) GetRootDSE() *RootDSE {
 func (p *RootDSEProvider) GetSearchEntry() *SearchEntry {
 	dse := p.GetRootDSE()
 
-	entry := &SearchEntry{
-		DN:         "",
-		Attributes: []ldap.Attribute{},
-	}
-
-	// Add objectClass
-	entry.Attributes = append(entry.Attributes, ldap.Attribute{
-		Type:   "objectClass",
-		Values: [][]byte{[]byte("top")},
-	})
-
-	// Add namingContexts
-	if len(dse.NamingContexts) > 0 {
-		values := make([][]byte, len(dse.NamingContexts))
-		for i, nc := range dse.NamingContexts {
-			values[i] = []byte(nc)
+	entry := &SearchEntry{Attributes: []ldap.Attribute{}}
+	// add leaves out an attribute without values, because LDAP has none.
+	add := func(name string, texts ...string) {
+		values := make([][]byte, 0, len(texts))
+		for _, text := range texts {
+			if text != "" {
+				values = append(values, []byte(text))
+			}
 		}
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "namingContexts",
-			Values: values,
-		})
-	}
-
-	// Add supportedLDAPVersion
-	if len(dse.SupportedLDAPVersion) > 0 {
-		values := make([][]byte, len(dse.SupportedLDAPVersion))
-		for i, v := range dse.SupportedLDAPVersion {
-			values[i] = []byte(v)
+		if len(values) > 0 {
+			entry.Attributes = append(entry.Attributes, ldap.Attribute{Type: name, Values: values})
 		}
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "supportedLDAPVersion",
-			Values: values,
-		})
 	}
 
-	// Add supportedExtension
-	if len(dse.SupportedExtension) > 0 {
-		values := make([][]byte, len(dse.SupportedExtension))
-		for i, oid := range dse.SupportedExtension {
-			values[i] = []byte(oid)
-		}
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "supportedExtension",
-			Values: values,
-		})
-	}
-
-	// Add supportedControl
-	if len(dse.SupportedControl) > 0 {
-		values := make([][]byte, len(dse.SupportedControl))
-		for i, oid := range dse.SupportedControl {
-			values[i] = []byte(oid)
-		}
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "supportedControl",
-			Values: values,
-		})
-	}
-
-	// Add supportedFeatures
-	if len(dse.SupportedFeatures) > 0 {
-		values := make([][]byte, len(dse.SupportedFeatures))
-		for i, oid := range dse.SupportedFeatures {
-			values[i] = []byte(oid)
-		}
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "supportedFeatures",
-			Values: values,
-		})
-	}
-
-	// Add vendorName
-	if dse.VendorName != "" {
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "vendorName",
-			Values: [][]byte{[]byte(dse.VendorName)},
-		})
-	}
-
-	// Add vendorVersion
-	if dse.VendorVersion != "" {
-		entry.Attributes = append(entry.Attributes, ldap.Attribute{
-			Type:   "vendorVersion",
-			Values: [][]byte{[]byte(dse.VendorVersion)},
-		})
-	}
-
+	add("objectClass", "top")
+	add("namingContexts", dse.NamingContexts...)
+	add("supportedLDAPVersion", dse.SupportedLDAPVersion...)
+	add("supportedExtension", dse.SupportedExtension...)
+	add("supportedControl", dse.SupportedControl...)
+	add("supportedFeatures", dse.SupportedFeatures...)
+	add("vendorName", dse.VendorName)
+	add("vendorVersion", dse.VendorVersion)
 	return entry
 }
 
@@ -275,71 +210,28 @@ func IsRootDSESearch(req *ldap.SearchRequest) bool {
 // FilterRootDSEAttributes filters the Root DSE entry attributes based on
 // the requested attributes in the search request.
 func FilterRootDSEAttributes(entry *SearchEntry, requestedAttrs []string, typesOnly bool) *SearchEntry {
-	if len(requestedAttrs) == 0 {
-		// Return all attributes if none specified
-		if typesOnly {
-			return filterTypesOnly(entry)
-		}
-		return entry
-	}
-
-	// Check for special selectors
-	hasAllUser := false
-	hasAllOp := false
-	specificAttrs := make(map[string]bool)
-
+	requested := make(map[string]bool, len(requestedAttrs))
 	for _, attr := range requestedAttrs {
-		switch attr {
-		case "*":
-			hasAllUser = true
-		case "+":
-			hasAllOp = true
-		default:
-			specificAttrs[normalizeAttrName(attr)] = true
-		}
+		requested[normalizeAttrName(attr)] = true
 	}
 
-	// Root DSE attributes are considered operational
-	// If "*" is requested without "+", return no attributes
-	// If "+" is requested, return all operational attributes
-	// If specific attributes are requested, return those
-
+	// Root DSE attributes are operational, so "+" selects all of them and "*"
+	// only the user attributes. An empty request selects all.
+	all := len(requested) == 0 || requested["+"]
 	result := &SearchEntry{
 		DN:         entry.DN,
 		Attributes: []ldap.Attribute{},
 	}
-
 	for _, attr := range entry.Attributes {
-		attrName := normalizeAttrName(attr.Type)
-
-		// Check if this attribute should be included
-		include := false
-
-		if hasAllOp {
-			// "+" includes all operational attributes (Root DSE attrs are operational)
-			include = true
-		}
-
-		if hasAllUser && isUserAttribute(attrName) {
-			include = true
-		}
-
-		if specificAttrs[attrName] {
-			include = true
-		}
-
-		if include {
-			if typesOnly {
-				result.Attributes = append(result.Attributes, ldap.Attribute{
-					Type:   attr.Type,
-					Values: nil,
-				})
-			} else {
-				result.Attributes = append(result.Attributes, attr)
-			}
+		name := normalizeAttrName(attr.Type)
+		if all || requested[name] || requested["*"] && isUserAttribute(name) {
+			result.Attributes = append(result.Attributes, attr)
 		}
 	}
 
+	if typesOnly {
+		return filterTypesOnly(result)
+	}
 	return result
 }
 

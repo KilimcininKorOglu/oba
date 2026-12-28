@@ -385,29 +385,11 @@ func TestLoadTLSConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tlsCfg, err := LoadTLSConfig(tt.cfg)
 
-			if tt.wantErr != nil {
-				if err == nil {
-					t.Errorf("expected error %v, got nil", tt.wantErr)
-					return
-				}
-				// Check if error matches or wraps expected error
-				if err != tt.wantErr && !containsError(err, tt.wantErr) {
-					t.Errorf("expected error %v, got %v", tt.wantErr, err)
-				}
-				return
+			// Check if error matches or wraps expected error
+			if err != tt.wantErr && !containsError(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
 			}
-
-			if err != nil {
-				t.Errorf("unexpected error: %v", err)
-				return
-			}
-
-			if tlsCfg == nil {
-				t.Error("expected non-nil tls.Config")
-				return
-			}
-
-			if len(tlsCfg.Certificates) == 0 {
+			if err == nil && len(tlsCfg.Certificates) == 0 {
 				t.Error("expected at least one certificate")
 			}
 		})

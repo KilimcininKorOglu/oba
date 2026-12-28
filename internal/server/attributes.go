@@ -63,23 +63,15 @@ func (s *AttributeSelector) Select(entry *storage.Entry) map[string][][]byte {
 		return s.selectAllUserAttributes(entry)
 	}
 
+	// "*" selects all user attributes and "+" all operational attributes
 	result := make(map[string][][]byte)
-
-	// If "*" is requested, include all user attributes
-	if s.hasAllUser {
-		for name, values := range entry.Attributes {
-			if !IsOperationalAttribute(name) {
-				result[name] = values
-			}
+	for name, values := range entry.Attributes {
+		selected := s.hasAllUser
+		if IsOperationalAttribute(name) {
+			selected = s.hasAllOp
 		}
-	}
-
-	// If "+" is requested, include all operational attributes
-	if s.hasAllOp {
-		for name, values := range entry.Attributes {
-			if IsOperationalAttribute(name) {
-				result[name] = values
-			}
+		if selected {
+			result[name] = values
 		}
 	}
 

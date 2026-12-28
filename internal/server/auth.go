@@ -52,10 +52,7 @@ func VerifyPassword(plaintext string, stored string) error {
 	schemeEnd := strings.Index(stored, "}")
 	if schemeEnd == -1 || !strings.HasPrefix(stored, "{") {
 		// No scheme prefix - treat as cleartext for backward compatibility
-		if subtle.ConstantTimeCompare([]byte(plaintext), []byte(stored)) == 1 {
-			return nil
-		}
-		return ErrPasswordMismatch
+		return verifyCleartext(plaintext, stored)
 	}
 
 	scheme := strings.ToUpper(stored[:schemeEnd+1])
@@ -64,10 +61,7 @@ func VerifyPassword(plaintext string, stored string) error {
 	switch scheme {
 	case SchemeCleartext:
 		// Cleartext comparison (for testing only)
-		if subtle.ConstantTimeCompare([]byte(plaintext), []byte(encodedHash)) == 1 {
-			return nil
-		}
-		return ErrPasswordMismatch
+		return verifyCleartext(plaintext, encodedHash)
 
 	case SchemeSHA256:
 		return verifySHA256(plaintext, encodedHash)
@@ -84,6 +78,13 @@ func VerifyPassword(plaintext string, stored string) error {
 	default:
 		return ErrUnsupportedScheme
 	}
+}
+
+func verifyCleartext(plaintext, stored string) error {
+	if subtle.ConstantTimeCompare([]byte(plaintext), []byte(stored)) == 1 {
+		return nil
+	}
+	return ErrPasswordMismatch
 }
 
 // HashPassword creates a password hash using the specified scheme.

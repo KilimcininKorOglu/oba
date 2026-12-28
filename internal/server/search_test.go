@@ -2,6 +2,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,33 +47,39 @@ func (m *mockSearchBackend) SearchByDN(baseDN string, scope storage.Scope) stora
 
 	var entries []*storage.Entry
 
-	switch scope {
-	case storage.ScopeBase:
-		// Return only the base entry
-		for storedDN, entry := range m.entries {
-			if normalizeDN(storedDN) == normalizedBaseDN {
-				entries = append(entries, entry)
-				break
-			}
-		}
-	case storage.ScopeOneLevel:
-		// Return immediate children of the base DN
-		for storedDN, entry := range m.entries {
-			if isImmediateChild(normalizedBaseDN, normalizeDN(storedDN)) {
-				entries = append(entries, entry)
-			}
-		}
-	case storage.ScopeSubtree:
-		// Return base and all descendants
-		for storedDN, entry := range m.entries {
-			normalizedStoredDN := normalizeDN(storedDN)
-			if normalizedStoredDN == normalizedBaseDN || isDescendant(normalizedBaseDN, normalizedStoredDN) {
-				entries = append(entries, entry)
-			}
+	for storedDN, entry := range m.entries {
+		if inScope(normalizedBaseDN, normalizeDN(storedDN), scope) {
+			entries = append(entries, entry)
 		}
 	}
 
 	return &mockIterator{entries: entries, index: -1}
+}
+
+func inScope(baseDN, dn string, scope storage.Scope) bool {
+	switch scope {
+	case storage.ScopeBase:
+		return dn == baseDN
+	case storage.ScopeOneLevel:
+		return isImmediateChild(baseDN, dn)
+	default:
+		return dn == baseDN || isDescendant(baseDN, dn)
+	}
+}
+
+// wantDNs returns a check that the result holds exactly these entries.
+func wantDNs(want ...string) func(*testing.T, []*SearchEntry) {
+	return func(t *testing.T, entries []*SearchEntry) {
+		t.Helper()
+		got := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			got = append(got, normalizeDN(entry.DN))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Errorf("DNs = %v, want %v", got, want)
+		}
+	}
 }
 
 // isImmediateChild checks if childDN is an immediate child of parentDN.
@@ -409,18 +416,7 @@ func TestSearchHandlerImpl_Handle_OneLevelScope(t *testing.T) {
 			filter:        nil,
 			expectedCode:  ldap.ResultSuccess,
 			expectedCount: 2, // ou=users and ou=groups
-			checkEntries: func(t *testing.T, entries []*SearchEntry) {
-				dns := make(map[string]bool)
-				for _, e := range entries {
-					dns[normalizeDN(e.DN)] = true
-				}
-				if !dns["ou=users,dc=example,dc=com"] {
-					t.Error("Expected ou=users,dc=example,dc=com in results")
-				}
-				if !dns["ou=groups,dc=example,dc=com"] {
-					t.Error("Expected ou=groups,dc=example,dc=com in results")
-				}
-			},
+			checkEntries:  wantDNs("ou=users,dc=example,dc=com", "ou=groups,dc=example,dc=com"),
 		},
 		{
 			name:          "one level from ou=users - returns users",
@@ -428,18 +424,7 @@ func TestSearchHandlerImpl_Handle_OneLevelScope(t *testing.T) {
 			filter:        nil,
 			expectedCode:  ldap.ResultSuccess,
 			expectedCount: 2, // uid=alice and uid=bob
-			checkEntries: func(t *testing.T, entries []*SearchEntry) {
-				dns := make(map[string]bool)
-				for _, e := range entries {
-					dns[normalizeDN(e.DN)] = true
-				}
-				if !dns["uid=alice,ou=users,dc=example,dc=com"] {
-					t.Error("Expected uid=alice,ou=users,dc=example,dc=com in results")
-				}
-				if !dns["uid=bob,ou=users,dc=example,dc=com"] {
-					t.Error("Expected uid=bob,ou=users,dc=example,dc=com in results")
-				}
-			},
+			checkEntries:  wantDNs("uid=alice,ou=users,dc=example,dc=com", "uid=bob,ou=users,dc=example,dc=com"),
 		},
 		{
 			name:   "one level with filter - returns matching children",
@@ -451,11 +436,7 @@ func TestSearchHandlerImpl_Handle_OneLevelScope(t *testing.T) {
 			},
 			expectedCode:  ldap.ResultSuccess,
 			expectedCount: 1,
-			checkEntries: func(t *testing.T, entries []*SearchEntry) {
-				if normalizeDN(entries[0].DN) != "uid=alice,ou=users,dc=example,dc=com" {
-					t.Errorf("Expected uid=alice,ou=users,dc=example,dc=com, got %s", entries[0].DN)
-				}
-			},
+			checkEntries:  wantDNs("uid=alice,ou=users,dc=example,dc=com"),
 		},
 		{
 			name:          "one level from leaf - returns no entries",
@@ -555,21 +536,8 @@ func TestSearchHandlerImpl_Handle_SubtreeScope(t *testing.T) {
 			filter:        nil,
 			expectedCode:  ldap.ResultSuccess,
 			expectedCount: 3, // ou=users + alice + bob
-			checkEntries: func(t *testing.T, entries []*SearchEntry) {
-				dns := make(map[string]bool)
-				for _, e := range entries {
-					dns[normalizeDN(e.DN)] = true
-				}
-				if !dns["ou=users,dc=example,dc=com"] {
-					t.Error("Expected ou=users,dc=example,dc=com in results")
-				}
-				if !dns["uid=alice,ou=users,dc=example,dc=com"] {
-					t.Error("Expected uid=alice,ou=users,dc=example,dc=com in results")
-				}
-				if !dns["uid=bob,ou=users,dc=example,dc=com"] {
-					t.Error("Expected uid=bob,ou=users,dc=example,dc=com in results")
-				}
-			},
+			checkEntries: wantDNs("ou=users,dc=example,dc=com",
+				"uid=alice,ou=users,dc=example,dc=com", "uid=bob,ou=users,dc=example,dc=com"),
 		},
 		{
 			name:   "subtree with filter - returns matching entries",
@@ -588,11 +556,7 @@ func TestSearchHandlerImpl_Handle_SubtreeScope(t *testing.T) {
 			filter:        nil,
 			expectedCode:  ldap.ResultSuccess,
 			expectedCount: 1,
-			checkEntries: func(t *testing.T, entries []*SearchEntry) {
-				if normalizeDN(entries[0].DN) != "uid=alice,ou=users,dc=example,dc=com" {
-					t.Errorf("Expected uid=alice,ou=users,dc=example,dc=com, got %s", entries[0].DN)
-				}
-			},
+			checkEntries:  wantDNs("uid=alice,ou=users,dc=example,dc=com"),
 		},
 	}
 

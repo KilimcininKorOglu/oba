@@ -392,44 +392,18 @@ func TestLDAPSListener_LDAPOperations(t *testing.T) {
 	defer closeConn(t, conn)
 
 	// Send an anonymous bind request
-	bindReq := createAnonymousBindRequest(1)
-	data, err := bindReq.Encode()
-	if err != nil {
-		t.Fatalf("failed to encode bind request: %v", err)
-	}
+	testutil.Must(conn.Write(testutil.Must(createAnonymousBindRequest(t, 1).Encode())(t)))(t)
 
-	if _, err := conn.Write(data); err != nil {
-		t.Fatalf("failed to send bind request: %v", err)
-	}
-
-	// Read response
 	buf := make([]byte, 1024)
-	n, err := conn.Read(buf)
-	if err != nil {
-		t.Fatalf("failed to read response: %v", err)
-	}
-
-	if n == 0 {
-		t.Error("expected non-empty response")
-	}
-
-	// Parse the response
-	resp, err := ldap.ParseLDAPMessage(buf[:n])
-	if err != nil {
-		t.Fatalf("failed to parse response: %v", err)
-	}
-
-	if resp.MessageID != 1 {
-		t.Errorf("expected message ID 1, got %d", resp.MessageID)
-	}
-
-	if resp.Operation.Tag != ldap.ApplicationBindResponse {
-		t.Errorf("expected BindResponse tag, got %d", resp.Operation.Tag)
-	}
+	n := testutil.Must(conn.Read(buf))(t)
+	resp := testutil.Must(ldap.ParseLDAPMessage(buf[:n]))(t)
+	testutil.Equal(t, "message ID", resp.MessageID, 1)
+	testutil.Equal(t, "operation tag", resp.Operation.Tag, ldap.ApplicationBindResponse)
 }
 
 // createAnonymousBindRequest creates an anonymous bind request message.
-func createAnonymousBindRequest(messageID int) *ldap.LDAPMessage {
+func createAnonymousBindRequest(t *testing.T, messageID int) *ldap.LDAPMessage {
+	t.Helper()
 	// Create bind request: version=3, name="", simple auth=""
 	req := &ldap.BindRequest{
 		Version:        3,
@@ -438,13 +412,11 @@ func createAnonymousBindRequest(messageID int) *ldap.LDAPMessage {
 		SimplePassword: []byte{},
 	}
 
-	data, _ := req.Encode()
-
 	return &ldap.LDAPMessage{
 		MessageID: messageID,
 		Operation: &ldap.RawOperation{
 			Tag:  ldap.ApplicationBindRequest,
-			Data: data,
+			Data: testutil.Must(req.Encode())(t),
 		},
 	}
 }

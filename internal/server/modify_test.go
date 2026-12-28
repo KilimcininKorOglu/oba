@@ -40,40 +40,38 @@ func (m *mockModifyBackend) ModifyEntry(dn string, changes []Modification) error
 	if m.modifyErr != nil {
 		return m.modifyErr
 	}
-	normalizedDN := normalizeDN(dn)
-	for storedDN, entry := range m.entries {
-		if normalizeDN(storedDN) == normalizedDN {
-			// Apply modifications to the entry
-			for _, mod := range changes {
-				attrName := strings.ToLower(mod.Attribute)
-				switch mod.Type {
-				case ModifyAdd:
-					for _, value := range mod.Values {
-						entry.AddAttributeValue(attrName, []byte(value))
-					}
-				case ModifyDelete:
-					if len(mod.Values) == 0 {
-						// Delete entire attribute
-						delete(entry.Attributes, attrName)
-					} else {
-						// Delete specific values
-						for _, value := range mod.Values {
-							deleteAttributeValue(entry, attrName, []byte(value))
-						}
-					}
-				case ModifyReplace:
-					if len(mod.Values) == 0 {
-						// Replace with empty = delete
-						delete(entry.Attributes, attrName)
-					} else {
-						entry.SetStringAttribute(attrName, mod.Values...)
-					}
-				}
-			}
-			return nil
+	entry, err := m.GetEntry(dn)
+	if err != nil {
+		return err
+	}
+	if entry == nil {
+		return errors.New("entry not found")
+	}
+	for _, mod := range changes {
+		applyModification(entry, mod)
+	}
+	return nil
+}
+
+// applyModification changes the entry by the rules of RFC 4511 section 4.6. A
+// delete or replace without values removes the attribute.
+func applyModification(entry *storage.Entry, mod Modification) {
+	attrName := strings.ToLower(mod.Attribute)
+	if len(mod.Values) == 0 && mod.Type != ModifyAdd {
+		delete(entry.Attributes, attrName)
+		return
+	}
+	if mod.Type == ModifyReplace {
+		entry.SetStringAttribute(attrName, mod.Values...)
+		return
+	}
+	for _, value := range mod.Values {
+		if mod.Type == ModifyDelete {
+			deleteAttributeValue(entry, attrName, []byte(value))
+		} else {
+			entry.AddAttributeValue(attrName, []byte(value))
 		}
 	}
-	return errors.New("entry not found")
 }
 
 // deleteAttributeValue removes a specific value from an attribute.

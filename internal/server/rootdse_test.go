@@ -1,6 +1,7 @@
 package server
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -171,54 +172,16 @@ func TestRootDSEProvider_GetSearchEntry(t *testing.T) {
 	provider := NewRootDSEProvider(config)
 	entry := provider.GetSearchEntry()
 
-	if entry == nil {
-		t.Fatal("GetSearchEntry returned nil")
-	}
-
-	// Check DN is empty
-	if entry.DN != "" {
-		t.Errorf("DN = %q, want empty string", entry.DN)
-	}
-
-	// Check attributes
-	attrMap := make(map[string][][]byte)
-	for _, attr := range entry.Attributes {
-		attrMap[attr.Type] = attr.Values
-	}
-
-	// Check objectClass
-	if values, ok := attrMap["objectClass"]; !ok {
-		t.Error("objectClass attribute missing")
-	} else if len(values) != 1 || string(values[0]) != "top" {
-		t.Errorf("objectClass = %v, want [top]", values)
-	}
-
-	// Check namingContexts
-	if values, ok := attrMap["namingContexts"]; !ok {
-		t.Error("namingContexts attribute missing")
-	} else if len(values) != 1 || string(values[0]) != "dc=example,dc=com" {
-		t.Errorf("namingContexts = %v, want [dc=example,dc=com]", values)
-	}
-
-	// Check supportedLDAPVersion
-	if values, ok := attrMap["supportedLDAPVersion"]; !ok {
-		t.Error("supportedLDAPVersion attribute missing")
-	} else if len(values) != 1 || string(values[0]) != "3" {
-		t.Errorf("supportedLDAPVersion = %v, want [3]", values)
-	}
-
-	// Check vendorName
-	if values, ok := attrMap["vendorName"]; !ok {
-		t.Error("vendorName attribute missing")
-	} else if len(values) != 1 || string(values[0]) != "Oba" {
-		t.Errorf("vendorName = %v, want [Oba]", values)
-	}
-
-	// Check vendorVersion
-	if values, ok := attrMap["vendorVersion"]; !ok {
-		t.Error("vendorVersion attribute missing")
-	} else if len(values) != 1 || string(values[0]) != "1.0.0" {
-		t.Errorf("vendorVersion = %v, want [1.0.0]", values)
+	text := func(value string) [][]byte { return [][]byte{[]byte(value)} }
+	want := &SearchEntry{Attributes: []ldap.Attribute{
+		{Type: "objectClass", Values: text("top")},
+		{Type: "namingContexts", Values: text("dc=example,dc=com")},
+		{Type: "supportedLDAPVersion", Values: text("3")},
+		{Type: "vendorName", Values: text("Oba")},
+		{Type: "vendorVersion", Values: text("1.0.0")},
+	}}
+	if !reflect.DeepEqual(entry, want) {
+		t.Errorf("GetSearchEntry() = %+v, want %+v", entry, want)
 	}
 }
 

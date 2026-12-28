@@ -51,107 +51,59 @@ func NewDeleteHandler(config *DeleteConfig) *DeleteHandlerImpl {
 // Handle processes a delete request and returns the result.
 // It implements the DeleteHandler function signature.
 func (h *DeleteHandlerImpl) Handle(conn *Connection, req *ldap.DeleteRequest) *OperationResult {
-	// Step 1: Validate the request
 	if err := req.Validate(); err != nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultProtocolError,
-			DiagnosticMessage: err.Error(),
-		}
+		return deleteResult(ldap.ResultProtocolError, err.Error())
 	}
-
-	// Step 2: Check if backend is configured
 	if h.config.Backend == nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: "backend not configured",
-		}
+		return deleteResult(ldap.ResultOperationsError, "backend not configured")
 	}
 
-	// Step 3: Normalize the DN
 	dn := normalizeDNForDelete(req.DN)
-
-	// Step 4: Check ACL delete permission
-	if h.config.ACLEvaluator != nil {
-		bindDN := ""
-		if conn != nil {
-			bindDN = conn.BindDN()
-		}
-		if !h.config.ACLEvaluator.CanDelete(bindDN, dn) {
-			return &OperationResult{
-				ResultCode:        ldap.ResultInsufficientAccessRights,
-				DiagnosticMessage: "insufficient access rights",
-			}
-		}
+	if h.config.ACLEvaluator != nil && !h.config.ACLEvaluator.CanDelete(boundDN(conn), dn) {
+		return deleteResult(ldap.ResultInsufficientAccessRights, "insufficient access rights")
 	}
 
-	// Step 5: Check if entry exists
+	if refusal := h.checkLeaf(dn); refusal != nil {
+		return refusal
+	}
+	if err := h.config.Backend.DeleteEntry(dn); err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			return deleteResult(ldap.ResultNoSuchObject, "entry does not exist")
+		}
+		return deleteResult(ldap.ResultOperationsError, "failed to delete entry: "+err.Error())
+	}
+	return deleteResult(ldap.ResultSuccess, "")
+}
+
+// checkLeaf returns a refusal unless the entry exists and has no children. LDAP
+// does not allow the delete of an entry with children.
+func (h *DeleteHandlerImpl) checkLeaf(dn string) *OperationResult {
 	entry, err := h.config.Backend.GetEntry(dn)
 	if err != nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: "internal error during delete",
-		}
+		return deleteResult(ldap.ResultOperationsError, "internal error during delete")
 	}
-
 	if entry == nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultNoSuchObject,
-			MatchedDN:         findMatchedDNForDelete(dn),
-			DiagnosticMessage: "entry does not exist",
-		}
+		return deleteResult(ldap.ResultNoSuchObject, "entry does not exist")
 	}
 
-	// Step 6: Check if entry has children (LDAP doesn't allow deleting non-leaf entries)
 	hasChildren, err := h.config.Backend.HasChildren(dn)
 	if err != nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: "internal error checking children",
-		}
+		return deleteResult(ldap.ResultOperationsError, "internal error checking children")
 	}
-
 	if hasChildren {
-		return &OperationResult{
-			ResultCode:        ldap.ResultNotAllowedOnNonLeaf,
-			DiagnosticMessage: "entry has subordinate entries",
-		}
+		return deleteResult(ldap.ResultNotAllowedOnNonLeaf, "entry has subordinate entries")
 	}
+	return nil
+}
 
-	// Step 7: Delete the entry
-	if err := h.config.Backend.DeleteEntry(dn); err != nil {
-		// Check for specific error types
-		if strings.Contains(err.Error(), "not found") {
-			return &OperationResult{
-				ResultCode:        ldap.ResultNoSuchObject,
-				MatchedDN:         findMatchedDNForDelete(dn),
-				DiagnosticMessage: "entry does not exist",
-			}
-		}
-		return &OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: "failed to delete entry: " + err.Error(),
-		}
-	}
-
-	// Step 8: Return success
-	return &OperationResult{
-		ResultCode: ldap.ResultSuccess,
-	}
+func deleteResult(code ldap.ResultCode, message string) *OperationResult {
+	return &OperationResult{ResultCode: code, DiagnosticMessage: message}
 }
 
 // normalizeDNForDelete normalizes a DN for consistent comparison.
 // It converts to lowercase and trims whitespace.
 func normalizeDNForDelete(dn string) string {
 	return strings.ToLower(strings.TrimSpace(dn))
-}
-
-// findMatchedDNForDelete finds the longest existing parent DN for error reporting.
-// For now, returns empty string as we don't have access to the full tree.
-func findMatchedDNForDelete(dn string) string {
-	// In a full implementation, this would traverse up the DN tree
-	// to find the closest existing ancestor.
-	// For now, return empty string.
-	return ""
 }
 
 // CreateDeleteHandler creates a DeleteHandler function from a DeleteHandlerImpl.

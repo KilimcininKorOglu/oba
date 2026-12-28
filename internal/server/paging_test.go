@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestParsePagedResultsControl tests parsing of PagedResultsControl.
@@ -85,41 +86,14 @@ func TestParsePagedResultsControl(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			prc, err := ParsePagedResultsControl(tt.control)
 
-			if tt.wantErr {
-				if err == nil {
-					t.Error("expected error, got nil")
-				}
-				return
-			}
-
-			if err != nil {
-				t.Errorf("unexpected error: %v", err)
-				return
-			}
-
-			if tt.wantNil {
-				if prc != nil {
-					t.Error("expected nil, got non-nil")
-				}
-				return
-			}
-
+			testutil.Equal(t, "refused", err != nil, tt.wantErr)
+			testutil.Equal(t, "no control", prc == nil, tt.wantNil || tt.wantErr)
 			if prc == nil {
-				t.Error("expected non-nil, got nil")
 				return
 			}
-
-			if prc.Size != tt.wantSize {
-				t.Errorf("Size = %d, want %d", prc.Size, tt.wantSize)
-			}
-
-			if !bytes.Equal(prc.Cookie, tt.wantCookie) {
-				t.Errorf("Cookie = %v, want %v", prc.Cookie, tt.wantCookie)
-			}
-
-			if prc.Criticality != tt.wantCrit {
-				t.Errorf("Criticality = %v, want %v", prc.Criticality, tt.wantCrit)
-			}
+			testutil.Equal(t, "Size", prc.Size, tt.wantSize)
+			testutil.Equal(t, "Cookie", string(prc.Cookie), string(tt.wantCookie))
+			testutil.Equal(t, "Criticality", prc.Criticality, tt.wantCrit)
 		})
 	}
 }
