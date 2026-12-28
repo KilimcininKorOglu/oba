@@ -400,6 +400,10 @@ func (n *Node) runLeader() {
 			n.appendProposal(req)
 		}
 	}
+	// The election timer ran out while the node led. Without a new timeout the
+	// node would stand at once and disturb the election of the next leader.
+	n.resetElectionTimer()
+
 	// No longer leader - cancel pending proposals
 	n.cancelPendingProposals(ErrNotLeader)
 }

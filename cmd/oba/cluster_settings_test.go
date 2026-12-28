@@ -290,26 +290,37 @@ func TestFollowerRefusesSettings(t *testing.T) {
 // A load balancer sends writes to the one node that answers 200.
 func TestClusterHealthNamesOneLeader(t *testing.T) {
 	c := startRESTCluster(t)
-	leader := c.leader()
-	c.waitForSettings()
-	for _, path := range []string{"/cluster/health", "/cluster/ready"} {
+	// The first elections can overlap, so ask for the leader in each round.
+	waitFor(t, "all nodes agree on the leader", func() bool {
+		leader := c.leader()
 		for _, srv := range c.servers {
-			want := http.StatusServiceUnavailable
-			if srv == leader {
-				want = http.StatusOK
-			}
-			waitFor(t, fmt.Sprintf("%s of node %d answers %d", path, srv.config.Cluster.NodeID, want), func() bool {
-				status, _ := c.send(srv, http.MethodGet, path, "")
-				return status == want
-			})
-		}
-	}
-	for _, srv := range c.servers {
-		id := fmt.Sprintf(`"leaderId":%d`, leader.config.Cluster.NodeID)
-		for _, path := range []string{"/cluster/leader", "/cluster/status"} {
-			if _, body := c.send(srv, http.MethodGet, path, ""); !strings.Contains(body, id) || !strings.Contains(body, leader.config.Cluster.RaftAddr) {
-				t.Errorf("%s = %s, want the leader %s", path, body, id)
+			if !c.agrees(srv, leader) {
+				return false
 			}
 		}
+		return true
+	})
+}
+
+// agrees tells if only the leader reports itself as ready, and if the node names
+// the leader and its address.
+func (c *restCluster) agrees(srv, leader *LDAPServer) bool {
+	c.t.Helper()
+	want := http.StatusServiceUnavailable
+	if srv == leader {
+		want = http.StatusOK
 	}
+	for _, path := range []string{"/cluster/health", "/cluster/ready"} {
+		if status, _ := c.send(srv, http.MethodGet, path, ""); status != want {
+			return false
+		}
+	}
+	id := fmt.Sprintf(`"leaderId":%d`, leader.config.Cluster.NodeID)
+	for _, path := range []string{"/cluster/leader", "/cluster/status"} {
+		_, body := c.send(srv, http.MethodGet, path, "")
+		if !strings.Contains(body, id) || !strings.Contains(body, leader.config.Cluster.RaftAddr) {
+			return false
+		}
+	}
+	return true
 }
