@@ -10,6 +10,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
 // ClusterBackend wraps a storage engine with Raft consensus for cluster mode.
@@ -29,6 +30,8 @@ type ClusterBackend struct {
 	configApplier ConfigApplier
 	aclApplier    ACLApplier
 
+	localDNs []string
+
 	// Callbacks
 	onLeaderChange func(isLeader bool)
 
@@ -40,6 +43,10 @@ type ClusterBackendConfig struct {
 	Engine         storage.StorageEngine
 	ClusterConfig  *config.ClusterConfig
 	OnLeaderChange func(isLeader bool)
+
+	// LocalDNs names the entries that each node creates itself, so the Raft log
+	// does not hold them. They survive the reset at the start.
+	LocalDNs []string
 }
 
 // NewClusterBackend creates a new cluster-aware backend.
@@ -103,6 +110,7 @@ func NewClusterBackend(cfg *ClusterBackendConfig) (*ClusterBackend, error) {
 		snapStore:      snapStore,
 		logger:         &defaultLogger{},
 		onLeaderChange: cfg.OnLeaderChange,
+		localDNs:       cfg.LocalDNs,
 	}
 
 	return cb, nil
@@ -144,15 +152,58 @@ func (cb *ClusterBackend) SetACLApplier(applier ACLApplier) {
 // Start starts the cluster backend and Raft node.
 // On startup, clears the main engine and replays all Raft logs.
 func (cb *ClusterBackend) Start() error {
+	local, err := cb.localEntries()
+	if err != nil {
+		return fmt.Errorf("failed to read local entries: %w", err)
+	}
 	// Clear main engine before replaying logs
 	// This ensures the state machine is rebuilt from the Raft log
 	if err := cb.stateMachine.ClearMainEngine(); err != nil {
 		return fmt.Errorf("failed to clear main engine: %w", err)
 	}
+	if err := cb.restoreLocalEntries(local); err != nil {
+		return fmt.Errorf("failed to restore local entries: %w", err)
+	}
 	// Force full replay after clearing state. Persisted lastApplied may be ahead
 	// of zero and would otherwise skip older committed log entries.
 	cb.node.state.SetLastApplied(0)
 	return cb.node.Start()
+}
+
+// localEntries returns the existing entries with a local DN.
+func (cb *ClusterBackend) localEntries() ([]*storage.Entry, error) {
+	if len(cb.localDNs) == 0 {
+		return nil, nil
+	}
+	var entries []*storage.Entry
+	err := storage.View(cb.engine, func(tx any) error {
+		for _, dn := range cb.localDNs {
+			entry, err := cb.engine.Get(tx, dn)
+			if errors.Is(err, engine.ErrEntryNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			entries = append(entries, entry)
+		}
+		return nil
+	})
+	return entries, err
+}
+
+func (cb *ClusterBackend) restoreLocalEntries(entries []*storage.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	return storage.Update(cb.engine, func(tx any) error {
+		for _, entry := range entries {
+			if err := cb.engine.Put(tx, entry); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Stop stops the cluster backend and Raft node.

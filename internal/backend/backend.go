@@ -168,6 +168,15 @@ func NewBackend(engine storage.StorageEngine, cfg *config.Config) *ObaBackend {
 	return b
 }
 
+// BaseDNs returns the DNs of the entries that NewBackend creates for baseDN.
+func BaseDNs(baseDN string) []string {
+	if baseDN == "" {
+		return nil
+	}
+	base := normalizeDN(baseDN)
+	return []string{base, "ou=users," + base, "ou=groups," + base}
+}
+
 // bootstrapDirectory creates the base directory structure if it doesn't exist.
 // Creates: baseDN, ou=users, ou=groups
 func (b *ObaBackend) bootstrapDirectory(baseDN string) {

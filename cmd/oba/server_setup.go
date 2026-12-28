@@ -246,6 +246,7 @@ func (s *LDAPServer) setupCluster() error {
 	clusterBackend, err := raft.NewClusterBackend(&raft.ClusterBackendConfig{
 		Engine:        s.engine,
 		ClusterConfig: &s.config.Cluster,
+		LocalDNs:      backend.BaseDNs(s.config.Directory.BaseDN),
 		OnLeaderChange: func(isLeader bool) {
 			if isLeader {
 				sysLogger.Info("this node became the leader")
