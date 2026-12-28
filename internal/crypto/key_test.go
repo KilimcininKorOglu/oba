@@ -20,14 +20,14 @@ func TestGenerateKey(t *testing.T) {
 	}
 
 	// Keys should be unique
-	key2, _ := GenerateKey()
+	key2 := testutil.Must(GenerateKey())(t)
 	if bytes.Equal(key, key2) {
 		t.Error("GenerateKey() generated duplicate keys")
 	}
 }
 
 func TestNewEncryptionKey(t *testing.T) {
-	key, _ := GenerateKey()
+	key := testutil.Must(GenerateKey())(t)
 
 	encKey, err := NewEncryptionKey(key)
 	if err != nil {
@@ -61,8 +61,8 @@ func TestNewEncryptionKeyInvalidSize(t *testing.T) {
 }
 
 func TestEncryptDecrypt(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	plaintext := []byte("Hello, World! This is a test message.")
 
@@ -94,8 +94,8 @@ func TestEncryptDecrypt(t *testing.T) {
 }
 
 func TestEncryptDecryptEmpty(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	plaintext := []byte{}
 
@@ -115,8 +115,8 @@ func TestEncryptDecryptEmpty(t *testing.T) {
 }
 
 func TestEncryptDecryptLargeData(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	// 1MB of data
 	plaintext := make([]byte, 1024*1024)
@@ -140,14 +140,14 @@ func TestEncryptDecryptLargeData(t *testing.T) {
 }
 
 func TestDecryptWrongKey(t *testing.T) {
-	key1, _ := GenerateKey()
-	key2, _ := GenerateKey()
+	key1 := testutil.Must(GenerateKey())(t)
+	key2 := testutil.Must(GenerateKey())(t)
 
-	encKey1, _ := NewEncryptionKey(key1)
-	encKey2, _ := NewEncryptionKey(key2)
+	encKey1 := testutil.Must(NewEncryptionKey(key1))(t)
+	encKey2 := testutil.Must(NewEncryptionKey(key2))(t)
 
 	plaintext := []byte("secret message")
-	ciphertext, _ := encKey1.Encrypt(plaintext)
+	ciphertext := testutil.Must(encKey1.Encrypt(plaintext))(t)
 
 	// Decrypt with wrong key should fail
 	_, err := encKey2.Decrypt(ciphertext)
@@ -157,11 +157,11 @@ func TestDecryptWrongKey(t *testing.T) {
 }
 
 func TestDecryptTamperedData(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	plaintext := []byte("secret message")
-	ciphertext, _ := encKey.Encrypt(plaintext)
+	ciphertext := testutil.Must(encKey.Encrypt(plaintext))(t)
 
 	// Tamper with ciphertext
 	ciphertext[len(ciphertext)-1] ^= 0xFF
@@ -174,8 +174,8 @@ func TestDecryptTamperedData(t *testing.T) {
 }
 
 func TestDecryptTooShort(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	// Too short to contain nonce + tag
 	shortData := make([]byte, NonceSize+TagSize-1)
@@ -187,8 +187,8 @@ func TestDecryptTooShort(t *testing.T) {
 }
 
 func TestEncryptWithNonce(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	plaintext := []byte("test message")
 	nonce := make([]byte, NonceSize)
@@ -218,8 +218,8 @@ func TestEncryptWithNonce(t *testing.T) {
 }
 
 func TestEncryptWithNonceInvalidSize(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	plaintext := []byte("test")
 	badNonce := make([]byte, NonceSize-1)
@@ -231,8 +231,8 @@ func TestEncryptWithNonceInvalidSize(t *testing.T) {
 }
 
 func TestKeyBytes(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	keyBytes := encKey.KeyBytes()
 
@@ -249,8 +249,8 @@ func TestKeyBytes(t *testing.T) {
 }
 
 func TestClear(t *testing.T) {
-	key, _ := GenerateKey()
-	encKey, _ := NewEncryptionKey(key)
+	key := testutil.Must(GenerateKey())(t)
+	encKey := testutil.Must(NewEncryptionKey(key))(t)
 
 	encKey.Clear()
 
@@ -267,7 +267,7 @@ func TestLoadKeyFromFile(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	t.Run("raw bytes", func(t *testing.T) {
-		key, _ := GenerateKey()
+		key := testutil.Must(GenerateKey())(t)
 		path := filepath.Join(tmpDir, "raw.key")
 
 		if err := os.WriteFile(path, key, 0600); err != nil {
@@ -285,7 +285,7 @@ func TestLoadKeyFromFile(t *testing.T) {
 	})
 
 	t.Run("hex encoded", func(t *testing.T) {
-		key, _ := GenerateKey()
+		key := testutil.Must(GenerateKey())(t)
 		path := filepath.Join(tmpDir, "hex.key")
 
 		if err := SaveKeyToFile(key, path); err != nil {
@@ -303,7 +303,7 @@ func TestLoadKeyFromFile(t *testing.T) {
 	})
 
 	t.Run("with whitespace", func(t *testing.T) {
-		key, _ := GenerateKey()
+		key := testutil.Must(GenerateKey())(t)
 		path := filepath.Join(tmpDir, "whitespace.key")
 
 		if err := SaveKeyToFile(key, path); err != nil {
@@ -323,6 +323,11 @@ func TestLoadKeyFromFile(t *testing.T) {
 			t.Error("LoadKeyFromFile() key mismatch with whitespace")
 		}
 	})
+
+}
+
+func TestLoadKeyFromInvalidFile(t *testing.T) {
+	tmpDir := t.TempDir()
 
 	t.Run("not found", func(t *testing.T) {
 		_, err := LoadKeyFromFile("/nonexistent/path")
@@ -344,7 +349,7 @@ func TestLoadKeyFromFile(t *testing.T) {
 
 func TestSaveKeyToFile(t *testing.T) {
 	tmpDir := t.TempDir()
-	key, _ := GenerateKey()
+	key := testutil.Must(GenerateKey())(t)
 	path := filepath.Join(tmpDir, "test.key")
 
 	if err := SaveKeyToFile(key, path); err != nil {
@@ -362,7 +367,7 @@ func TestSaveKeyToFile(t *testing.T) {
 	}
 
 	// Verify content is hex encoded
-	data, _ := os.ReadFile(path)
+	data := testutil.Must(os.ReadFile(path))(t)
 	if len(data) != KeySize*2 {
 		t.Errorf("SaveKeyToFile() file size = %d, want %d", len(data), KeySize*2)
 	}

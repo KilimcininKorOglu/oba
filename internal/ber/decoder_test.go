@@ -1240,34 +1240,12 @@ func TestRoundTrip_MultipleValues(t *testing.T) {
 	// Decode them back
 	dec := NewBERDecoder(enc.Bytes())
 
-	b, err := dec.ReadBoolean()
-	if err != nil || b != true {
-		t.Errorf("boolean: expected true, got %v (err: %v)", b, err)
-	}
-
-	i, err := dec.ReadInteger()
-	if err != nil || i != 42 {
-		t.Errorf("integer: expected 42, got %d (err: %v)", i, err)
-	}
-
-	s, err := dec.ReadOctetString()
-	if err != nil || !bytes.Equal(s, []byte("test")) {
-		t.Errorf("octet string: expected 'test', got %v (err: %v)", s, err)
-	}
-
-	err = dec.ReadNull()
-	if err != nil {
-		t.Errorf("null: unexpected error: %v", err)
-	}
-
-	e, err := dec.ReadEnumerated()
-	if err != nil || e != 7 {
-		t.Errorf("enumerated: expected 7, got %d (err: %v)", e, err)
-	}
-
-	if dec.Remaining() != 0 {
-		t.Errorf("expected 0 remaining bytes, got %d", dec.Remaining())
-	}
+	testutil.Equal(t, "boolean", testutil.Must(dec.ReadBoolean())(t), true)
+	checkInteger(t, dec, 42)
+	checkString(t, dec, "test")
+	testutil.NoError(t, dec.ReadNull())
+	testutil.Equal(t, "enumerated", testutil.Must(dec.ReadEnumerated())(t), 7)
+	testutil.Equal(t, "remaining bytes", dec.Remaining(), 0)
 }
 
 // Error type tests
