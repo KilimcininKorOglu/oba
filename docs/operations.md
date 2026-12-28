@@ -61,9 +61,11 @@ uid: alice
 cn: Alice Smith
 sn: Smith
 mail: alice@example.com
-userPassword: {SSHA}encrypted_password
+userPassword: secret123
 EOF
 ```
+
+The server stores only a hash of the password.
 
 ### Listing Users
 

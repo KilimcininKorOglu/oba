@@ -23,7 +23,7 @@ cd oba
 docker compose up -d
 
 # Test the connection
-ldapsearch -x -H ldap://localhost:1389 -b "dc=example,dc=com" "(objectClass=*)"
+ldapsearch -x -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -w admin -b "dc=example,dc=com" "(objectClass=*)"
 ```
 
 Services available:
@@ -91,10 +91,8 @@ logging:
 ### 4. Test the Connection
 
 ```bash
-# Anonymous search
-ldapsearch -x -H ldap://localhost:1389 -b "dc=example,dc=com" "(objectClass=*)"
-
-# Authenticated search
+# Search as the administrator. Other users and anonymous clients find entries only
+# when an ACL rule allows it, see the Security Guide.
 ldapsearch -x -H ldap://localhost:1389 \
   -D "cn=admin,dc=example,dc=com" -w your-secure-password \
   -b "dc=example,dc=com" "(objectClass=*)"

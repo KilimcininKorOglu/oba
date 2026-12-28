@@ -177,22 +177,26 @@ oba restore --format ldif --input /backup/data.ldif
 
 ### Password Storage
 
-Oba stores passwords using secure hashing algorithms:
+Write a password to `userPassword` in plain text, over TLS. Oba stores its PBKDF2-SHA512 hash with 210,000 iterations and a random salt (`{PBKDF2-SHA512}210000$...`). A search, a filter or the REST API never returns or matches `userPassword`, not even for the administrator.
 
-| Algorithm | Format                   | Description                                |
-|-----------|--------------------------|--------------------------------------------|
-| SSHA      | `{SSHA}base64...`        | Salted SHA-1 (legacy compatibility)        |
-| SHA256    | `{SHA256}base64...`      | SHA-256 hash                               |
-| SHA512    | `{SHA512}base64...`      | SHA-512 hash                               |
-| PBKDF2    | `{PBKDF2}iterations$...` | PBKDF2-SHA256 with configurable iterations |
+Existing hashes can be imported in these formats:
 
-**Security features:**
-- All hashes are salted to prevent rainbow table attacks
-- PBKDF2 uses 100,000 iterations by default
-- Passwords are never stored in plain text
-- Comparison is done in constant time to prevent timing attacks
+| Format               | Salted |
+|----------------------|--------|
+| `{PBKDF2-SHA512}...` | Yes    |
+| `{SSHA256}base64...` | Yes    |
+| `{SSHA512}base64...` | Yes    |
+| `{SHA256}base64...`  | No     |
+| `{SHA512}base64...`  | No     |
 
-**Recommended:** Use PBKDF2 for new deployments. SHA256/SHA512 are supported for compatibility.
+Oba refuses a value with any other scheme, such as `{SSHA}`, because nobody could log in with it. While the password policy is enabled, only the `rootDN` account can store a finished hash, because a hash can hide a weak password.
+
+#### Upgrade from a version that stored plain text
+
+Earlier versions stored `userPassword` in plain text. After the start the server hashes these passwords in the background. Users keep their passwords. In a cluster the leader does this through Raft.
+
+- Upgrade all nodes of a cluster together. Nodes with an earlier version cannot check the new hashes, so logins fail there.
+- Backups, the Raft log and unused pages of `data.oba` from before the upgrade can still hold plain text passwords. Protect or delete old backups, and let users change their passwords if somebody else could read these files.
 
 ## Rate Limiting and Account Lockout
 
@@ -240,6 +244,16 @@ Using Web UI:
 3. Click the unlock button
 
 ## Access Control Lists (ACL)
+
+LDAP and the REST API obey the same rules:
+
+- The first rule that matches decides. Without a match `defaultPolicy` decides, which is `deny` by default.
+- The `rootDN` account always has full access, also without a rule.
+- A server without rules gives access only to `rootDN`. Set `defaultPolicy: allow` to give every client, anonymous ones included, full access.
+- A search returns the entries with the `search` right and the attributes with the `read` right. A filter matches only attributes with the `search` right.
+- An add needs the `add` right for the entry and for each attribute. A rename or a move needs `delete` for the old DN and `add` for the new DN, for each entry below it too.
+- A `self` rule does not cover `obaDisabled` and `pwdAccountLockedTime`, unless it names them in `attributes`. A locked user could else unlock the own account.
+- The REST endpoints for ACL, configuration, logs and activities are only for `rootDN`.
 
 ### ACL Configuration
 

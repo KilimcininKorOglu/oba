@@ -40,7 +40,7 @@ docker compose up -d
 docker compose -f docker-compose.cluster.yml up -d
 
 # Test the connection
-ldapsearch -x -H ldap://localhost:1389 -b "dc=example,dc=com" "(objectClass=*)"
+ldapsearch -x -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -w admin -b "dc=example,dc=com" "(objectClass=*)"
 
 # Access web admin panel
 open http://localhost:3000

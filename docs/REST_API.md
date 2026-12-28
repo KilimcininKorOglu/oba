@@ -499,6 +499,10 @@ curl http://localhost:8080/api/v1/config/public
 
 ---
 
+### Access Rights
+
+The endpoints for entries obey the ACL rules, as LDAP does (see the Security Guide). An operation that no rule allows gets `403 insufficient_access`. Entries and attributes that the user may not read are missing in answers, so a hidden entry gives `404`. No answer contains `userPassword`.
+
 ### Get Entry
 
 Retrieve a single LDAP entry by its DN.
@@ -2258,7 +2262,10 @@ All errors are returned as JSON with consistent structure.
 | `unauthorized`            | 401         | Missing or invalid authentication        |
 | `invalid_credentials`     | 401         | Invalid DN or password                   |
 | `account_disabled`        | 401         | Account has been disabled                |
-| `forbidden`               | 403         | Insufficient access rights               |
+| `account_locked`          | 401         | Account is locked                        |
+| `password_refused`        | 400         | New password breaks the password policy  |
+| `insufficient_access`     | 403         | No ACL rule allows the operation         |
+| `forbidden`               | 403         | Endpoint is only for the administrator   |
 | `not_found`               | 404         | Entry not found                          |
 | `entry_exists`            | 409         | Entry already exists                     |
 | `not_allowed_on_non_leaf` | 409         | Cannot delete entry with children        |
@@ -2553,7 +2560,7 @@ curl -X POST "http://localhost:8080/api/v1/entries/cn%3Djohn%2Cou%3Dusers%2Cdc%3
 ### Example 5: Verify User Password
 
 ```bash
-# Compare userPassword attribute
+# Compare the plain password. A wrong value counts as a failed login.
 curl -X POST http://localhost:8080/api/v1/compare \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
