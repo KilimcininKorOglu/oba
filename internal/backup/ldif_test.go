@@ -650,27 +650,11 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 	entries[3].SetStringAttribute("mail", "bob@example.com")
 	entries[3].SetStringAttribute("uid", "bob")
 
-	tx, err := srcDB.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
-
-	for _, entry := range entries {
-		if err := srcDB.Put(tx, entry); err != nil {
-			t.Fatalf("Failed to put entry: %v", err)
-		}
-	}
-
-	if err := srcDB.Commit(tx); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
+	testutil.NoError(t, NewLDIFImporter(srcDB).importEntries(entries...))
 
 	// Export from source
-	exporter := NewLDIFExporter(srcDB)
 	var buf bytes.Buffer
-	if err := exporter.Export(&buf, "dc=example,dc=com"); err != nil {
-		t.Fatalf("Export failed: %v", err)
-	}
+	testutil.NoError(t, NewLDIFExporter(srcDB).Export(&buf, "dc=example,dc=com"))
 
 	testutil.NoError(t, srcDB.Close())
 
@@ -689,10 +673,7 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 	}
 
 	// Verify all entries were imported
-	tx, err = dstDB.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
+	tx := testutil.Must(dstDB.Begin())(t)
 	defer testutil.Run(t, func() error { return dstDB.Commit(tx) })
 
 	iter := dstDB.SearchByDN(tx, "dc=example,dc=com", storage.ScopeSubtree)
@@ -715,6 +696,43 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 	mail := alice.GetAttribute("mail")
 	if len(mail) != 1 || string(mail[0]) != "alice@example.com" {
 		t.Errorf("Alice mail = %v, want [alice@example.com]", mail)
+	}
+}
+
+// RFC 2849 note 2: any line may be folded, also the DN and a comment. A line
+// break before a single space is no part of the value.
+func TestParseLDIFUnfoldsEveryLine(t *testing.T) {
+	ldif := "version: 1\r\n# a comment that\r\n mail: x@example.com\r\ndn: uid=alice,ou=us\r\n ers,dc=example,dc=com\r\nmail: alice@exam\r\n ple.com\r\n"
+
+	entries := testutil.Must(ParseLDIF(strings.NewReader(ldif)))(t)
+
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1", len(entries))
+	}
+	testutil.Equal(t, "DN", entries[0].DN, "uid=alice,ou=users,dc=example,dc=com")
+	testutil.Equal(t, "attributes", len(entries[0].Attributes), 1)
+	testutil.Equal(t, "mail", string(bytes.Join(entries[0].GetAttribute("mail"), []byte("|"))), "alice@example.com")
+}
+
+// What an export writes, an import must read back unchanged.
+func TestLDIFKeepsEveryValue(t *testing.T) {
+	entry := storage.NewEntry("uid=alice,dc=example,dc=com")
+	photo := string(bytes.Repeat([]byte{0xFF, 0x00}, 100_000))
+	want := map[string]string{"jpegphoto": photo, "description": strings.Repeat("a", 100_000), "title": "trailing space "}
+	for name, value := range want {
+		entry.SetStringAttribute(name, value)
+	}
+	var ldif bytes.Buffer
+	testutil.NoError(t, WriteLDIF(&ldif, []*storage.Entry{entry}))
+
+	entries := testutil.Must(ParseLDIF(&ldif))(t)
+
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1", len(entries))
+	}
+	for name, value := range want {
+		got := bytes.Join(entries[0].GetAttribute(name), []byte("|"))
+		testutil.Equal(t, name+" is unchanged", string(got) == value, true)
 	}
 }
 

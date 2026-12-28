@@ -2,7 +2,7 @@
 package backup
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -130,36 +130,15 @@ func getSortedAttributeNames(attrs map[string][][]byte) []string {
 // According to RFC 2849, values need base64 encoding if they:
 // - Contain non-printable characters (< 0x20 or > 0x7E, except for space)
 // - Start with a space, colon, or less-than sign
-// - Contain NUL characters
-// - Contain line breaks
+// - End with a space
 func needsBase64Encoding(value []byte) bool {
 	if len(value) == 0 {
 		return false
 	}
-
-	// Check first character for special cases
-	first := value[0]
-	if first == ' ' || first == ':' || first == '<' {
+	if bytes.IndexByte([]byte(" :<"), value[0]) >= 0 || value[len(value)-1] == ' ' {
 		return true
 	}
-
-	// Check all characters
-	for _, b := range value {
-		// NUL character
-		if b == 0 {
-			return true
-		}
-		// Line breaks
-		if b == '\n' || b == '\r' {
-			return true
-		}
-		// Non-printable characters (outside ASCII printable range)
-		if b < 0x20 || b > 0x7E {
-			return true
-		}
-	}
-
-	return false
+	return bytes.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r > 0x7E })
 }
 
 // LDIFImporter imports entries from LDIF format into ObaDB.
@@ -240,81 +219,38 @@ func (i *LDIFImporter) Parse(r io.Reader) ([]*storage.Entry, error) {
 		return nil, ErrEmptyReader
 	}
 
-	scanner := bufio.NewScanner(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidLDIF, err)
+	}
+
 	var entries []*storage.Entry
 	var entry *storage.Entry
-	var continuedLine string
-
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		// Handle line continuation (lines starting with single space)
-		if len(line) > 0 && line[0] == ' ' {
-			continuedLine += line[1:]
-			continue
-		}
-
-		// Process any accumulated continued line
-		if continuedLine != "" {
-			if entry != nil {
-				if err := processLine(entry, continuedLine); err != nil {
-					return nil, err
-				}
-			}
-			continuedLine = ""
-		}
-
-		// Skip comments
-		if len(line) > 0 && line[0] == '#' {
-			continue
-		}
-
-		// Empty line marks end of entry
-		if line == "" {
-			if entry != nil {
-				if entry.DN == "" {
-					return nil, ErrMissingDN
-				}
-				entries = append(entries, entry)
-				entry = nil
-			}
-			continue
-		}
-
-		// Start new entry or add attribute
-		if strings.HasPrefix(strings.ToLower(line), "dn:") {
-			// Start new entry
+	for line := range strings.SplitSeq(ldifUnfolder.Replace(string(data)), "\n") {
+		switch {
+		case line == "":
+			// An empty line ends the entry
+			entry = nil
+		case line[0] == '#':
+			// A comment
+		case strings.HasPrefix(strings.ToLower(line), "dn:"):
 			entry = storage.NewEntry("")
 			if err := processDNLine(entry, line); err != nil {
 				return nil, err
 			}
-		} else if entry != nil {
-			// Add attribute to current entry
-			continuedLine = line
+			entries = append(entries, entry)
+		case entry != nil:
+			if err := processLine(entry, line); err != nil {
+				return nil, err
+			}
 		}
 	}
-
-	// Process any remaining continued line
-	if continuedLine != "" && entry != nil {
-		if err := processLine(entry, continuedLine); err != nil {
-			return nil, err
-		}
-	}
-
-	// Handle last entry if file doesn't end with empty line
-	if entry != nil {
-		if entry.DN == "" {
-			return nil, ErrMissingDN
-		}
-		entries = append(entries, entry)
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidLDIF, err)
-	}
-
 	return entries, nil
 }
+
+// ldifUnfolder joins folded lines. RFC 2849 folds a line with a line break and
+// one space.
+var ldifUnfolder = strings.NewReplacer("\r\n ", "", "\n ", "", "\r\n", "\n")
 
 // processDNLine processes a DN line and sets the entry's DN.
 func processDNLine(entry *storage.Entry, line string) error {
