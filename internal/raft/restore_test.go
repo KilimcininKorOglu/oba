@@ -1,10 +1,12 @@
 package raft
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
@@ -57,6 +59,32 @@ func content(t *testing.T, db storage.StorageEngine) string {
 	}))
 	slices.Sort(lines)
 	return strings.Join(lines, " ")
+}
+
+// The caller of a cluster write learns that another user has the uid, and the
+// node goes on.
+func TestPutReportsTakenUID(t *testing.T) {
+	db := testutil.Must(engine.Open(t.TempDir(), storage.DefaultEngineOptions()))(t)
+	defer testutil.Close(t, db)
+	const addr = "127.0.0.1:0"
+	cb := testutil.Must(NewClusterBackend(&ClusterBackendConfig{
+		Engine: db,
+		ClusterConfig: &config.ClusterConfig{
+			Enabled: true, NodeID: 1, RaftAddr: addr, DataDir: t.TempDir(),
+			Peers: []config.PeerConfig{{ID: 1, Addr: addr}},
+		},
+	}))(t)
+	testutil.NoError(t, cb.Start())
+	defer cb.Stop()
+	eventually(t, "a single node leads", cb.IsLeader)
+
+	testutil.NoError(t, cb.Put(restoreUser("a", "one")))
+	if err := cb.Put(restoreUser("b", "ONE")); !errors.Is(err, engine.ErrUIDNotUnique) {
+		t.Errorf("second user with the uid: got %v, want engine.ErrUIDNotUnique", err)
+	}
+	testutil.NoError(t, cb.Put(restoreUser("c", "two")))
+	testutil.Equal(t, "directory", content(t, db),
+		"cn=a,ou=users,dc=example,dc=com=one cn=c,ou=users,dc=example,dc=com=two")
 }
 
 // A running node that was far behind gets the state of the leader: entries that

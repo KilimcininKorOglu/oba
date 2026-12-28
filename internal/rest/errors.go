@@ -25,7 +25,6 @@ var backendErrors = []struct {
 	{backend.ErrTimeLimitExceeded, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
 	{backend.ErrPasswordRefused, http.StatusBadRequest, "password_refused", ""},
 	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
-	{raft.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{backend.ErrInvalidPlacement, http.StatusBadRequest, "invalid_placement", "entry must be under the correct OU"},
 	{backend.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials", "invalid credentials"},

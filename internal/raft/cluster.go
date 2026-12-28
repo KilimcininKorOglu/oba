@@ -203,16 +203,12 @@ func (cb *ClusterBackend) CommitIndex() uint64 {
 	return cb.node.CommitIndex()
 }
 
-// Put stores an entry through Raft consensus.
+// Put stores an entry through Raft consensus. The database of each node refuses
+// a uid that another user has, and Put returns that error.
 // Only the leader can accept writes.
 func (cb *ClusterBackend) Put(entry *storage.Entry) error {
 	if !cb.IsLeader() {
 		return ErrNotLeader
-	}
-
-	// Check uid uniqueness before proposing to Raft
-	if err := cb.checkUIDUnique(entry); err != nil {
-		return err
 	}
 
 	cmd, err := CreatePutCommand(entry)
@@ -400,40 +396,6 @@ func (cb *ClusterBackend) ProposeACL(change func() (*ACLCommand, error)) error {
 	return cb.node.Propose(cmd)
 }
 
-// checkUIDUnique checks if the uid attribute value is unique across all entries.
-// This is called before proposing a Put command to Raft.
-func (cb *ClusterBackend) checkUIDUnique(entry *storage.Entry) error {
-	if entry == nil {
-		return nil
-	}
-
-	uidValue := extractCanonicalUID(entry.Attributes)
-	if uidValue == "" {
-		return nil // No uid attribute, nothing to check
-	}
-	if !isUsersSubtreeDN(entry.DN) {
-		return nil // UID uniqueness is enforced for user entries under ou=users
-	}
-
-	// Scan full subtree to include all users.
-	duplicateDN := ""
-	err := forEachEntry(cb.engine, func(existing *storage.Entry) {
-		if existing.DN != entry.DN && isUsersSubtreeDN(existing.DN) &&
-			extractCanonicalUID(existing.Attributes) == uidValue {
-			duplicateDN = existing.DN
-		}
-	})
-	if err != nil {
-		cb.logger.Error("checkUIDUnique: scan failed", "error", err)
-		return err
-	}
-	if duplicateDN != "" {
-		cb.logger.Info("checkUIDUnique: duplicate found", "existingDN", duplicateDN, "entryDN", entry.DN)
-		return ErrUIDNotUnique
-	}
-	return nil
-}
-
 func extractCanonicalUID(attrs map[string][][]byte) string {
 	for name, values := range attrs {
 		if strings.ToLower(name) != "uid" {
@@ -451,15 +413,3 @@ func extractCanonicalUID(attrs map[string][][]byte) string {
 	}
 	return ""
 }
-
-func isUsersSubtreeDN(dn string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(dn))
-	if normalized == "" {
-		return false
-	}
-	// Prefix with comma so both "uid=x,ou=users,..." and "ou=users,..." match.
-	return strings.Contains(","+normalized, ",ou=users,")
-}
-
-// ErrUIDNotUnique is returned when trying to add an entry with a duplicate uid.
-var ErrUIDNotUnique = errors.New("uid attribute value is not unique")
