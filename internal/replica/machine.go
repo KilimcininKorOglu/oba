@@ -133,8 +133,8 @@ func (m *Machine) applyEntry(entry consensus.Applied) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if result, known := m.results.find(command.ID); known {
-		return result, m.commit(entry, func(any) error { return nil })
+	if answer, known := m.results.find(command.ID); known {
+		return answer.result, m.commit(entry, func(any) error { return nil })
 	}
 	return m.applyCommand(entry, command)
 }

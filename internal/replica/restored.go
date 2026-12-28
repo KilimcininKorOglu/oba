@@ -15,27 +15,39 @@ import (
 // before the restore, so the next start creates a new one.
 const RestoredFileName = "restored"
 
-// startOver makes a restored database the data of a new single server. The mark
-// goes last, so a start after a crash does the rest.
-func startOver(db *engine.ObaDB, dir string) error {
-	mark := filepath.Join(dir, RestoredFileName)
-	if _, err := os.Stat(mark); errors.Is(err, os.ErrNotExist) {
-		return nil
+// startOver makes a restored database the data of a new server without other
+// members. It tells if the data comes from a backup. The caller starts the node
+// and then calls finishRestore.
+func startOver(db *engine.ObaDB, dir string) (restored bool, err error) {
+	if _, err := os.Stat(filepath.Join(dir, RestoredFileName)); errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
-	if err := os.Remove(filepath.Join(dir, LogFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove the log from before the restore: %w", err)
+	for _, name := range []string{LogFileName, IdentityFileName} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true, fmt.Errorf("remove what is from before the restore: %w", err)
+		}
 	}
 	if err := forgetLog(db); err != nil {
-		return fmt.Errorf("prepare the restored database: %w", err)
+		return true, fmt.Errorf("prepare the restored database: %w", err)
 	}
-	return os.Remove(mark)
+	return true, nil
+}
+
+// finishRestore removes the mark of a restore. A start that ends before it is
+// done again from the beginning.
+func finishRestore(dir string) error {
+	err := os.Remove(filepath.Join(dir, RestoredFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // forgetLog removes what ties the data to its old log and its old members.
 func forgetLog(db *engine.ObaDB) error {
-	names := []string{positionName, membersName}
+	names := []string{positionName, membersName, setPrefix + recordName}
 	requests, err := db.Values(requestPrefix)
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
@@ -19,20 +20,24 @@ const keptResults = 10_000
 var errDamagedResult = errors.New("damaged result of a request")
 
 // results holds the answers to the last requests, in the memory and as named
-// values. The name of a value is the position of its command in the log.
+// values. The name of a value is the position of its command in the log. Only the
+// machine changes them, and find can run at any time.
 type results struct {
-	limit    int
-	byID     map[RequestID]Refusal
-	requests []request // sorted by position
+	limit int
+
+	mu       sync.RWMutex
+	byID     map[RequestID]keptResult
+	requests []keptResult // sorted by position
 }
 
-type request struct {
-	index uint64
-	id    RequestID
+type keptResult struct {
+	index  uint64
+	id     RequestID
+	result Refusal
 }
 
 func newResults(limit int) *results {
-	return &results{limit: limit, byID: make(map[RequestID]Refusal)}
+	return &results{limit: limit, byID: make(map[RequestID]keptResult)}
 }
 
 // The fixed width keeps the order of the names equal to the order of the log.
@@ -44,21 +49,25 @@ func (r *results) load(db *engine.ObaDB) error {
 	if err != nil {
 		return err
 	}
-	r.byID, r.requests = make(map[RequestID]Refusal, len(stored)), nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byID, r.requests = make(map[RequestID]keptResult, len(stored)), nil
 	for _, name := range slices.Sorted(maps.Keys(stored)) {
 		value := stored[name]
 		index, err := strconv.ParseUint(strings.TrimPrefix(name, requestPrefix), 16, 64)
 		if err != nil || len(value) != len(RequestID{})+1 {
 			return fmt.Errorf("%w: %s", errDamagedResult, name)
 		}
-		r.append(index, RequestID(value[:len(value)-1]), Refusal(value[len(value)-1]))
+		r.append(keptResult{index: index, id: RequestID(value[:len(value)-1]), result: Refusal(value[len(value)-1])})
 	}
 	return nil
 }
 
-func (r *results) find(id RequestID) (Refusal, bool) {
-	result, known := r.byID[id]
-	return result, known
+func (r *results) find(id RequestID) (keptResult, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	answer, known := r.byID[id]
+	return answer, known
 }
 
 // store writes the result in the transaction of its command and removes the
@@ -73,14 +82,16 @@ func (r *results) store(db *engine.ObaDB, tx any, index uint64, id RequestID, re
 
 // keep follows store after the commit.
 func (r *results) keep(index uint64, id RequestID, result Refusal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.requests) >= r.limit {
 		delete(r.byID, r.requests[0].id)
 		r.requests = r.requests[1:]
 	}
-	r.append(index, id, result)
+	r.append(keptResult{index: index, id: id, result: result})
 }
 
-func (r *results) append(index uint64, id RequestID, result Refusal) {
-	r.byID[id] = result
-	r.requests = append(r.requests, request{index: index, id: id})
+func (r *results) append(answer keptResult) {
+	r.byID[answer.id] = answer
+	r.requests = append(r.requests, answer)
 }

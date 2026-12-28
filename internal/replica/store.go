@@ -2,9 +2,10 @@ package replica
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
@@ -24,25 +25,71 @@ var (
 	ErrUnknown = errors.New("replica: the result of the write is not known")
 )
 
-// Store is the way of all writes to the database.
+// Store is the way of all writes to the database. A change of a client goes
+// through Submit, which reaches the leader from every server. Write and WriteTree
+// are for the work of the server itself and wait until this server leads.
 type Store struct {
 	*Machine
-	node  *consensus.Node
-	locks *locks
+	node     *consensus.Node
+	locks    *locks
+	logger   consensus.Logger
+	identity *identity
+
+	network network // nil without a cluster port
+	address string  // The address of this server in the cluster
+
+	servicesMu sync.RWMutex
+	services   map[string]Service
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	keeper sync.WaitGroup
+	close  func() error
 }
+
+var _ Writer = (*Store)(nil)
 
 // Open starts the node of a database. The configuration needs no machine.
 func Open(db *engine.ObaDB, listener Listener, config consensus.Config) (*Store, error) {
+	return start(db, listener, config, nil)
+}
+
+// start starts the node. Connect returns its network when the configuration has
+// none.
+func start(db *engine.ObaDB, listener Listener, config consensus.Config, connect func(*Store) (consensus.Transport, error)) (*Store, error) {
 	machine, err := NewMachine(db, listener)
 	if err != nil {
 		return nil, err
 	}
-	config.Machine = machine
-	node, err := consensus.Start(config)
-	if err != nil {
+	s := &Store{Machine: machine, locks: newLocks(), logger: config.Logger}
+	s.services = map[string]Service{membersKind: {Run: s.changeMembers, Errors: []error{ErrMemberRefused}}}
+	if s.identity, err = openIdentity(machine, filepath.Dir(config.LogPath), config.ID); err != nil {
 		return nil, err
 	}
-	return &Store{Machine: machine, node: node, locks: newLocks()}, nil
+	config.Machine = machine
+	if connect != nil {
+		if config.Transport, err = connect(s); err != nil {
+			return nil, err
+		}
+	}
+	if s.node, err = consensus.Start(config); err != nil {
+		return nil, errors.Join(err, s.closeNetwork())
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.close = sync.OnceValue(func() error {
+		s.cancel()
+		err := errors.Join(s.node.Stop(), s.closeNetwork())
+		s.keeper.Wait()
+		return err
+	})
+	return s, nil
+}
+
+func (s *Store) closeNetwork() error {
+	if s.network == nil {
+		return nil
+	}
+	return s.network.Close()
 }
 
 // Status is the state of a server in its cluster.
@@ -72,49 +119,58 @@ func (s *Store) SoleServer() uint64 {
 // Data returns the database for reading.
 func (s *Store) Data() storage.Reader { return s.db }
 
-// Close stops the node. The caller closes the database after it.
-func (s *Store) Close() error { return s.node.Stop() }
+// Close stops the node and its network. The caller closes the database after it.
+func (s *Store) Close() error { return s.close() }
 
-// Write changes the entry or the value with this name. Build checks the change
-// against the present data and returns the operation. No other write of the same
-// name comes between build and the result.
+// Write implements Writer.
 func (s *Store) Write(ctx context.Context, name string, build func() (Operation, error)) error {
-	return s.write(ctx, s.locks.one(name), build)
+	return s.writeOwn(ctx, s.locks.one(name), build)
 }
 
-// WriteTree is a Write that can change every entry, such as a move.
+// WriteTree implements Writer.
 func (s *Store) WriteTree(ctx context.Context, build func() (Operation, error)) error {
-	return s.write(ctx, s.locks.all(), build)
+	return s.writeOwn(ctx, s.locks.all(), build)
 }
 
-// write releases the lock only when the fate of the command is known, so ctx
-// ends only the wait for a leader.
-func (s *Store) write(ctx context.Context, unlock func(), build func() (Operation, error)) error {
-	defer unlock()
-	term, err := s.leaderTerm(ctx)
+func (s *Store) writeOwn(ctx context.Context, unlock func(), build func() (Operation, error)) error {
+	id, err := newRequestID()
 	if err != nil {
+		unlock()
 		return err
+	}
+	_, err = s.order(id, unlock, func() (uint64, error) { return s.leaderTerm(ctx) }, build)
+	return err
+}
+
+// order puts a command with the ID into the log and returns its position. It
+// releases the lock only when the fate of the command is known. A command that
+// was applied before gives its first result.
+func (s *Store) order(id RequestID, unlock func(), leaderTerm func() (uint64, error), build func() (Operation, error)) (uint64, error) {
+	defer unlock()
+	term, err := leaderTerm()
+	if err != nil {
+		return 0, err
+	}
+	if answer, known := s.results.find(id); known {
+		return answer.index, answer.result.Err()
 	}
 	operation, err := build()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	command := Command{Operation: operation}
-	if _, err := rand.Read(command.ID[:]); err != nil {
-		return err
-	}
-	result, _, err := s.node.Propose(context.WithoutCancel(ctx), term, command.Encode())
+	command := Command{ID: id, Operation: operation}
+	result, index, err := s.node.Propose(context.Background(), term, command.Encode())
 	switch {
 	case errors.Is(err, consensus.ErrUnknown):
-		return fmt.Errorf("%w: %w", ErrUnknown, err)
+		return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
 	case err != nil:
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	refusal, ok := result.(Refusal)
 	if !ok {
-		return fmt.Errorf("replica: unexpected result %v of a command", result)
+		return index, fmt.Errorf("replica: unexpected result %v of a command", result)
 	}
-	return refusal.Err()
+	return index, refusal.Err()
 }
 
 // leaderTerm waits until this server is a leader that knows every confirmed
