@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Constants for AES-256-GCM encryption.
@@ -71,7 +73,7 @@ func GenerateKey() ([]byte, error) {
 // LoadKeyFromFile loads an encryption key from a file.
 // The file can contain either raw 32 bytes or 64 hex characters.
 func LoadKeyFromFile(path string) (*EncryptionKey, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the encryption.keyFile setting
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrKeyFileNotFound
@@ -113,7 +115,7 @@ func SaveKeyToFile(key []byte, path string) error {
 	}
 
 	hexKey := hex.EncodeToString(key)
-	return os.WriteFile(path, []byte(hexKey), 0600)
+	return fsutil.WriteFile(path, []byte(hexKey))
 }
 
 // Encrypt encrypts plaintext using AES-256-GCM with a random nonce.

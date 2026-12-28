@@ -81,10 +81,34 @@ func TestKeyRotatorRotateFile(t *testing.T) {
 		t.Errorf("RotateFile() decrypted = %q, want %q", decrypted, plaintext)
 	}
 
-	// Backup should be removed
-	backupPath := filePath + ".bak"
-	if _, err := os.Stat(backupPath); !os.IsNotExist(err) {
-		t.Error("RotateFile() backup file should be removed")
+	// No copy under the old key may stay behind
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("RotateFile() left %d files, want only the rotated one", len(entries))
+	}
+}
+
+// TestRotateDirectoryReportsUnreadableFile checks that a file which stays
+// under the old key is reported: the operator retires that key afterwards.
+func TestRotateDirectoryReportsUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "a.enc")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	raw, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := NewEncryptionKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewKeyRotator(key, key).RotateDirectory(dir, "*.enc"); err == nil {
+		t.Error("RotateDirectory() skipped an unreadable file without an error")
 	}
 }
 

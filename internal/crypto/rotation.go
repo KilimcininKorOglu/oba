@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // KeyRotator handles encryption key rotation for ObaDB.
@@ -20,43 +22,22 @@ func NewKeyRotator(oldKey, newKey *EncryptionKey) *KeyRotator {
 	}
 }
 
-// RotateFile re-encrypts a single file with the new key.
-// Creates a backup before rotation.
+// RotateFile re-encrypts a single file with the new key. The file is replaced
+// atomically, so after a failure it still holds the data under the old key.
 func (kr *KeyRotator) RotateFile(path string) error {
-	// Read file
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a file of the operator's data directory
 	if err != nil {
 		return fmt.Errorf("read file: %w", err)
 	}
 
-	// Decrypt with old key
-	plaintext, err := kr.oldKey.Decrypt(data)
+	ciphertext, err := kr.ReEncryptData(data)
 	if err != nil {
-		return fmt.Errorf("decrypt: %w", err)
+		return fmt.Errorf("re-encrypt: %w", err)
 	}
 
-	// Create backup
-	backupPath := path + ".bak"
-	if err := os.WriteFile(backupPath, data, 0600); err != nil {
-		return fmt.Errorf("create backup: %w", err)
-	}
-
-	// Encrypt with new key
-	ciphertext, err := kr.newKey.Encrypt(plaintext)
-	if err != nil {
-		return fmt.Errorf("encrypt: %w", err)
-	}
-
-	// Write new file
-	if err := os.WriteFile(path, ciphertext, 0600); err != nil {
-		// Restore from backup
-		os.Rename(backupPath, path)
+	if err := fsutil.WriteFile(path, ciphertext); err != nil {
 		return fmt.Errorf("write file: %w", err)
 	}
-
-	// Remove backup
-	os.Remove(backupPath)
-
 	return nil
 }
 
@@ -70,7 +51,7 @@ func (kr *KeyRotator) RotateDirectory(dir string, pattern string) error {
 	for _, path := range matches {
 		info, err := os.Stat(path)
 		if err != nil {
-			continue
+			return fmt.Errorf("rotate %s: %w", path, err)
 		}
 		if info.IsDir() {
 			continue
