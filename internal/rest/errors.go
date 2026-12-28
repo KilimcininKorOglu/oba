@@ -26,6 +26,7 @@ var backendErrors = []struct {
 	{backend.ErrPasswordRefused, http.StatusBadRequest, "password_refused", ""},
 	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
+	{engine.ErrEntryTooLarge, http.StatusRequestEntityTooLarge, "entry_too_large", ""},
 	{backend.ErrInvalidPlacement, http.StatusBadRequest, "invalid_placement", "entry must be under the correct OU"},
 	{backend.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials", "invalid credentials"},
 	{backend.ErrEntryNotFound, http.StatusNotFound, "not_found", "entry not found"},
@@ -69,6 +70,8 @@ func ldapResultCodeFromError(err error) int {
 		return int(ldap.ResultInvalidDNSyntax)
 	case errors.Is(err, backend.ErrNotAllowedOnNonLeaf):
 		return int(ldap.ResultNotAllowedOnNonLeaf)
+	case errors.Is(err, engine.ErrEntryTooLarge):
+		return int(ldap.ResultAdminLimitExceeded)
 	default:
 		return int(ldap.ResultOther)
 	}

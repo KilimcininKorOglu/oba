@@ -36,6 +36,11 @@ const (
 	MetadataEntryHeaderSize = 12
 )
 
+// MaxIndexedSize is the number of bytes of a value that an index holds. A key
+// with the longest DN then takes less than half a page, so a full node can
+// always be split.
+const MaxIndexedSize = 512
+
 // IndexManager coordinates multiple B+ Tree indexes for different attributes.
 // It handles index creation, deletion, and maintenance during entry modifications.
 type IndexManager struct {
@@ -489,7 +494,7 @@ func indexKeys(indexType IndexType, values [][]byte) [][]byte {
 		}
 		switch indexType {
 		case IndexEquality:
-			keys = append(keys, value)
+			keys = append(keys, indexedPart(value))
 		case IndexPresence:
 			return [][]byte{PresenceMarker} // One key for the whole entry
 		case IndexSubstring:
@@ -497,6 +502,11 @@ func indexKeys(indexType IndexType, values [][]byte) [][]byte {
 		}
 	}
 	return keys
+}
+
+// indexedPart returns the start of a value that an index holds.
+func indexedPart(value []byte) []byte {
+	return value[:min(len(value), MaxIndexedSize)]
 }
 
 // generateSubstrings generates all substrings of a value for substring indexing.
@@ -590,8 +600,9 @@ func (im *IndexManager) Close() error {
 	return im.saveMetadata()
 }
 
-// Search searches for entries matching the given attribute value.
-// Returns entry references that match.
+// Search returns the entries with the given attribute value. For a value longer
+// than MaxIndexedSize these are all entries with the same start, so the caller
+// must compare the values of the entries.
 func (im *IndexManager) Search(attr string, value []byte) ([]btree.EntryRef, error) {
 	im.mu.RLock()
 	defer im.mu.RUnlock()
@@ -607,7 +618,7 @@ func (im *IndexManager) Search(attr string, value []byte) ([]btree.EntryRef, err
 		return nil, ErrIndexNotFound
 	}
 
-	return idx.Tree.Search(value)
+	return idx.Tree.Search(indexedPart(value))
 }
 
 // SearchPresence searches for entries that have the given attribute.
@@ -646,7 +657,7 @@ func (im *IndexManager) SearchRange(attr string, startValue, endValue []byte) ([
 		return nil, ErrIndexNotFound
 	}
 
-	return idx.Tree.SearchRange(startValue, endValue)
+	return idx.Tree.SearchRange(indexedPart(startValue), indexedPart(endValue))
 }
 
 // Sync persists all index metadata to disk.

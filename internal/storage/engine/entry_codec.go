@@ -13,26 +13,48 @@ import (
 // ErrEntryTooLarge is returned for an entry that the storage format cannot hold.
 var ErrEntryTooLarge = errors.New("entry too large")
 
-// serializeEntry encodes an entry as its DN and its attributes. An attribute
-// name has a 2-byte length, everything else a 4-byte length.
-func serializeEntry(entry *storage.Entry) ([]byte, error) {
-	if entry == nil {
-		return nil, ErrInvalidEntry
-	}
+const (
+	// MaxDNSize is the maximum length of a DN in bytes. An index stores the DN
+	// next to each value, and both must fit half a page.
+	MaxDNSize = 1024
 
+	// MaxEntrySize is the maximum size of a stored entry in bytes. One
+	// transaction can hold several of them.
+	MaxEntrySize = 64 * 1024 * 1024
+)
+
+// EntrySize returns the size of an entry before encryption, or ErrEntryTooLarge
+// when no database can store it.
+func EntrySize(entry *storage.Entry) (int, error) {
+	if len(entry.DN) > MaxDNSize {
+		return 0, fmt.Errorf("%w: a DN of %d bytes, limit %d", ErrEntryTooLarge, len(entry.DN), MaxDNSize)
+	}
 	size := 4 + len(entry.DN) + 4
 	for name, values := range entry.Attributes {
 		if len(name) > math.MaxUint16 {
-			return nil, fmt.Errorf("%w: attribute name of %d bytes", ErrEntryTooLarge, len(name))
+			return 0, fmt.Errorf("%w: attribute name of %d bytes", ErrEntryTooLarge, len(name))
 		}
 		size += 2 + len(name) + 4
 		for _, v := range values {
 			size += 4 + len(v)
 		}
 	}
-	// This also proves that every length and count below fits 32 bits.
-	if size > storage.MaxWALDataSize {
-		return nil, fmt.Errorf("%w: %d bytes, limit %d", ErrEntryTooLarge, size, storage.MaxWALDataSize)
+	if size > MaxEntrySize {
+		return 0, fmt.Errorf("%w: %d bytes, limit %d", ErrEntryTooLarge, size, MaxEntrySize)
+	}
+	return size, nil
+}
+
+// serializeEntry encodes an entry as its DN and its attributes. An attribute
+// name has a 2-byte length, everything else a 4-byte length.
+func serializeEntry(entry *storage.Entry) ([]byte, error) {
+	if entry == nil {
+		return nil, ErrInvalidEntry
+	}
+	// The limits also prove that every length and count below fits its field.
+	size, err := EntrySize(entry)
+	if err != nil {
+		return nil, err
 	}
 
 	buf := make([]byte, 0, size)

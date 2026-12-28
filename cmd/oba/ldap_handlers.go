@@ -9,6 +9,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -54,6 +55,7 @@ var ldapResults = []struct {
 	{backend.ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
 	{backend.ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},
 	{backend.ErrPasswordRefused, ldap.ResultConstraintViolation, ""},
+	{engine.ErrEntryTooLarge, ldap.ResultAdminLimitExceeded, ""},
 }
 
 // operationResult returns the LDAP result for a backend error, or success for

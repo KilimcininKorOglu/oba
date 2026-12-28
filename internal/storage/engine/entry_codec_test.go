@@ -2,6 +2,8 @@ package engine
 
 import (
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"strings"
 	"testing"
@@ -39,6 +41,54 @@ func TestDeserializeEntryRefusesDamagedData(t *testing.T) {
 			t.Errorf("cut at %d: error = %v, want ErrInvalidEntry", end, err)
 		}
 	}
+}
+
+// A DN over the limit once stopped the process, because no index node could
+// hold it.
+func TestPutRefusesTooLongDN(t *testing.T) {
+	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	putPhoto(t, db, testDN, []byte("old"))
+	for _, size := range []int{MaxDNSize + 1, 5000, 100_000} {
+		entry := newPhotoEntry("uid="+strings.Repeat("a", size-len("uid=")), nil)
+		err := storage.Update(db, func(tx any) error { return db.Put(tx, entry) })
+		if !errors.Is(err, ErrEntryTooLarge) {
+			t.Errorf("DN of %d bytes: %v, want ErrEntryTooLarge", size, err)
+		}
+	}
+	checkContent(t, db, map[string][]byte{testDN: []byte("old")})
+}
+
+// The longest DNs together with indexed values of any length must fit the
+// indexes, in any order of writes and deletes.
+func TestLongestDNsAndValuesFitIndexes(t *testing.T) {
+	dir := t.TempDir()
+	db := openTestDB(t, dir, storage.DefaultEngineOptions())
+	random := rand.New(rand.NewPCG(1, 2))
+	want := make(map[string][]byte)
+	for i := range 120 {
+		start := fmt.Sprintf("uid=%d-", random.Uint32())
+		size := MaxDNSize
+		if i%3 == 0 {
+			size = len(start) + random.IntN(MaxDNSize-len(start))
+		}
+		dn := start + strings.Repeat("d", size-len(start))
+		entry := newPhotoEntry(dn, []byte("p"))
+		entry.SetStringAttribute("cn", strings.Repeat("c", random.IntN(5000))+"end")
+		entry.SetStringAttribute("objectclass", "person")
+		if err := storage.Update(db, func(tx any) error { return db.Put(tx, entry) }); err != nil {
+			t.Fatalf("put %d: %v", i, err)
+		}
+		want[dn] = []byte("p")
+	}
+	for dn := range want {
+		if len(want) == 60 {
+			break
+		}
+		deleteTestEntry(t, db, dn)
+		delete(want, dn)
+	}
+	checkContent(t, db, want)
+	checkContent(t, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions()), want)
 }
 
 // The stored length of an attribute name has 16 bits.

@@ -2289,6 +2289,7 @@ All errors are returned as JSON with consistent structure.
 | `not_found`               | 404         | Entry not found                          |
 | `entry_exists`            | 409         | Entry already exists                     |
 | `not_allowed_on_non_leaf` | 409         | Cannot delete entry with children        |
+| `entry_too_large`         | 413         | DN over 1024 bytes or entry over 64 MB   |
 | `time_limit_exceeded`     | 408         | Search time limit exceeded               |
 | `rate_limited`            | 429         | Too many requests                        |
 | `internal_error`          | 500         | Internal server error                    |
