@@ -261,35 +261,6 @@ func TestConfigShowCmd_EnvOverrides(t *testing.T) {
 	}
 }
 
-func TestFormatDuration(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"zero", "0s", "0s"},
-		{"seconds", "30s", "30s"},
-		{"minutes", "5m0s", "5m0s"},
-		{"hours", "1h0m0s", "1h0m0s"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// This is a basic test - the actual formatDuration function
-			// handles time.Duration values
-		})
-	}
-}
-
-func TestMarshalConfigToYAML(t *testing.T) {
-	// Test that marshalConfigToYAML produces valid YAML-like output
-	// by checking for expected sections
-	exitCode := configInitCmd([]string{})
-	if exitCode != 0 {
-		t.Errorf("expected exit code 0 for config init, got %d", exitCode)
-	}
-}
-
 func TestConfigValidateCmd_InvalidYAML(t *testing.T) {
 	// Create a temporary file with malformed content
 	tmpDir := t.TempDir()

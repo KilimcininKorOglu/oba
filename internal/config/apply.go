@@ -133,6 +133,7 @@ func applyStorageConfig(node *yamlNode, config *StorageConfig) error {
 		"pageSize":           setInt(&config.PageSize),
 		"bufferPoolSize":     setString(&config.BufferPoolSize),
 		"checkpointInterval": setDuration(&config.CheckpointInterval),
+		"cacheSize":          setInt(&config.CacheSize),
 	})
 }
 

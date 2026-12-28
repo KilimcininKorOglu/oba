@@ -52,4 +52,4 @@ rest:
   tokenTTL: 12h0m0s
   rateLimit: 200
   corsOrigins:
-    - "\"*\""
+    - "*"

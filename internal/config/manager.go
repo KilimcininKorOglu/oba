@@ -311,7 +311,7 @@ func (m *ConfigManager) SaveToFile() error {
 	}
 
 	m.mu.RLock()
-	data := m.configToYAML()
+	data := m.config.YAML()
 	m.mu.RUnlock()
 
 	if err := fsutil.WriteFile(m.configFile, []byte(data)); err != nil {
@@ -319,71 +319,6 @@ func (m *ConfigManager) SaveToFile() error {
 	}
 
 	return nil
-}
-
-// configToYAML converts config to YAML string.
-func (m *ConfigManager) configToYAML() string {
-	var sb strings.Builder
-
-	sb.WriteString("server:\n")
-	fmt.Fprintf(&sb, "  address: %q\n", m.config.Server.Address)
-	if m.config.Server.TLSAddress != "" {
-		fmt.Fprintf(&sb, "  tlsAddress: %q\n", m.config.Server.TLSAddress)
-	}
-	fmt.Fprintf(&sb, "  maxConnections: %d\n", m.config.Server.MaxConnections)
-	fmt.Fprintf(&sb, "  readTimeout: %s\n", m.config.Server.ReadTimeout)
-	fmt.Fprintf(&sb, "  writeTimeout: %s\n", m.config.Server.WriteTimeout)
-	if m.config.Server.PIDFile != "" {
-		fmt.Fprintf(&sb, "  pidFile: %q\n", m.config.Server.PIDFile)
-	}
-
-	sb.WriteString("\ndirectory:\n")
-	fmt.Fprintf(&sb, "  baseDN: %q\n", m.config.Directory.BaseDN)
-	fmt.Fprintf(&sb, "  rootDN: %q\n", m.config.Directory.RootDN)
-	fmt.Fprintf(&sb, "  rootPassword: %q\n", m.config.Directory.RootPassword)
-
-	sb.WriteString("\nstorage:\n")
-	fmt.Fprintf(&sb, "  dataDir: %q\n", m.config.Storage.DataDir)
-	fmt.Fprintf(&sb, "  pageSize: %d\n", m.config.Storage.PageSize)
-	fmt.Fprintf(&sb, "  bufferPoolSize: %q\n", m.config.Storage.BufferPoolSize)
-	fmt.Fprintf(&sb, "  checkpointInterval: %s\n", m.config.Storage.CheckpointInterval)
-
-	sb.WriteString("\nsecurity:\n")
-	sb.WriteString("  encryption:\n")
-	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.Encryption.Enabled)
-	if m.config.Security.Encryption.KeyFile != "" {
-		fmt.Fprintf(&sb, "    keyFile: %q\n", m.config.Security.Encryption.KeyFile)
-	}
-	sb.WriteString("  rateLimit:\n")
-	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.RateLimit.Enabled)
-	fmt.Fprintf(&sb, "    maxAttempts: %d\n", m.config.Security.RateLimit.MaxAttempts)
-	fmt.Fprintf(&sb, "    lockoutDuration: %s\n", m.config.Security.RateLimit.LockoutDuration)
-	sb.WriteString("  passwordPolicy:\n")
-	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.PasswordPolicy.Enabled)
-	fmt.Fprintf(&sb, "    minLength: %d\n", m.config.Security.PasswordPolicy.MinLength)
-
-	sb.WriteString("\nlogging:\n")
-	fmt.Fprintf(&sb, "  level: %q\n", m.config.Logging.Level)
-	fmt.Fprintf(&sb, "  format: %q\n", m.config.Logging.Format)
-	fmt.Fprintf(&sb, "  output: %q\n", m.config.Logging.Output)
-
-	if m.config.ACLFile != "" {
-		fmt.Fprintf(&sb, "\naclFile: %q\n", m.config.ACLFile)
-	}
-
-	sb.WriteString("\nrest:\n")
-	fmt.Fprintf(&sb, "  enabled: %t\n", m.config.REST.Enabled)
-	fmt.Fprintf(&sb, "  address: %q\n", m.config.REST.Address)
-	fmt.Fprintf(&sb, "  jwtSecret: %q\n", m.config.REST.JWTSecret)
-	fmt.Fprintf(&sb, "  internalSecret: %q\n", m.config.REST.InternalSecret)
-	fmt.Fprintf(&sb, "  tokenTTL: %s\n", m.config.REST.TokenTTL)
-	fmt.Fprintf(&sb, "  rateLimit: %d\n", m.config.REST.RateLimit)
-	sb.WriteString("  corsOrigins:\n")
-	for _, origin := range m.config.REST.CORSOrigins {
-		fmt.Fprintf(&sb, "    - %q\n", origin)
-	}
-
-	return sb.String()
 }
 
 // copyConfig creates a deep copy of config.

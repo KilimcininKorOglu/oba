@@ -148,7 +148,7 @@ func countIndent(line string) int {
 func parseLine(line string, indent int) (*yamlNode, error) {
 	content, isList := strings.CutPrefix(line, "- ")
 	key, value, isPair := strings.Cut(content, ":")
-	if isPair {
+	if isPair && (!isList || !isScalarItem(content)) {
 		return &yamlNode{
 			key:          strings.TrimSpace(key),
 			value:        unquote(strings.TrimSpace(value)),
@@ -161,10 +161,20 @@ func parseLine(line string, indent int) (*yamlNode, error) {
 		return nil, ErrInvalidYAML
 	}
 	return &yamlNode{
-		value:  strings.TrimSpace(content),
+		value:  unquote(strings.TrimSpace(content)),
 		indent: indent,
 		isList: true,
 	}, nil
+}
+
+// isScalarItem tells if a list item is a plain value and not "key: value". A
+// colon only ends a key when a space or the end of the line follows it, so a URL
+// is a value.
+func isScalarItem(item string) bool {
+	if unquote(item) != item {
+		return true
+	}
+	return !strings.Contains(item, ": ") && !strings.HasSuffix(item, ":")
 }
 
 // unquote removes surrounding quotes from a string.
