@@ -12,6 +12,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/value"
 )
 
 // memberStatus is the state of server 2 in a cluster of three.
@@ -85,6 +86,9 @@ type failingStore struct{ err error }
 func (failingStore) Value() ([]byte, error)                       { return nil, nil }
 func (failingStore) SoleServer() uint64                           { return 0 }
 func (s failingStore) Replace(func([]byte) ([]byte, error)) error { return s.err }
+func (s failingStore) Handle(value.Handler) func([]byte) error {
+	return func([]byte) error { return s.err }
+}
 
 // docs/cluster-design.md, Writes on Every Server: without a leader the client gets
 // 503, and nothing is different.

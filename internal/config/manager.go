@@ -21,6 +21,7 @@ type ConfigManager struct {
 	configFile string
 	load       func() (*Config, error)
 	store      value.Store
+	submit     func(change []byte) error
 
 	changeMu  sync.Mutex // guards the config file and the order of its use
 	refreshMu sync.Mutex // guards the order in which settings become current
@@ -34,13 +35,19 @@ type ConfigManager struct {
 // NewConfigManager creates a config manager for cfg, which comes from configFile.
 // Changes stay in the memory until Attach gives it a store.
 func NewConfigManager(cfg *Config, configFile string) *ConfigManager {
-	return &ConfigManager{
+	m := &ConfigManager{
 		configFile: configFile,
 		load:       func() (*Config, error) { return loadValidConfig(configFile) },
-		store:      &value.Memory{},
 		config:     cfg,
 		fileConfig: cfg,
 	}
+	m.use(&value.Memory{})
+	return m
+}
+
+func (m *ConfigManager) use(store value.Store) {
+	m.store = store
+	m.submit = store.Handle(value.Handler{Apply: m.apply, Refresh: m.Refresh})
 }
 
 func loadValidConfig(path string) (*Config, error) {
@@ -62,7 +69,7 @@ func (m *ConfigManager) SetLoader(load func() (*Config, error)) { m.load = load 
 // Attach makes the manager use the settings of the store. Call it before any
 // other method that reads or changes the configuration.
 func (m *ConfigManager) Attach(store value.Store) error {
-	m.store = store
+	m.use(store)
 	return m.useFile(m.getFileConfig(), false)
 }
 
@@ -210,7 +217,11 @@ func (m *ConfigManager) UpdateSection(section string, data map[string]any) error
 	if ownFile {
 		fileErr = m.reload(false) // The change must not hide an edit that is not loaded yet.
 	}
-	if err := m.storeSection(section, values); err != nil {
+	change, err := json.Marshal(settingsChange{Section: section, Values: values})
+	if err != nil {
+		return err
+	}
+	if err := m.submit(change); err != nil {
 		return err
 	}
 	if err := m.Refresh(); err != nil {
@@ -225,36 +236,45 @@ func (m *ConfigManager) UpdateSection(section string, data map[string]any) error
 	return nil
 }
 
-// storeSection stores the values when the config stays valid with them.
-func (m *ConfigManager) storeSection(section string, values map[string]string) error {
-	return m.store.Replace(func(data []byte) ([]byte, error) {
-		stored, err := decodeSettings(data)
-		if err != nil {
-			return nil, err
+// settingsChange is a change of a section on its way to the leader.
+type settingsChange struct {
+	Section string            `json:"section"`
+	Values  map[string]string `json:"values"`
+}
+
+// apply returns the stored settings after a change, when the config stays valid
+// with them.
+func (m *ConfigManager) apply(data, changeData []byte) ([]byte, error) {
+	var change settingsChange
+	if err := json.Unmarshal(changeData, &change); err != nil {
+		return nil, fmt.Errorf("invalid change of the settings: %w", err)
+	}
+	stored, err := decodeSettings(data)
+	if err != nil {
+		return nil, err
+	}
+	fileConfig := m.getFileConfig()
+	config, err := stored.appliedTo(fileConfig)
+	if err != nil {
+		return nil, err
+	}
+	if config, err = config.withSettings(change.Section, change.Values); err != nil {
+		return nil, err
+	}
+	if errs := ValidateConfig(config); len(errs) > 0 {
+		return nil, fmt.Errorf("validation failed: %w", errs[0])
+	}
+	server := m.store.SoleServer()
+	for _, name := range settingNames(change.Section, change.Values) {
+		stored[name] = storedSetting{
+			Value: settingsByName[name].get(config),
+			File:  noteOf(server, fileConfig, name),
 		}
-		fileConfig := m.getFileConfig()
-		config, err := stored.appliedTo(fileConfig)
-		if err != nil {
-			return nil, err
-		}
-		if config, err = config.withSettings(section, values); err != nil {
-			return nil, err
-		}
-		if errs := ValidateConfig(config); len(errs) > 0 {
-			return nil, fmt.Errorf("validation failed: %w", errs[0])
-		}
-		server := m.store.SoleServer()
-		for _, name := range settingNames(section, values) {
-			stored[name] = storedSetting{
-				Value: settingsByName[name].get(config),
-				File:  noteOf(server, fileConfig, name),
-			}
-		}
-		if len(stored) == 0 {
-			return data, nil
-		}
-		return json.Marshal(stored)
-	})
+	}
+	if len(stored) == 0 {
+		return data, nil
+	}
+	return json.Marshal(stored)
 }
 
 // Reload sets every setting that can change at runtime to its value in the

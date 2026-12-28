@@ -35,9 +35,30 @@ func (v storedValue) Value() ([]byte, error) {
 // SoleServer implements value.Store.
 func (v storedValue) SoleServer() uint64 { return v.store.SoleServer() }
 
-// Replace implements value.Store. An equal value adds nothing to the log.
+// Handle implements value.Store.
+func (v storedValue) Handle(handler value.Handler) func(change []byte) error {
+	v.store.Handle(v.name, replica.Service{
+		Run: func(ctx context.Context, w replica.Writer, change []byte) error {
+			err := v.replace(ctx, w, func(stored []byte) ([]byte, error) { return handler.Apply(stored, change) })
+			if err != nil {
+				return err
+			}
+			return handler.Refresh()
+		},
+		Errors: handler.Errors,
+	})
+	return func(change []byte) error { return v.store.Submit(context.Background(), v.name, change) }
+}
+
+// Replace implements value.Store.
 func (v storedValue) Replace(build func(stored []byte) ([]byte, error)) error {
-	err := v.store.Write(context.Background(), v.name, func() (replica.Operation, error) {
+	return v.replace(context.Background(), v.store, build)
+}
+
+// replace stores what build makes of the value. An equal value adds nothing to
+// the log.
+func (v storedValue) replace(ctx context.Context, w replica.Writer, build func(stored []byte) ([]byte, error)) error {
+	err := w.Write(ctx, v.name, func() (replica.Operation, error) {
 		before, err := v.Value()
 		if err != nil {
 			return nil, err

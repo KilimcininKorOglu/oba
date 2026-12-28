@@ -30,6 +30,7 @@ type Manager struct {
 	filePath string // Empty when the rules are in the main config file
 	logger   logging.Logger
 	store    value.Store
+	submit   func(change []byte) error
 
 	changeMu  sync.Mutex // guards the ACL file and the order of its use
 	refreshMu sync.Mutex // guards the order in which stored rules become current
@@ -87,12 +88,12 @@ func NewManager(cfg *ManagerConfig) (*Manager, error) {
 	m := &Manager{
 		filePath:  cfg.FilePath,
 		logger:    cfg.Logger,
-		store:     &value.Memory{},
 		config:    rules,
 		evaluator: NewEvaluator(rules),
 		fileRules: rules,
 		stats:     ManagerStats{FilePath: cfg.FilePath, LastReload: time.Now()},
 	}
+	m.use(&value.Memory{})
 	m.logInfo("ACL loaded", "file", cfg.FilePath, "rules", len(rules.Rules), "defaultPolicy", rules.DefaultPolicy)
 	return m, nil
 }
@@ -100,11 +101,16 @@ func NewManager(cfg *ManagerConfig) (*Manager, error) {
 // Attach makes the manager use the rules of the store. Call it before any other
 // method.
 func (m *Manager) Attach(store value.Store) error {
-	m.store = store
+	m.use(store)
 	if err := m.useFile(m.fileRules, false); err != nil && !errors.Is(err, ErrReplicatedRules) {
 		return err
 	}
 	return nil
+}
+
+func (m *Manager) use(store value.Store) {
+	m.store = store
+	m.submit = store.Handle(value.Handler{Apply: m.apply, Refresh: m.Refresh, Errors: []error{ErrInvalidChange}})
 }
 
 // storedRules is the value in the store.
@@ -236,27 +242,37 @@ func (m *Manager) Change(change Change) error {
 	return nil
 }
 
-// storeChange stores the changed rules and makes them current.
+// storeChange has the changed rules stored and makes them current.
 func (m *Manager) storeChange(change Change) error {
-	err := m.store.Replace(func(data []byte) ([]byte, error) {
-		stored, err := decodeRules(data)
-		if err != nil {
-			return nil, err
-		}
-		fileRules := m.getFileRules()
-		if stored == nil {
-			stored = &storedRules{Rules: fileRules}
-		}
-		if stored.Rules, err = stored.Rules.with(change); err != nil {
-			return nil, err
-		}
-		stored.File = noteOf(m.store.SoleServer(), fileRules)
-		return json.Marshal(stored)
-	})
+	data, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}
+	if err := m.submit(data); err != nil {
+		return err
+	}
 	return m.Refresh()
+}
+
+// apply returns the stored rules after a change.
+func (m *Manager) apply(data, changeData []byte) ([]byte, error) {
+	var change Change
+	if err := json.Unmarshal(changeData, &change); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidChange, err)
+	}
+	stored, err := decodeRules(data)
+	if err != nil {
+		return nil, err
+	}
+	fileRules := m.getFileRules()
+	if stored == nil {
+		stored = &storedRules{Rules: fileRules}
+	}
+	if stored.Rules, err = stored.Rules.with(change); err != nil {
+		return nil, err
+	}
+	stored.File = noteOf(m.store.SoleServer(), fileRules)
+	return json.Marshal(stored)
 }
 
 // Reload makes the rules of the ACL file current, also instead of rules that a
