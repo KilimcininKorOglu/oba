@@ -147,14 +147,18 @@ func (m *MmapManager) GetPage(id PageID) ([]byte, error) {
 		return nil, ErrMmapNotMapped
 	}
 
-	offset := int64(id) * int64(m.pageSize)
-	end := offset + int64(m.pageSize)
+	return m.pages(id, 1)
+}
 
-	if end > m.size {
+// pages returns count pages from start. The check is in pages, because a byte
+// offset of a large page ID does not fit 64 bits. The caller holds m.mu.
+func (m *MmapManager) pages(start PageID, count int) ([]byte, error) {
+	mapped := m.size / int64(m.pageSize)
+	if int64(count) > mapped || uint64(start) > uint64(mapped-int64(count)) { // #nosec G115 -- mapped >= count
 		return nil, ErrMmapPageOutOfRange
 	}
-
-	return m.data[offset:end], nil
+	offset := int64(start) * int64(m.pageSize) // #nosec G115 -- start is inside the mapped file
+	return m.data[offset : offset+int64(count)*int64(m.pageSize)], nil
 }
 
 // GetPageRange returns a slice covering multiple consecutive pages.
@@ -174,14 +178,7 @@ func (m *MmapManager) GetPageRange(startID PageID, count int) ([]byte, error) {
 		return nil, ErrMmapInvalidSize
 	}
 
-	offset := int64(startID) * int64(m.pageSize)
-	end := offset + int64(count)*int64(m.pageSize)
-
-	if end > m.size {
-		return nil, ErrMmapPageOutOfRange
-	}
-
-	return m.data[offset:end], nil
+	return m.pages(startID, count)
 }
 
 // GetData returns the entire mmap'd region.

@@ -116,10 +116,11 @@ func TestMmapManagerGetPage(t *testing.T) {
 		}
 	}
 
-	// Test getting invalid page (out of range)
-	_, err = mm.GetPage(10)
-	if err != ErrMmapPageOutOfRange {
-		t.Errorf("expected ErrMmapPageOutOfRange, got %v", err)
+	// The byte offset of the last two IDs does not fit 64 bits.
+	for _, id := range []PageID{4, 10, 1 << 52, 1<<64 - 1} {
+		if _, err := mm.GetPage(id); err != ErrMmapPageOutOfRange {
+			t.Errorf("page %d: expected ErrMmapPageOutOfRange, got %v", id, err)
+		}
 	}
 }
 
