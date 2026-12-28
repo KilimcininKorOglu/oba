@@ -22,9 +22,7 @@ func (b *failingSearchBackend) Watch(stream.WatchFilter) *stream.Subscriber {
 func (b *failingSearchBackend) Unwatch(stream.SubscriberID) { b.unwatched = true }
 
 func (b *failingSearchBackend) Search(*Connection, *ldap.SearchRequest) *SearchResult {
-	return &SearchResult{OperationResult: OperationResult{
-		ResultCode: ldap.ResultOperationsError, DiagnosticMessage: "page is damaged",
-	}}
+	return &SearchResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: "page is damaged"}
 }
 
 func (b *failingSearchBackend) Show(*Connection, *ldap.SearchRequest, *storage.Entry) *SearchEntry {
