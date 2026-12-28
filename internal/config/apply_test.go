@@ -30,9 +30,8 @@ rest:
     - https://example.com
 cluster:
   enabled: true
-  nodeID: 2
-  raftAddr: ":4445"
-  electionTimeout: 250ms
+  listen: ":4446"
+  caCert: "/etc/oba/ca.crt"
   snapshotInterval: 500
   peers:
     - id: 1
@@ -58,8 +57,8 @@ logging:
 		t.Errorf("peers = %+v, want %+v", config.Cluster.Peers, wantPeers)
 	}
 	testutil.Equal(t, "cluster.enabled", config.Cluster.Enabled, true)
-	testutil.Equal(t, "cluster.nodeID", config.Cluster.NodeID, 2)
-	testutil.Equal(t, "cluster.electionTimeout", config.Cluster.ElectionTimeout, 250*time.Millisecond)
+	testutil.Equal(t, "cluster.listen", config.Cluster.Listen, ":4446")
+	testutil.Equal(t, "cluster.caCert", config.Cluster.CACert, "/etc/oba/ca.crt")
 	testutil.Equal(t, "cluster.snapshotInterval", config.Cluster.SnapshotInterval, 500)
 	testutil.Equal(t, "logging.store.enabled", config.Logging.Store.Enabled, true)
 	testutil.Equal(t, "logging.store.maxEntries", config.Logging.Store.MaxEntries, 100)

@@ -28,6 +28,7 @@ Commands:
   restore     Restore from backup
   user        User management
   config      Configuration management
+  cluster     Certificates of a cluster
   version     Show version information
 
 Use "oba <command> -h" for more information about a command.
@@ -61,6 +62,28 @@ Environment Variables:
   OBA_SERVER_TLS_ADDRESS   Override TLS listen address
   OBA_STORAGE_DATA_DIR     Override data directory path
   OBA_LOGGING_LEVEL        Override log level
+  OBA_CLUSTER_ENABLED, OBA_CLUSTER_LISTEN, OBA_CLUSTER_ADDRESS,
+  OBA_CLUSTER_CA_CERT, OBA_CLUSTER_CERT, OBA_CLUSTER_KEY,
+  OBA_CLUSTER_JOIN, OBA_CLUSTER_PEERS, OBA_CLUSTER_SNAPSHOT_INTERVAL
+                           Override the cluster settings
+`)
+	return err
+}
+
+// printClusterUsage prints the cluster command usage.
+func printClusterUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Certificates of a cluster
+
+Usage:
+  oba cluster <subcommand> [options]
+
+Subcommands:
+  init-ca     Create the certificate authority of a new cluster
+  issue-cert  Create or renew the certificate of a server
+
+Keep ca.key away from the servers. Only issue-cert needs it.
+
+Use "oba cluster <subcommand> -h" for more information.
 `)
 	return err
 }

@@ -468,6 +468,24 @@ openssl rand -hex 32
 
 See [REST API Documentation](REST_API.md) for endpoint details.
 
+## Cluster Configuration
+
+| Parameter                | Type   | Default | Environment variable          | Description                                                                                  |
+|--------------------------|--------|---------|-------------------------------|----------------------------------------------------------------------------------------------|
+| cluster.enabled          | bool   | false   | OBA_CLUSTER_ENABLED           | Open the cluster port                                                                        |
+| cluster.listen           | string | ":4445" | OBA_CLUSTER_LISTEN            | Address of the cluster port                                                                  |
+| cluster.address          | string | ""      | OBA_CLUSTER_ADDRESS           | Where the other servers reach this one (default: its address in `peers`)                     |
+| cluster.caCert           | string | ""      | OBA_CLUSTER_CA_CERT           | Certificate of the cluster authority                                                         |
+| cluster.cert             | string | ""      | OBA_CLUSTER_CERT              | Certificate of this server, which names its ID                                               |
+| cluster.key              | string | ""      | OBA_CLUSTER_KEY               | Private key of this server                                                                   |
+| cluster.join             | bool   | false   | OBA_CLUSTER_JOIN              | A new server waits until a cluster adds it                                                   |
+| cluster.peers            | list   | []      | OBA_CLUSTER_PEERS             | First members of a new cluster: `id` and `addr`, in the variable `1=node1:4445,2=node2:4445` |
+| cluster.snapshotInterval | int    | 10000   | OBA_CLUSTER_SNAPSHOT_INTERVAL | Shorten the replicated log after this number of entries                                      |
+
+`cluster.peers` counts only at the very first start. Later changes of the members go through the [REST API](REST_API.md#cluster-management). A server without `peers` and without `join` starts a cluster of one member, to which others can be added.
+
+Create the certificates with `oba cluster init-ca` and `oba cluster issue-cert`. See [Cluster Mode](cluster.md).
+
 ## Hot Reload Configuration
 
 Oba supports hot reload for many configuration settings without server restart. Changes can be applied automatically via file watcher or through REST API.
@@ -492,6 +510,7 @@ Oba supports hot reload for many configuration settings without server restart. 
 | `directory` | `baseDN`, `rootDN`, `rootPassword`      | Core identity             |
 | `storage`   | `dataDir`, `pageSize`, `bufferPoolSize` | Storage engine init       |
 | `rest`      | `enabled`, `address`, `jwtSecret`       | Server binding / security |
+| `cluster`   | All (a renewed certificate needs none)  | Cluster port              |
 
 ### Automatic File Watcher
 

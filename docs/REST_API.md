@@ -2158,7 +2158,7 @@ Remove archives older than configured `retainDays`.
 
 ### Cluster Management
 
-These endpoints need no login, so a load balancer can use them. A server without other members answers with `"mode": "standalone"`.
+`/cluster/health` and `/cluster/ready` need no login, so a load balancer can use them. Only the administrator can change the members. A server without other members answers with `"mode": "standalone"`.
 
 #### Cluster Status
 
@@ -2215,7 +2215,7 @@ GET /api/v1/cluster/ready
 ```
 
 - Returns `200 OK` if a load balancer can send requests to this server
-- Returns `503 Service Unavailable` if the server has no contact with the majority of the members, or if a single server does not take changes yet
+- Returns `503 Service Unavailable` if the server has no contact with the majority of the members, if it does not have the present data yet, or if a single server does not take changes yet
 
 Every member can take every request, not only the leader.
 
@@ -2230,9 +2230,38 @@ Returns information about the current leader.
 ```json
 {
   "leaderId": 1,
-  "leaderAddr": "node1:4445"
+  "leaderAddr": "node1:4445",
+  "isLeader": true
 }
 ```
+
+#### Add a Member
+
+```
+PUT /api/v1/cluster/members/{id}
+```
+
+Adds a server to the cluster, or changes the address of a member. Send it to any member. The new server must run with `cluster.join: true` and an empty data directory. It gets the data first and its vote as soon as it has caught up.
+
+```json
+{"address": "node4:4445"}
+```
+
+#### Remove a Member
+
+```
+DELETE /api/v1/cluster/members/{id}
+```
+
+Removes a server from the cluster. The others refuse it from then on. Stop it afterwards. Both requests can be repeated without harm.
+
+| Status | Error code                      | Meaning                                                                                 |
+|--------|---------------------------------|-----------------------------------------------------------------------------------------|
+| 200    | -                               | The change is complete                                                                  |
+| 400    | `invalid_member_id`             | The ID is not a positive number                                                         |
+| 400    | `invalid_address`               | The address has no host or no valid port                                                |
+| 409    | `member_refused`                | The change is not possible, for example on a server without `cluster.enabled`           |
+| 503    | `unavailable`, `result_unknown` | No leader made the change within 10 seconds, or its result is not known. Send it again. |
 
 ---
 

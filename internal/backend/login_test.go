@@ -35,7 +35,7 @@ func newDirectory(t *testing.T) *ObaBackend {
 	cfg.Security.PasswordPolicy.Enabled = false
 
 	b := newEmptyStore(t).backend(cfg)
-	testutil.NoError(t, b.CreateBaseEntries(cfg.Directory.BaseDN))
+	testutil.NoError(t, b.CreateBaseEntries(t.Context(), cfg.Directory.BaseDN))
 	hash := testutil.Must(testUserHash())(t)
 	for uid, dn := range map[string]string{"alice": testAliceDN, "bob": testBobDN} {
 		user := newUser(dn, uid)

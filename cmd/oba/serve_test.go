@@ -331,7 +331,7 @@ func TestApplyEnvOverrides_Server(t *testing.T) {
 	t.Setenv("OBA_SERVER_ADDRESS", ":2389")
 	t.Setenv("OBA_SERVER_TLS_ADDRESS", ":2636")
 
-	applyEnvOverrides(cfg)
+	testutil.NoError(t, applyEnvOverrides(cfg))
 
 	if cfg.Server.Address != ":2389" {
 		t.Errorf("expected address :2389, got %s", cfg.Server.Address)
@@ -347,7 +347,7 @@ func TestApplyEnvOverrides_Storage(t *testing.T) {
 	t.Setenv("OBA_STORAGE_DATA_DIR", "/custom/data")
 	t.Setenv("OBA_STORAGE_WAL_DIR", "/custom/wal")
 
-	applyEnvOverrides(cfg)
+	testutil.NoError(t, applyEnvOverrides(cfg))
 
 	if cfg.Storage.DataDir != "/custom/data" {
 		t.Errorf("expected data dir /custom/data, got %s", cfg.Storage.DataDir)
@@ -364,7 +364,7 @@ func TestApplyEnvOverrides_Logging(t *testing.T) {
 	t.Setenv("OBA_LOGGING_FORMAT", "text")
 	t.Setenv("OBA_LOGGING_OUTPUT", "/var/log/oba.log")
 
-	applyEnvOverrides(cfg)
+	testutil.NoError(t, applyEnvOverrides(cfg))
 
 	if cfg.Logging.Level != "debug" {
 		t.Errorf("expected log level debug, got %s", cfg.Logging.Level)
@@ -384,7 +384,7 @@ func TestApplyEnvOverrides_Directory(t *testing.T) {
 	t.Setenv("OBA_DIRECTORY_ROOT_DN", "cn=admin,dc=test,dc=com")
 	t.Setenv("OBA_DIRECTORY_ROOT_PASSWORD", "secret")
 
-	applyEnvOverrides(cfg)
+	testutil.NoError(t, applyEnvOverrides(cfg))
 
 	if cfg.Directory.BaseDN != "dc=test,dc=com" {
 		t.Errorf("expected base DN dc=test,dc=com, got %s", cfg.Directory.BaseDN)
@@ -458,7 +458,7 @@ storage:
 	// Apply env override (highest priority)
 	t.Setenv("OBA_SERVER_ADDRESS", ":3389")
 
-	applyEnvOverrides(cfg)
+	testutil.NoError(t, applyEnvOverrides(cfg))
 
 	if cfg.Server.Address != ":3389" {
 		t.Errorf("expected address :3389 from env, got %s", cfg.Server.Address)

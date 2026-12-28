@@ -64,6 +64,7 @@ func DefaultConfig() *Config {
 			CORSOrigins: []string{"*"},
 		},
 		Cluster: ClusterConfig{
+			Listen:           ":4445",
 			SnapshotInterval: 10000,
 		},
 	}

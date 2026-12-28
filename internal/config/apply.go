@@ -203,9 +203,10 @@ func applyACLConfig(node *yamlNode, config *ACLConfig) error {
 	})
 }
 
-// setDeny refuses an unknown value, because a deny rule that is read as false
-// allows what its author wanted to forbid.
-func setDeny(target *bool) yamlSetter {
+// setStrictBool refuses an unknown value. It is for a setting whose wrong value
+// causes damage: a deny rule that is read as false allows what its author wanted
+// to forbid, and a server that does not know its cluster starts one of its own.
+func setStrictBool(target *bool) yamlSetter {
 	return parsed(target, func(s string) (bool, error) {
 		switch strings.ToLower(s) {
 		case "true", "yes", "on", "1":
@@ -213,7 +214,7 @@ func setDeny(target *bool) yamlSetter {
 		case "false", "no", "off", "0":
 			return false, nil
 		}
-		return false, fmt.Errorf("%w: deny: %s", ErrInvalidBool, s)
+		return false, fmt.Errorf("%w: %s", ErrInvalidBool, s)
 	})
 }
 
@@ -227,7 +228,7 @@ func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 			"scope":      setString(&rule.Scope),
 			"rights":     setList(&rule.Rights),
 			"attributes": setList(&rule.Attributes),
-			"deny":       setDeny(&rule.Deny),
+			"deny":       setStrictBool(&rule.Deny),
 		})
 		if err != nil {
 			return err
@@ -251,15 +252,58 @@ func applyRESTConfig(node *yamlNode, config *RESTConfig) error {
 
 func applyClusterConfig(node *yamlNode, config *ClusterConfig) error {
 	return applyFields(node, map[string]yamlSetter{
-		"enabled":          setBool(&config.Enabled),
-		"nodeID":           setUint(&config.NodeID),
-		"raftAddr":         setString(&config.RaftAddr),
+		"enabled":          setStrictBool(&config.Enabled),
+		"listen":           setString(&config.Listen),
+		"address":          setString(&config.Address),
+		"caCert":           setString(&config.CACert),
+		"cert":             setString(&config.Cert),
+		"key":              setString(&config.Key),
+		"join":             setStrictBool(&config.Join),
 		"peers":            section(applyClusterPeers, &config.Peers),
-		"electionTimeout":  setDuration(&config.ElectionTimeout),
-		"heartbeatTimeout": setDuration(&config.HeartbeatTimeout),
 		"snapshotInterval": setUint(&config.SnapshotInterval),
-		"dataDir":          setString(&config.DataDir),
 	})
+}
+
+// clusterVariables are the environment variables of the cluster section with the
+// keys that they replace.
+var clusterVariables = map[string]string{
+	"OBA_CLUSTER_ENABLED":           "enabled",
+	"OBA_CLUSTER_LISTEN":            "listen",
+	"OBA_CLUSTER_ADDRESS":           "address",
+	"OBA_CLUSTER_CA_CERT":           "caCert",
+	"OBA_CLUSTER_CERT":              "cert",
+	"OBA_CLUSTER_KEY":               "key",
+	"OBA_CLUSTER_JOIN":              "join",
+	"OBA_CLUSTER_PEERS":             "peers",
+	"OBA_CLUSTER_SNAPSHOT_INTERVAL": "snapshotInterval",
+}
+
+// ApplyEnvironment replaces the settings that lookup has a value for, such as
+// OBA_CLUSTER_ADDRESS. OBA_CLUSTER_PEERS has the form "1=node1:4445,2=node2:4445".
+func (c *ClusterConfig) ApplyEnvironment(lookup func(name string) string) error {
+	for name, key := range clusterVariables {
+		value := lookup(name)
+		if value == "" {
+			continue
+		}
+		node := &yamlNode{key: key, value: value}
+		if key == "peers" {
+			node = peersNode(value)
+		}
+		if err := applyClusterConfig(&yamlNode{children: []*yamlNode{node}}, c); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func peersNode(text string) *yamlNode {
+	node := &yamlNode{key: "peers"}
+	for peer := range strings.SplitSeq(text, ",") {
+		id, addr, _ := strings.Cut(strings.TrimSpace(peer), "=")
+		node.children = append(node.children, &yamlNode{children: []*yamlNode{{key: "id", value: id}, {key: "addr", value: addr}}})
+	}
+	return node
 }
 
 // setPeerID refuses an empty ID, because a peer has no default ID.

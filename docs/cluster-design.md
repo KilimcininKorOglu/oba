@@ -85,11 +85,18 @@ When no leader answers within 10 seconds, the client gets `unavailable` (LDAP 52
 
 Each server answers searches and logins from its own database. A server can be behind the leader by the time of one heartbeat.
 
-A server that lost the majority for longer than the election timeout reports "not ready" at `/api/v1/cluster/ready`, so that the load balancer stops using it. It still answers clients that connect to it directly.
+A server reports "not ready" at `/api/v1/cluster/ready`, so that the load balancer does not use it, in these cases:
+
+- It lost the majority for longer than the election timeout.
+- It does not have the data yet: it is new, it was away, or it is behind for longer than the election timeout. Each heartbeat names the last confirmed entry of the leader, and the server compares it with what it applied.
+
+It still answers clients that connect to it directly.
 
 ## Failed Logins
 
 The counter of failed logins is replicated, so an attacker cannot use each server for a new set of attempts. Only accounts that exist are counted in the log. Attempts on other names are counted in the memory of the server, so that random names cannot fill the log. Without a majority, the server counts in memory.
+
+A login never waits for the leader. The server counts at once in its memory and sends the count to the leader afterwards. The leader adds the counts of all servers and locks the account when the sum reaches the limit. To unlock an account is a change like any other, so it needs the leader.
 
 ## Consensus
 
@@ -116,11 +123,18 @@ After each `snapshotInterval` entries a node syncs its database and shortens the
 - A new server starts with an empty data directory and `cluster.join: true`. It gets the data first and has no vote until it has caught up.
 - A leader that removes itself first gives the leadership to another member.
 - A removed server is refused by the others and answers no writes.
-- A single server becomes a cluster when a second member is added.
+- A single server becomes a cluster when a second member is added. It needs `cluster.enabled` and a certificate for this.
+- A server whose own `cluster.address` changed tells the cluster its new address.
+- The data has an ID. A server keeps this ID in a file of its data directory and refuses servers with other data.
+- The cluster records which members have the data. A member that comes back without its data lost what it confirmed, so its vote is worth nothing. The others refuse it until an administrator removes it and adds it again with an empty directory.
+
+A server starts without a leader. The work that only a leader can do, such as the first entries of a new database, runs each time a server becomes the leader. A server that still starts takes no requests of others; they try again until it is ready.
+
+A server whose log or database fails, for example with a full disk, ends its process. It must not stay in service with old answers.
 
 ## Certificates
 
-Each cluster has its own certificate authority. The certificate of a server names the cluster ID and the node ID. TLS 1.3 is the only accepted version.
+Each cluster has its own certificate authority. The certificate of a server names the cluster ID and the node ID, so no setting repeats the node ID. TLS 1.3 is the only accepted version. A renewed certificate needs no restart.
 
 A connection is accepted only when the certificate comes from the authority of the cluster, names this cluster ID, and names a node ID that is a member. A server that calls node 2 also refuses an answer from node 3.
 

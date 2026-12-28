@@ -108,21 +108,8 @@ func (s *LDAPServer) startServices() error {
 		s.configWatcher.Start()
 		s.logger.WithSource("system").Info("config file watcher started", "file", s.configManager.GetConfigFile())
 	}
-	s.wg.Go(s.hashStoredPasswords)
+	s.workers.Go(s.followLeadership)
 	return nil
-}
-
-// hashStoredPasswords hashes the passwords that an earlier version stored in
-// plain text, while the server answers clients. It ends when the server stops.
-func (s *LDAPServer) hashStoredPasswords() {
-	logger := s.logger.WithSource("system")
-	count, err := s.backend.HashStoredPasswords(s.ctx)
-	if count > 0 {
-		logger.Info("stored plain text passwords hashed", "entries", count)
-	}
-	if err != nil && s.ctx.Err() == nil {
-		logger.Error("plain text passwords are left, the next start hashes them", "error", err)
-	}
 }
 
 // startListeners starts the LDAP listener and, with a certificate, the LDAPS

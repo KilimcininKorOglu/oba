@@ -142,21 +142,11 @@ func configShowCmd(args []string) int {
 		return 0
 	}
 
-	var cfg *config.Config
-	var err error
-
-	if *configFile != "" {
-		cfg, err = config.LoadConfig(*configFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
-			return 1
-		}
-	} else {
-		cfg = config.DefaultConfig()
+	cfg, err := effectiveConfig(*configFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
+		return 1
 	}
-
-	// Apply environment variable overrides
-	applyEnvOverrides(cfg)
 
 	// Output in requested format
 	switch strings.ToLower(*format) {
@@ -174,9 +164,22 @@ func configShowCmd(args []string) int {
 	return 0
 }
 
+// effectiveConfig returns the settings of the file, or the default ones without a
+// file, with those of the environment.
+func effectiveConfig(file string) (*config.Config, error) {
+	cfg := config.DefaultConfig()
+	if file != "" {
+		var err error
+		if cfg, err = config.LoadConfig(file); err != nil {
+			return nil, err
+		}
+	}
+	return cfg, applyEnvOverrides(cfg)
+}
+
 // applyEnvOverrides applies environment variable overrides to the configuration.
 // Environment variables follow the pattern OBA_<SECTION>_<KEY>.
-func applyEnvOverrides(cfg *config.Config) {
+func applyEnvOverrides(cfg *config.Config) error {
 	settings := map[string]*string{
 		"OBA_SERVER_ADDRESS":          &cfg.Server.Address,
 		"OBA_SERVER_TLS_ADDRESS":      &cfg.Server.TLSAddress,
@@ -196,4 +199,5 @@ func applyEnvOverrides(cfg *config.Config) {
 			*setting = value
 		}
 	}
+	return cfg.Cluster.ApplyEnvironment(os.Getenv)
 }

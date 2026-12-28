@@ -136,11 +136,20 @@ rest:
 cluster:
   # Enable cluster mode for high availability
   enabled: false
-  # This node's unique ID (must be unique in cluster)
-  nodeID: 1
-  # Raft RPC listen address
-  raftAddr: "0.0.0.0:4445"
-  # Cluster peers (including this node)
+  # Address of the cluster port
+  listen: ":4445"
+  # Address under which the other servers reach this one (default: its address in
+  # peers). A server that joins a cluster needs it.
+  address: ""
+  # Certificates from 'oba cluster init-ca' and 'oba cluster issue-cert'. The
+  # certificate names the ID of the server.
+  caCert: "/etc/oba/cluster/ca.crt"
+  cert: "/etc/oba/cluster/node-1.crt"
+  key: "/etc/oba/cluster/node-1.key"
+  # A new server that waits until a cluster adds it. It has no peers setting.
+  join: false
+  # The first members of a new cluster, this server included. The list counts only
+  # at the very first start and must be the same on all of them.
   peers:
     - id: 1
       addr: "node1:4445"
@@ -148,12 +157,5 @@ cluster:
       addr: "node2:4445"
     - id: 3
       addr: "node3:4445"
-  # Election timeout (randomized between 1x-2x)
-  electionTimeout: 150ms
-  # Heartbeat interval (must be less than electionTimeout)
-  heartbeatTimeout: 50ms
-  # Save the state and shorten the Raft log after N log entries
-  # (default 10000, 0 = never, the log then grows without limit)
+  # Shorten the replicated log after N entries
   snapshotInterval: 10000
-  # Raft data directory (for persistent state and snapshots)
-  dataDir: "/var/lib/oba/raft"

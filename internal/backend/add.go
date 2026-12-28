@@ -19,7 +19,7 @@ const baseEntriesName = "base-entries"
 
 // CreateBaseEntries creates the entry baseDN with ou=users and ou=groups below
 // it in a new database, all of them or none. It waits until this server leads.
-func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
+func (b *ObaBackend) CreateBaseEntries(ctx context.Context, baseDN string) error {
 	if baseDN == "" {
 		return nil
 	}
@@ -30,7 +30,7 @@ func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
 	if err != nil {
 		return fmt.Errorf("base DN %q: %w", baseDN, err)
 	}
-	err = b.store.WriteTree(context.Background(), func() (replica.Operation, error) { return b.baseEntries(base) })
+	err = b.store.WriteTree(ctx, func() (replica.Operation, error) { return b.baseEntries(base) })
 	if err := backendError(err); err != nil {
 		return fmt.Errorf("create the base entries: %w", err)
 	}

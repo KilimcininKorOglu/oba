@@ -30,6 +30,9 @@ func (c *Config) ResolvePaths() error {
 		&c.Security.Encryption.KeyFile,
 		&c.ACLFile,
 		&c.Server.PIDFile,
+		&c.Cluster.CACert,
+		&c.Cluster.Cert,
+		&c.Cluster.Key,
 	}
 	for _, path := range paths {
 		if *path == "" {
@@ -151,19 +154,21 @@ type RESTConfig struct {
 	CORSOrigins []string      `yaml:"corsOrigins"`
 }
 
-// ClusterConfig holds Raft cluster configuration.
+// ClusterConfig describes a server that can have other members. The certificate
+// names the server, so no setting repeats its ID.
 type ClusterConfig struct {
-	Enabled          bool          `yaml:"enabled"`
-	NodeID           uint64        `yaml:"nodeID"`
-	RaftAddr         string        `yaml:"raftAddr"`
-	Peers            []PeerConfig  `yaml:"peers"`
-	ElectionTimeout  time.Duration `yaml:"electionTimeout"`
-	HeartbeatTimeout time.Duration `yaml:"heartbeatTimeout"`
-	SnapshotInterval uint64        `yaml:"snapshotInterval"`
-	DataDir          string        `yaml:"dataDir"`
+	Enabled          bool         `yaml:"enabled"`
+	Listen           string       `yaml:"listen"`  // The address of the cluster port
+	Address          string       `yaml:"address"` // Where the other servers reach it
+	CACert           string       `yaml:"caCert"`
+	Cert             string       `yaml:"cert"`
+	Key              string       `yaml:"key"`
+	Join             bool         `yaml:"join"`  // A new server waits until a cluster adds it.
+	Peers            []PeerConfig `yaml:"peers"` // The first members of a new cluster
+	SnapshotInterval uint64       `yaml:"snapshotInterval"`
 }
 
-// PeerConfig holds peer node configuration.
+// PeerConfig is one of the first members of a cluster.
 type PeerConfig struct {
 	ID   uint64 `yaml:"id"`
 	Addr string `yaml:"addr"`

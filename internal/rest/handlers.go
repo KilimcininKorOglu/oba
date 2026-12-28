@@ -19,7 +19,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
@@ -46,7 +45,7 @@ type Handlers struct {
 	requestCount  atomic.Int64
 	activeConns   atomic.Int64
 
-	clusterStatus func() replica.Status
+	members Cluster
 
 	// Operation counters
 	bindCount    atomic.Int64

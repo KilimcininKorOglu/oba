@@ -115,11 +115,3 @@ func TestRestoreOverNewerData(t *testing.T) {
 	testutil.NoError(t, srv.discard())
 	add(second) // The restored data takes changes again.
 }
-
-func TestClusterWithoutTransportIsRefused(t *testing.T) {
-	cfg := directoryConfig()
-	cfg.Cluster.Enabled = true
-	if _, err := newOfflineServer(cfg, t.TempDir()); !errors.Is(err, errNoClusterTransport) {
-		t.Errorf("NewServer() = %v, want %v", err, errNoClusterTransport)
-	}
-}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -47,7 +48,70 @@ func ValidateConfig(config *Config) []error {
 	// Validate REST configuration
 	errs = append(errs, validateRESTConfig(&config.REST)...)
 
+	return append(errs, validateClusterConfig(&config.Cluster)...)
+}
+
+// validateClusterConfig checks a server that can have other members. Without a
+// certificate it could not prove who it is, so it does not start.
+func validateClusterConfig(config *ClusterConfig) []error {
+	if !config.Enabled {
+		return nil
+	}
+	var errs []error
+	fail := func(field, message string) {
+		errs = append(errs, ValidationError{Field: "cluster." + field, Message: message})
+	}
+	for field, value := range map[string]string{"caCert": config.CACert, "cert": config.Cert, "key": config.Key} {
+		if value == "" {
+			fail(field, "is required, see 'oba cluster issue-cert -h'")
+		}
+	}
+	if err := validateAddress(config.Listen); err != nil {
+		fail("listen", err.Error())
+	}
+	if config.Address != "" || len(config.Peers) == 0 {
+		if err := ValidateMemberAddress(config.Address); err != nil {
+			fail("address", err.Error())
+		}
+	}
+	if config.Join && len(config.Peers) > 0 {
+		fail("join", "a server that joins a cluster has no peers setting")
+	}
+	return append(errs, validatePeers(config.Peers)...)
+}
+
+func validatePeers(peers []PeerConfig) []error {
+	var errs []error
+	ids, addrs := map[uint64]bool{}, map[string]bool{}
+	for i, peer := range peers {
+		field := fmt.Sprintf("cluster.peers[%d]", i)
+		if peer.ID == 0 || ids[peer.ID] {
+			errs = append(errs, ValidationError{Field: field + ".id", Message: "must be positive and different for each server"})
+		}
+		if err := ValidateMemberAddress(peer.Addr); err != nil {
+			errs = append(errs, ValidationError{Field: field + ".addr", Message: err.Error()})
+		} else if addrs[peer.Addr] {
+			errs = append(errs, ValidationError{Field: field + ".addr", Message: "is the address of another server"})
+		}
+		ids[peer.ID], addrs[peer.Addr] = true, true
+	}
 	return errs
+}
+
+// ValidateMemberAddress checks the address under which other servers reach a
+// member. Unlike an address to listen on it needs a host.
+func ValidateMemberAddress(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid address: %w", err)
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		return fmt.Errorf("invalid address %q: the port must be a number from 1 to 65535", addr)
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		return fmt.Errorf("invalid address %q: other servers need the host name or IP address of this server", addr)
+	}
+	return nil
 }
 
 // validateRESTConfig validates the limits of the REST API.

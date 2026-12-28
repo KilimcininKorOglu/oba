@@ -14,7 +14,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/replica"
 )
 
 // ServerConfig holds REST server configuration.
@@ -150,6 +149,8 @@ func (s *Server) setupRoutes() {
 	s.router.GET("/api/v1/cluster/health", s.handlers.HandleClusterHealth)
 	s.router.GET("/api/v1/cluster/ready", s.handlers.HandleClusterReady)
 	s.router.GET("/api/v1/cluster/leader", s.handlers.HandleClusterLeader)
+	s.router.PUT(membersPath+"/{id}", s.handlers.HandlePutMember)
+	s.router.DELETE(membersPath+"/{id}", s.handlers.HandleDeleteMember)
 	s.router.POST("/api/v1/cluster/repair/uid", s.handlers.HandleRepairUIDUniqueness)
 }
 
@@ -176,6 +177,7 @@ func (s *Server) setupMiddleware() {
 		s.router.Use(AdminOnlyMiddleware(s.config.AdminDNs, []string{
 			"/api/v1/acl",
 			"/api/v1/config",
+			membersPath,
 			"/api/v1/cluster/repair",
 			"/api/v1/logs",
 			"/api/v1/activities",
@@ -303,9 +305,9 @@ func (s *Server) SetConfigManager(m *config.ConfigManager) {
 	s.handlers.SetConfigManager(m)
 }
 
-// SetClusterStatus sets the source of the cluster endpoints.
-func (s *Server) SetClusterStatus(status func() replica.Status) {
-	s.handlers.SetClusterStatus(status)
+// SetCluster sets the source of the cluster endpoints.
+func (s *Server) SetCluster(members Cluster) {
+	s.handlers.SetCluster(members)
 }
 
 // SetLogger sets the logger for log-related endpoints.

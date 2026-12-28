@@ -19,26 +19,24 @@ func run(args []string) int {
 		return 1
 	}
 
-	switch args[1] {
-	case "serve":
-		return serveCmd(args[2:])
-	case "backup":
-		return backupCmd(args[2:])
-	case "restore":
-		return restoreCmd(args[2:])
-	case "user":
-		return userCmd(args[2:])
-	case "config":
-		return configCmd(args[2:])
-	case "reload":
-		return reloadCmd(args[2:])
-	case "version":
-		return versionCmd(args[2:])
-	case "help", "-h", "--help":
-		return showHelp(printUsage)
-	default:
+	help := func([]string) int { return showHelp(printUsage) }
+	command, known := map[string]func([]string) int{
+		"serve":   serveCmd,
+		"backup":  backupCmd,
+		"restore": restoreCmd,
+		"user":    userCmd,
+		"config":  configCmd,
+		"cluster": clusterCmd,
+		"reload":  reloadCmd,
+		"version": versionCmd,
+		"help":    help,
+		"-h":      help,
+		"--help":  help,
+	}[args[1]]
+	if !known {
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", args[1])
 		fmt.Fprintln(os.Stderr, "Run 'oba help' for usage.")
 		return 1
 	}
+	return command(args[2:])
 }

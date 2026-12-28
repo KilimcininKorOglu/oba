@@ -247,7 +247,7 @@ func TestDeletedBaseEntryStaysDeleted(t *testing.T) {
 	b := newDirectory(t)
 	const groups = "ou=groups,dc=example,dc=com"
 	testutil.NoError(t, b.Delete(groups))
-	testutil.NoError(t, restarted(b).CreateBaseEntries(testBaseDN))
+	testutil.NoError(t, restarted(b).CreateBaseEntries(t.Context(), testBaseDN))
 	if _, err := b.getEntry(groups); !errors.Is(err, ErrEntryNotFound) {
 		t.Errorf("the deleted entry: %v, want %v", err, ErrEntryNotFound)
 	}

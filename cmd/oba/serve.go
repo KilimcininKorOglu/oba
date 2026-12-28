@@ -17,6 +17,10 @@ import (
 // shutdownTimeout is how long the server waits for open connections.
 const shutdownTimeout = 30 * time.Second
 
+// errStoreStopped ends a server that can no longer keep its data. It must not
+// stay in service with old answers.
+var errStoreStopped = errors.New("the replicated log stopped")
+
 // serveOptions holds the command-line flags of the serve command. An empty
 // value keeps the value of the config file.
 type serveOptions struct {
@@ -69,7 +73,9 @@ func (o *serveOptions) loadConfig() (*config.Config, error) {
 			*override.target = override.value
 		}
 	}
-	applyEnvOverrides(cfg)
+	if err := applyEnvOverrides(cfg); err != nil {
+		return nil, err
+	}
 
 	// Resolve relative paths to absolute paths
 	if err := cfg.ResolvePaths(); err != nil {
@@ -138,6 +144,8 @@ func (s *LDAPServer) run() error {
 			return s.shutdown()
 		case err := <-errCh:
 			return errors.Join(err, s.shutdown()) // The database must close cleanly.
+		case <-s.store.Done():
+			return errors.Join(errStoreStopped, s.shutdown())
 		}
 	}
 }

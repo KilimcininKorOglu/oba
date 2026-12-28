@@ -3,6 +3,7 @@
 package tests
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -96,7 +97,7 @@ func NewTestServer(cfg *TestConfig) (*TestServer, error) {
 		return nil, errors.Join(err, eng.Close(), os.RemoveAll(dataDir))
 	}
 	be := backend.NewBackend(store, feed, backendCfg)
-	if err := be.CreateBaseEntries(cfg.BaseDN); err != nil {
+	if err := be.CreateBaseEntries(context.Background(), cfg.BaseDN); err != nil {
 		be.Close()
 		return nil, errors.Join(err, store.Close(), eng.Close(), os.RemoveAll(dataDir))
 	}

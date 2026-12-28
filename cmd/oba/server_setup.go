@@ -12,15 +12,11 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
-
-// errNoClusterTransport refuses a configuration that this version cannot run.
-var errNoClusterTransport = errors.New("cluster.enabled: this version runs only a single server")
 
 // NewServer creates an LDAP server whose configuration comes from no file.
 func NewServer(cfg *config.Config) (*LDAPServer, error) {
@@ -31,9 +27,6 @@ func NewServer(cfg *config.Config) (*LDAPServer, error) {
 // configFile and must keep the overrides of the command line. On an error
 // newServer closes everything it has opened.
 func newServer(cfg *config.Config, configFile string, load func() (*config.Config, error)) (*LDAPServer, error) {
-	if cfg.Cluster.Enabled {
-		return nil, errNoClusterTransport
-	}
 	s := &LDAPServer{
 		config:        cfg,
 		configManager: config.NewConfigManager(cfg, configFile),
@@ -56,6 +49,7 @@ func newServer(cfg *config.Config, configFile string, load func() (*config.Confi
 		}
 	}
 	s.configManager.SetOnUpdate(s.handleConfigReload)
+	s.store.AcceptRequests()
 	return s, nil
 }
 
@@ -114,8 +108,7 @@ func (s *LDAPServer) setupStorage() error {
 	s.feed = backend.NewChangeFeed()
 	s.feed.OnValue = func(string) { s.valuesChanged() }
 	s.feed.OnReplace = s.valuesChanged
-	s.store, err = replica.OpenSingle(db, s.feed, s.config.Storage.DataDir, s.logger.WithSource("cluster"))
-	if err != nil {
+	if s.store, err = s.openStore(db); err != nil {
 		return fmt.Errorf("failed to open the replicated log: %w", err)
 	}
 	return nil
@@ -183,8 +176,10 @@ func (s *LDAPServer) setupConfigWatcher() error {
 // setupDirectory connects the backend and the LDAP handlers to the database.
 func (s *LDAPServer) setupDirectory() error {
 	s.backend = backend.NewBackend(s.store, s.feed, s.config)
-	if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
-		return err
+	if s.store.SoleServer() != 0 { // With other members the leader does it later, see lead.
+		if err := s.backend.CreateBaseEntries(s.ctx, s.config.Directory.BaseDN); err != nil {
+			return err
+		}
 	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(persistentSearchView{s.backend})
 	s.handler = server.NewHandler()
@@ -305,7 +300,7 @@ func (s *LDAPServer) setupREST() error {
 
 	s.restServer.SetACLManager(s.aclManager)
 	s.restServer.SetConfigManager(s.configManager)
-	s.restServer.SetClusterStatus(s.store.Status)
+	s.restServer.SetCluster(s.store)
 	s.restServer.SetLogger(s.logger)
 
 	s.logger.WithSource("system").Info("REST API enabled", "address", cfg.Address)
