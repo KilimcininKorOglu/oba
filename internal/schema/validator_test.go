@@ -630,7 +630,12 @@ func TestEntry_Methods(t *testing.T) {
 		t.Errorf("expected 2 byte values, got %d", len(byteValues))
 	}
 
-	// Test Clone
+}
+
+func TestEntry_Clone(t *testing.T) {
+	entry := NewEntry("cn=test,dc=example,dc=com")
+	entry.SetStringAttribute("cn", "test1", "test2")
+
 	clone := entry.Clone()
 	if clone.DN != entry.DN {
 		t.Error("clone DN mismatch")

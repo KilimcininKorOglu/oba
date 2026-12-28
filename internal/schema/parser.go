@@ -12,248 +12,196 @@ var (
 	ErrMissingOID           = errors.New("missing OID in definition")
 	ErrUnterminatedString   = errors.New("unterminated quoted string")
 	ErrUnterminatedParens   = errors.New("unterminated parentheses")
+
+	errInvalidMatchingRule = errors.New("invalid matching rule definition")
+	errInvalidSyntax       = errors.New("invalid syntax definition")
 )
+
+// keyword is a word of a definition, such as NAME or OBSOLETE.
+type keyword struct {
+	takesValue bool
+	apply      func(value string)
+}
+
+func textKeyword(target *string) keyword {
+	return keyword{takesValue: true, apply: func(value string) { *target = unquote(value) }}
+}
+
+func syntaxKeyword(target *string) keyword {
+	return keyword{takesValue: true, apply: func(value string) { *target = parseSyntaxOID(value) }}
+}
+
+func attributesKeyword(target *[]string) keyword {
+	return keyword{takesValue: true, apply: func(value string) { *target = parseAttributeList(value) }}
+}
+
+func flagKeyword(target *bool) keyword {
+	return keyword{apply: func(string) { *target = true }}
+}
+
+// nameKeyword stores all names and uses the first one as the main name.
+func nameKeyword(name *string, names *[]string) keyword {
+	return keyword{takesValue: true, apply: func(value string) {
+		if parsed := parseNames(value); len(parsed) > 0 {
+			*name = parsed[0]
+			*names = parsed
+		}
+	}}
+}
+
+// parseDefinition reads "( OID KEYWORD value ... )", stores the OID and applies
+// the known keywords. A definition with a wrong form gives the error invalid.
+func parseDefinition(s string, invalid error, oid *string, keywords map[string]keyword) error {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+		return invalid
+	}
+
+	tokens, err := tokenize(strings.TrimSpace(s[1 : len(s)-1]))
+	if err != nil {
+		return err
+	}
+	if len(tokens) == 0 {
+		return ErrMissingOID
+	}
+	*oid = tokens[0]
+
+	for i := 1; i < len(tokens); i++ {
+		word, known := keywords[strings.ToUpper(tokens[i])]
+		if !known {
+			continue
+		}
+		value := ""
+		if word.takesValue {
+			i++
+			if i >= len(tokens) {
+				return invalid
+			}
+			value = tokens[i]
+		}
+		word.apply(value)
+	}
+	return nil
+}
 
 // parseObjectClass parses an LDAP object class definition string.
 // Format: ( OID NAME 'name' SUP superior KIND MUST (attr1 $ attr2) MAY (attr3) )
 func parseObjectClass(s string) (*ObjectClass, error) {
-	s = strings.TrimSpace(s)
-	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
-		return nil, ErrInvalidObjectClass
-	}
-
-	// Remove outer parentheses
-	s = strings.TrimSpace(s[1 : len(s)-1])
-
-	tokens, err := tokenize(s)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(tokens) == 0 {
-		return nil, ErrMissingOID
-	}
-
 	oc := &ObjectClass{
-		OID:  tokens[0],
 		Kind: ObjectClassStructural, // Default kind
 		Must: []string{},
 		May:  []string{},
 	}
-
-	i := 1
-	for i < len(tokens) {
-		keyword := strings.ToUpper(tokens[i])
-		switch keyword {
-		case "NAME":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidObjectClass
-			}
-			names := parseNames(tokens[i])
-			if len(names) > 0 {
-				oc.Name = names[0]
-				oc.Names = names
-			}
-		case "DESC":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidObjectClass
-			}
-			oc.Desc = unquote(tokens[i])
-		case "OBSOLETE":
-			oc.Obsolete = true
-		case "SUP":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidObjectClass
-			}
-			oc.Superior = unquote(tokens[i])
-		case "ABSTRACT":
-			oc.Kind = ObjectClassAbstract
-		case "STRUCTURAL":
-			oc.Kind = ObjectClassStructural
-		case "AUXILIARY":
-			oc.Kind = ObjectClassAuxiliary
-		case "MUST":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidObjectClass
-			}
-			oc.Must = parseAttributeList(tokens[i])
-		case "MAY":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidObjectClass
-			}
-			oc.May = parseAttributeList(tokens[i])
-		}
-		i++
+	kind := func(k ObjectClassKind) keyword {
+		return keyword{apply: func(string) { oc.Kind = k }}
 	}
 
+	err := parseDefinition(s, ErrInvalidObjectClass, &oc.OID, map[string]keyword{
+		"NAME":       nameKeyword(&oc.Name, &oc.Names),
+		"DESC":       textKeyword(&oc.Desc),
+		"OBSOLETE":   flagKeyword(&oc.Obsolete),
+		"SUP":        textKeyword(&oc.Superior),
+		"ABSTRACT":   kind(ObjectClassAbstract),
+		"STRUCTURAL": kind(ObjectClassStructural),
+		"AUXILIARY":  kind(ObjectClassAuxiliary),
+		"MUST":       attributesKeyword(&oc.Must),
+		"MAY":        attributesKeyword(&oc.May),
+	})
+	if err != nil {
+		return nil, err
+	}
 	return oc, nil
 }
 
 // parseAttributeType parses an LDAP attribute type definition string.
 // Format: ( OID NAME 'name' SYNTAX syntaxOID SINGLE-VALUE ... )
 func parseAttributeType(s string) (*AttributeType, error) {
-	s = strings.TrimSpace(s)
-	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
-		return nil, ErrInvalidAttributeType
-	}
+	at := &AttributeType{Usage: UserApplications} // Default usage
 
-	// Remove outer parentheses
-	s = strings.TrimSpace(s[1 : len(s)-1])
-
-	tokens, err := tokenize(s)
+	err := parseDefinition(s, ErrInvalidAttributeType, &at.OID, map[string]keyword{
+		"NAME":                 nameKeyword(&at.Name, &at.Names),
+		"DESC":                 textKeyword(&at.Desc),
+		"OBSOLETE":             flagKeyword(&at.Obsolete),
+		"SUP":                  textKeyword(&at.Superior),
+		"EQUALITY":             textKeyword(&at.Equality),
+		"ORDERING":             textKeyword(&at.Ordering),
+		"SUBSTR":               textKeyword(&at.Substring),
+		"SYNTAX":               syntaxKeyword(&at.Syntax),
+		"SINGLE-VALUE":         flagKeyword(&at.SingleValue),
+		"COLLECTIVE":           flagKeyword(&at.Collective),
+		"NO-USER-MODIFICATION": flagKeyword(&at.NoUserMod),
+		"USAGE": {takesValue: true, apply: func(value string) {
+			at.Usage = parseUsage(value)
+		}},
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if len(tokens) == 0 {
-		return nil, ErrMissingOID
-	}
-
-	at := &AttributeType{
-		OID:   tokens[0],
-		Usage: UserApplications, // Default usage
-	}
-
-	i := 1
-	for i < len(tokens) {
-		keyword := strings.ToUpper(tokens[i])
-		switch keyword {
-		case "NAME":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			names := parseNames(tokens[i])
-			if len(names) > 0 {
-				at.Name = names[0]
-				at.Names = names
-			}
-		case "DESC":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Desc = unquote(tokens[i])
-		case "OBSOLETE":
-			at.Obsolete = true
-		case "SUP":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Superior = unquote(tokens[i])
-		case "EQUALITY":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Equality = unquote(tokens[i])
-		case "ORDERING":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Ordering = unquote(tokens[i])
-		case "SUBSTR":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Substring = unquote(tokens[i])
-		case "SYNTAX":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			// Syntax may include length constraint like "1.3.6.1.4.1.1466.115.121.1.15{256}"
-			at.Syntax = parseSyntaxOID(tokens[i])
-		case "SINGLE-VALUE":
-			at.SingleValue = true
-		case "COLLECTIVE":
-			at.Collective = true
-		case "NO-USER-MODIFICATION":
-			at.NoUserMod = true
-		case "USAGE":
-			i++
-			if i >= len(tokens) {
-				return nil, ErrInvalidAttributeType
-			}
-			at.Usage = parseUsage(tokens[i])
-		}
-		i++
-	}
-
 	return at, nil
+}
+
+// tokenizer splits a definition into words. A group in parentheses is one token.
+type tokenizer struct {
+	tokens  []string
+	current strings.Builder
+	inQuote bool
+	depth   int
 }
 
 // tokenize splits a schema definition into tokens, handling quoted strings and parentheses.
 func tokenize(s string) ([]string, error) {
-	var tokens []string
-	var current strings.Builder
-	inQuote := false
-	parenDepth := 0
-
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-
-		if inQuote {
-			current.WriteByte(ch)
-			if ch == '\'' {
-				inQuote = false
-			}
-			continue
-		}
-
-		switch ch {
-		case '\'':
-			inQuote = true
-			current.WriteByte(ch)
-		case '(':
-			if parenDepth > 0 {
-				current.WriteByte(ch)
-			}
-			parenDepth++
-		case ')':
-			parenDepth--
-			if parenDepth > 0 {
-				current.WriteByte(ch)
-			} else if parenDepth == 0 && current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
-			}
-		case ' ', '\t', '\n', '\r':
-			if parenDepth > 0 {
-				current.WriteByte(ch)
-			} else if current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
-			}
-		case '$':
-			if parenDepth > 0 {
-				current.WriteByte(ch)
-			}
-		default:
-			current.WriteByte(ch)
-		}
+	var t tokenizer
+	for i := range len(s) {
+		t.read(s[i])
 	}
-
-	if inQuote {
+	if t.inQuote {
 		return nil, ErrUnterminatedString
 	}
-	if parenDepth != 0 {
+	if t.depth != 0 {
 		return nil, ErrUnterminatedParens
 	}
+	t.endToken()
+	return t.tokens, nil
+}
 
-	if current.Len() > 0 {
-		tokens = append(tokens, current.String())
+func (t *tokenizer) read(ch byte) {
+	switch {
+	case ch == '\'':
+		t.inQuote = !t.inQuote
+		t.current.WriteByte(ch)
+	case t.inQuote:
+		t.current.WriteByte(ch)
+	case ch == '(':
+		if t.depth > 0 {
+			t.current.WriteByte(ch)
+		}
+		t.depth++
+	case ch == ')':
+		t.closeGroup()
+	case t.depth > 0:
+		t.current.WriteByte(ch)
+	case strings.IndexByte(" \t\n\r", ch) >= 0:
+		t.endToken()
+	case ch != '$':
+		t.current.WriteByte(ch)
 	}
+}
 
-	return tokens, nil
+// closeGroup reads a closing parenthesis. The outermost one ends the token.
+func (t *tokenizer) closeGroup() {
+	t.depth--
+	if t.depth > 0 {
+		t.current.WriteByte(')')
+	} else if t.depth == 0 {
+		t.endToken()
+	}
+}
+
+func (t *tokenizer) endToken() {
+	if t.current.Len() > 0 {
+		t.tokens = append(t.tokens, t.current.String())
+		t.current.Reset()
+	}
 }
 
 // parseNames parses a NAME value which can be a single quoted string or a list.
@@ -318,11 +266,8 @@ func unquote(s string) string {
 // parseSyntaxOID extracts the OID from a syntax specification.
 // Handles length constraints like "1.3.6.1.4.1.1466.115.121.1.15{256}"
 func parseSyntaxOID(s string) string {
-	s = unquote(s)
-	if idx := strings.Index(s, "{"); idx != -1 {
-		return s[:idx]
-	}
-	return s
+	oid, _, _ := strings.Cut(unquote(s), "{")
+	return oid
 }
 
 // parseUsage parses an attribute usage value.
@@ -344,99 +289,30 @@ func parseUsage(s string) AttributeUsage {
 // parseMatchingRule parses an LDAP matching rule definition string.
 // Format: ( OID NAME 'name' SYNTAX syntaxOID )
 func parseMatchingRule(s string) (*MatchingRule, error) {
-	s = strings.TrimSpace(s)
-	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
-		return nil, errors.New("invalid matching rule definition")
-	}
+	mr := &MatchingRule{}
 
-	// Remove outer parentheses
-	s = strings.TrimSpace(s[1 : len(s)-1])
-
-	tokens, err := tokenize(s)
+	err := parseDefinition(s, errInvalidMatchingRule, &mr.OID, map[string]keyword{
+		"NAME":     nameKeyword(&mr.Name, &mr.Names),
+		"DESC":     textKeyword(&mr.Description),
+		"OBSOLETE": flagKeyword(&mr.Obsolete),
+		"SYNTAX":   syntaxKeyword(&mr.Syntax),
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if len(tokens) == 0 {
-		return nil, ErrMissingOID
-	}
-
-	mr := &MatchingRule{
-		OID: tokens[0],
-	}
-
-	i := 1
-	for i < len(tokens) {
-		keyword := strings.ToUpper(tokens[i])
-		switch keyword {
-		case "NAME":
-			i++
-			if i >= len(tokens) {
-				return nil, errors.New("invalid matching rule definition")
-			}
-			names := parseNames(tokens[i])
-			if len(names) > 0 {
-				mr.Name = names[0]
-				mr.Names = names
-			}
-		case "DESC":
-			i++
-			if i >= len(tokens) {
-				return nil, errors.New("invalid matching rule definition")
-			}
-			mr.Description = unquote(tokens[i])
-		case "OBSOLETE":
-			mr.Obsolete = true
-		case "SYNTAX":
-			i++
-			if i >= len(tokens) {
-				return nil, errors.New("invalid matching rule definition")
-			}
-			mr.Syntax = parseSyntaxOID(tokens[i])
-		}
-		i++
-	}
-
 	return mr, nil
 }
 
 // parseSyntaxDef parses an LDAP syntax definition string.
 // Format: ( OID DESC 'description' )
 func parseSyntaxDef(s string) (*Syntax, error) {
-	s = strings.TrimSpace(s)
-	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
-		return nil, errors.New("invalid syntax definition")
-	}
+	syn := &Syntax{}
 
-	// Remove outer parentheses
-	s = strings.TrimSpace(s[1 : len(s)-1])
-
-	tokens, err := tokenize(s)
+	err := parseDefinition(s, errInvalidSyntax, &syn.OID, map[string]keyword{
+		"DESC": textKeyword(&syn.Description),
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if len(tokens) == 0 {
-		return nil, ErrMissingOID
-	}
-
-	syn := &Syntax{
-		OID: tokens[0],
-	}
-
-	i := 1
-	for i < len(tokens) {
-		keyword := strings.ToUpper(tokens[i])
-		switch keyword {
-		case "DESC":
-			i++
-			if i >= len(tokens) {
-				return nil, errors.New("invalid syntax definition")
-			}
-			syn.Description = unquote(tokens[i])
-		}
-		i++
-	}
-
 	return syn, nil
 }

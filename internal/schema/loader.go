@@ -3,6 +3,7 @@ package schema
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"io"
 	"os"
@@ -41,110 +42,87 @@ func LoadSchema(path string) (*Schema, error) {
 //	objectClasses: ( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )
 //	attributeTypes: ( 2.5.4.0 NAME 'objectClass' EQUALITY objectIdentifierMatch ... )
 func LoadSchemaFromLDIF(r io.Reader) (*Schema, error) {
-	s := NewSchema()
+	l := ldifLoader{schema: NewSchema()}
 
 	scanner := bufio.NewScanner(r)
-	var currentAttr string
-	var currentValue strings.Builder
-
-	processValue := func() error {
-		attr, value := currentAttr, strings.TrimSpace(currentValue.String())
-		currentAttr = ""
-		currentValue.Reset()
-		if attr == "" || value == "" {
-			return nil
-		}
-
-		var err error
-		switch strings.ToLower(attr) {
-		case "attributetypes":
-			var at *AttributeType
-			at, err = parseAttributeType(value)
-			if err == nil {
-				s.AddAttributeType(at)
-			}
-		case "objectclasses":
-			var oc *ObjectClass
-			oc, err = parseObjectClass(value)
-			if err == nil {
-				s.AddObjectClass(oc)
-			}
-		case "matchingrules":
-			var mr *MatchingRule
-			mr, err = parseMatchingRule(value)
-			if err == nil {
-				s.AddMatchingRule(mr)
-			}
-		case "ldapsyntaxes":
-			var syn *Syntax
-			syn, err = parseSyntaxDef(value)
-			if err == nil {
-				s.AddSyntax(syn)
-			}
-		}
-
-		return err
-	}
-
 	for scanner.Scan() {
-		line := scanner.Text()
-
-		// Skip empty lines and comments
-		if line == "" || strings.HasPrefix(line, "#") {
-			if err := processValue(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-
-		// Handle line continuation (line starting with space)
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			// Add a space before continuation to preserve token separation
-			currentValue.WriteString(" ")
-			currentValue.WriteString(strings.TrimLeft(line, " \t"))
-			continue
-		}
-
-		// Process previous attribute before starting new one
-		if err := processValue(); err != nil {
+		if err := l.readLine(scanner.Text()); err != nil {
 			return nil, err
 		}
-
-		// Parse attribute: value
-		colonIdx := strings.Index(line, ":")
-		if colonIdx == -1 {
-			continue
-		}
-
-		attrName := strings.TrimSpace(line[:colonIdx])
-		attrValue := strings.TrimSpace(line[colonIdx+1:])
-
-		// Handle base64 encoded values (attribute:: value)
-		// Base64 decoding would go here if needed
-		attrName = strings.TrimSuffix(attrName, ":")
-
-		currentAttr = attrName
-		currentValue.WriteString(attrValue)
 	}
-
-	// Process last attribute
-	if err := processValue(); err != nil {
-		return nil, err
-	}
-
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-
-	// Resolve inheritance
-	if err := resolveObjectClassInheritance(s); err != nil {
-		return nil, err
-	}
-	if err := resolveAttributeTypeInheritance(s); err != nil {
+	if err := l.endAttribute(); err != nil {
 		return nil, err
 	}
 
-	return s, nil
+	if err := resolveObjectClassInheritance(l.schema); err != nil {
+		return nil, err
+	}
+	if err := resolveAttributeTypeInheritance(l.schema); err != nil {
+		return nil, err
+	}
+	return l.schema, nil
+}
+
+// ldifLoader adds the definitions of an LDIF file to a schema.
+type ldifLoader struct {
+	schema *Schema
+	attr   string // attribute that is open, or ""
+	value  strings.Builder
+}
+
+func (l *ldifLoader) readLine(line string) error {
+	// A line that starts with a space continues the line before it. The added
+	// space keeps the tokens apart.
+	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+		l.value.WriteString(" " + strings.TrimLeft(line, " \t"))
+		return nil
+	}
+
+	if err := l.endAttribute(); err != nil {
+		return err
+	}
+	if strings.HasPrefix(line, "#") {
+		return nil
+	}
+	if attr, value, found := strings.Cut(line, ":"); found {
+		l.attr = strings.TrimSpace(attr)
+		l.value.WriteString(strings.TrimSpace(value))
+	}
+	return nil
+}
+
+// endAttribute adds the definition of the open attribute to the schema.
+func (l *ldifLoader) endAttribute() error {
+	attr, value := l.attr, strings.TrimSpace(l.value.String())
+	l.attr = ""
+	l.value.Reset()
+	if value == "" {
+		return nil
+	}
+
+	switch strings.ToLower(attr) {
+	case "attributetypes":
+		return addDefinition(value, parseAttributeType, l.schema.AddAttributeType)
+	case "objectclasses":
+		return addDefinition(value, parseObjectClass, l.schema.AddObjectClass)
+	case "matchingrules":
+		return addDefinition(value, parseMatchingRule, l.schema.AddMatchingRule)
+	case "ldapsyntaxes":
+		return addDefinition(value, parseSyntaxDef, l.schema.AddSyntax)
+	}
+	return nil
+}
+
+func addDefinition[T any](value string, parse func(string) (T, error), add func(T)) error {
+	definition, err := parse(value)
+	if err != nil {
+		return err
+	}
+	add(definition)
+	return nil
 }
 
 // LoadDefaultSchema loads the built-in default schema with standard
@@ -152,16 +130,20 @@ func LoadSchemaFromLDIF(r io.Reader) (*Schema, error) {
 func LoadDefaultSchema() *Schema {
 	s := NewSchema()
 
-	// Load in order: syntaxes, matching rules, attribute types, object classes
-	// This ensures dependencies are available when needed
-	_ = loadDefaultSyntaxes(s)
-	_ = loadDefaultMatchingRules(s)
-	_ = loadDefaultAttributeTypes(s)
-	_ = loadDefaultObjectClasses(s)
-
-	// Resolve inheritance
-	_ = resolveObjectClassInheritance(s)
-	_ = resolveAttributeTypeInheritance(s)
+	// The order makes the dependencies available when they are needed.
+	for _, load := range []func(*Schema) error{
+		loadDefaultSyntaxes,
+		loadDefaultMatchingRules,
+		loadDefaultAttributeTypes,
+		loadDefaultObjectClasses,
+		resolveObjectClassInheritance,
+		resolveAttributeTypeInheritance,
+	} {
+		if err := load(s); err != nil {
+			// The definitions are constants, so only a programming error fails.
+			panic("schema: invalid built-in definition: " + err.Error())
+		}
+	}
 
 	return s
 }
@@ -247,18 +229,10 @@ func resolveAttributeTypeInheritance(s *Schema) error {
 				}
 
 				// Inherit properties from superior if not set
-				if at.Syntax == "" {
-					at.Syntax = sup.Syntax
-				}
-				if at.Equality == "" {
-					at.Equality = sup.Equality
-				}
-				if at.Ordering == "" {
-					at.Ordering = sup.Ordering
-				}
-				if at.Substring == "" {
-					at.Substring = sup.Substring
-				}
+				at.Syntax = cmp.Or(at.Syntax, sup.Syntax)
+				at.Equality = cmp.Or(at.Equality, sup.Equality)
+				at.Ordering = cmp.Or(at.Ordering, sup.Ordering)
+				at.Substring = cmp.Or(at.Substring, sup.Substring)
 			}
 		}
 

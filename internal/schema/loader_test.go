@@ -3,6 +3,8 @@ package schema
 import (
 	"strings"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestParseObjectClass(t *testing.T) {
@@ -81,18 +83,10 @@ func TestParseObjectClass(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			if oc.OID != tt.wantOID {
-				t.Errorf("OID = %q, want %q", oc.OID, tt.wantOID)
-			}
-			if oc.Name != tt.wantName {
-				t.Errorf("Name = %q, want %q", oc.Name, tt.wantName)
-			}
-			if oc.Kind != tt.wantKind {
-				t.Errorf("Kind = %v, want %v", oc.Kind, tt.wantKind)
-			}
-			if oc.Superior != tt.wantSup {
-				t.Errorf("Superior = %q, want %q", oc.Superior, tt.wantSup)
-			}
+			testutil.Equal(t, "OID", oc.OID, tt.wantOID)
+			testutil.Equal(t, "Name", oc.Name, tt.wantName)
+			testutil.Equal(t, "Kind", oc.Kind, tt.wantKind)
+			testutil.Equal(t, "Superior", oc.Superior, tt.wantSup)
 			if !stringSliceEqual(oc.Must, tt.wantMust) {
 				t.Errorf("Must = %v, want %v", oc.Must, tt.wantMust)
 			}
@@ -179,27 +173,13 @@ func TestParseAttributeType(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			if at.OID != tt.wantOID {
-				t.Errorf("OID = %q, want %q", at.OID, tt.wantOID)
-			}
-			if at.Name != tt.wantName {
-				t.Errorf("Name = %q, want %q", at.Name, tt.wantName)
-			}
-			if at.Syntax != tt.wantSyntax {
-				t.Errorf("Syntax = %q, want %q", at.Syntax, tt.wantSyntax)
-			}
-			if at.SingleValue != tt.wantSingleValue {
-				t.Errorf("SingleValue = %v, want %v", at.SingleValue, tt.wantSingleValue)
-			}
-			if at.NoUserMod != tt.wantNoUserMod {
-				t.Errorf("NoUserMod = %v, want %v", at.NoUserMod, tt.wantNoUserMod)
-			}
-			if at.Usage != tt.wantUsage {
-				t.Errorf("Usage = %v, want %v", at.Usage, tt.wantUsage)
-			}
-			if at.Superior != tt.wantSuperior {
-				t.Errorf("Superior = %q, want %q", at.Superior, tt.wantSuperior)
-			}
+			testutil.Equal(t, "OID", at.OID, tt.wantOID)
+			testutil.Equal(t, "Name", at.Name, tt.wantName)
+			testutil.Equal(t, "Syntax", at.Syntax, tt.wantSyntax)
+			testutil.Equal(t, "SingleValue", at.SingleValue, tt.wantSingleValue)
+			testutil.Equal(t, "NoUserMod", at.NoUserMod, tt.wantNoUserMod)
+			testutil.Equal(t, "Usage", at.Usage, tt.wantUsage)
+			testutil.Equal(t, "Superior", at.Superior, tt.wantSuperior)
 		})
 	}
 }
@@ -222,42 +202,22 @@ objectClasses: ( 2.5.6.6 NAME 'person' SUP top STRUCTURAL MUST ( sn $ cn ) MAY d
 	}
 
 	// Check attribute types
-	at := s.GetAttributeType("objectClass")
-	if at == nil {
-		t.Error("objectClass attribute type not found")
-	} else if at.OID != "2.5.4.0" {
-		t.Errorf("objectClass OID = %q, want %q", at.OID, "2.5.4.0")
+	objectClass, cn := s.GetAttributeType("objectClass"), s.GetAttributeType("cn")
+	if objectClass == nil || cn == nil {
+		t.Fatalf("attribute types: objectClass = %v, cn = %v", objectClass, cn)
 	}
-
-	at = s.GetAttributeType("cn")
-	if at == nil {
-		t.Error("cn attribute type not found")
-	} else {
-		if at.Superior != "name" {
-			t.Errorf("cn Superior = %q, want %q", at.Superior, "name")
-		}
-	}
+	testutil.Equal(t, "objectClass OID", objectClass.OID, "2.5.4.0")
+	testutil.Equal(t, "cn Superior", cn.Superior, "name")
 
 	// Check object classes
-	oc := s.GetObjectClass("top")
-	if oc == nil {
-		t.Error("top object class not found")
-	} else {
-		if oc.Kind != ObjectClassAbstract {
-			t.Errorf("top Kind = %v, want %v", oc.Kind, ObjectClassAbstract)
-		}
+	top, person := s.GetObjectClass("top"), s.GetObjectClass("person")
+	if top == nil || person == nil {
+		t.Fatalf("object classes: top = %v, person = %v", top, person)
 	}
-
-	oc = s.GetObjectClass("person")
-	if oc == nil {
-		t.Error("person object class not found")
-	} else {
-		if oc.Superior != "top" {
-			t.Errorf("person Superior = %q, want %q", oc.Superior, "top")
-		}
-		if !stringSliceContains(oc.Must, "sn") || !stringSliceContains(oc.Must, "cn") {
-			t.Errorf("person Must = %v, want to contain sn and cn", oc.Must)
-		}
+	testutil.Equal(t, "top Kind", top.Kind, ObjectClassAbstract)
+	testutil.Equal(t, "person Superior", person.Superior, "top")
+	if !stringSliceEqual(person.Must, []string{"sn", "cn"}) {
+		t.Errorf("person Must = %v, want sn and cn", person.Must)
 	}
 }
 
@@ -317,6 +277,11 @@ func TestLoadDefaultSchema(t *testing.T) {
 			t.Errorf("essential attribute type %q not found", name)
 		}
 	}
+
+}
+
+func TestLoadDefaultSchemaSupportDefinitions(t *testing.T) {
+	s := LoadDefaultSchema()
 
 	// Check operational attributes
 	operationalATs := []string{"createTimestamp", "modifyTimestamp", "creatorsName", "modifiersName", "entryUUID"}

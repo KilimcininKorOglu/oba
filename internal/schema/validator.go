@@ -3,6 +3,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -202,36 +203,10 @@ func (v *Validator) ValidateEntry(entry *Entry) error {
 		return NewValidationError(ErrObjectClassViolation, "objectClass required")
 	}
 
-	// Collect all MUST and MAY attributes from all object classes
-	must := make(map[string]bool)
-	may := make(map[string]bool)
-	hasStructural := false
-
-	for _, className := range classes {
-		oc := v.schema.GetObjectClass(className)
-		if oc == nil {
-			return NewValidationErrorWithAttr(ErrObjectClassViolation, "unknown objectClass", className)
-		}
-
-		// 2. Check for at least one structural object class
-		if oc.IsStructural() {
-			hasStructural = true
-		}
-
-		// Collect MUST attributes (including inherited)
-		for _, attr := range v.schema.GetAllMustAttributes(className) {
-			must[strings.ToLower(attr)] = true
-		}
-
-		// Collect MAY attributes (including inherited)
-		for _, attr := range v.schema.GetAllMayAttributes(className) {
-			may[strings.ToLower(attr)] = true
-		}
-	}
-
-	// 2. At least one structural object class required
-	if !hasStructural {
-		return NewValidationError(ErrObjectClassViolation, "at least one structural objectClass required")
+	// 2. Read the object classes
+	must, may, err := v.classAttributes(classes)
+	if err != nil {
+		return err
 	}
 
 	// 3. Check required attributes
@@ -243,22 +218,51 @@ func (v *Validator) ValidateEntry(entry *Entry) error {
 
 	// 4. Check all attributes are allowed
 	for attr := range entry.Attributes {
-		attrLower := strings.ToLower(attr)
-
-		// Skip objectClass - it's always allowed
-		if attrLower == "objectclass" {
-			continue
-		}
-
-		// Check if attribute is allowed by MUST or MAY
-		if !must[attrLower] && !may[attrLower] {
-			// Check if it's an operational attribute
-			if !v.isOperational(attr) {
-				return NewValidationErrorWithAttr(ErrUndefinedAttributeType, "attribute not allowed by objectClass", attr)
-			}
+		name := strings.ToLower(attr)
+		if !must[name] && !may[name] && !v.isAlwaysAllowed(attr) {
+			return NewValidationErrorWithAttr(ErrUndefinedAttributeType, "attribute not allowed by objectClass", attr)
 		}
 	}
 
+	return v.validateValues(entry)
+}
+
+// isAlwaysAllowed reports whether every entry can have the attribute.
+func (v *Validator) isAlwaysAllowed(attr string) bool {
+	return strings.EqualFold(attr, "objectClass") || v.isOperational(attr)
+}
+
+// classAttributes returns the lowercase names of the MUST and MAY attributes of
+// the classes, inherited ones included. One class must be structural.
+func (v *Validator) classAttributes(classes []string) (must, may map[string]bool, err error) {
+	must = make(map[string]bool)
+	may = make(map[string]bool)
+	hasStructural := false
+
+	for _, className := range classes {
+		oc := v.schema.GetObjectClass(className)
+		if oc == nil {
+			return nil, nil, NewValidationErrorWithAttr(ErrObjectClassViolation, "unknown objectClass", className)
+		}
+		if oc.IsStructural() {
+			hasStructural = true
+		}
+		for _, attr := range v.schema.GetAllMustAttributes(className) {
+			must[strings.ToLower(attr)] = true
+		}
+		for _, attr := range v.schema.GetAllMayAttributes(className) {
+			may[strings.ToLower(attr)] = true
+		}
+	}
+
+	if !hasStructural {
+		return nil, nil, NewValidationError(ErrObjectClassViolation, "at least one structural objectClass required")
+	}
+	return must, may, nil
+}
+
+// validateValues checks the number and the syntax of the attribute values.
+func (v *Validator) validateValues(entry *Entry) error {
 	// 5. Check single-value constraints
 	for attr, values := range entry.Attributes {
 		at := v.schema.GetAttributeType(attr)
@@ -289,72 +293,62 @@ func (v *Validator) ValidateModification(entry *Entry, mods []Modification) erro
 
 	// Apply modifications
 	for _, mod := range mods {
-		// Check if attribute is read-only (NO-USER-MODIFICATION)
-		at := v.schema.GetAttributeType(mod.Attr)
-		if at != nil && at.NoUserMod {
-			return NewValidationErrorWithAttr(ErrNoUserModification, "attribute is read-only", mod.Attr)
-		}
-
-		switch mod.Type {
-		case ModAdd:
-			// Add values to existing attribute
-			existing := modified.GetAttribute(mod.Attr)
-			modified.SetAttribute(mod.Attr, append(existing, mod.Values...)...)
-
-		case ModDelete:
-			if len(mod.Values) == 0 {
-				// Delete entire attribute
-				delete(modified.Attributes, mod.Attr)
-			} else {
-				// Delete specific values
-				existing := modified.GetAttribute(mod.Attr)
-				newValues := make([][]byte, 0, len(existing))
-				for _, ev := range existing {
-					keep := true
-					for _, dv := range mod.Values {
-						if bytesEqual(ev, dv) {
-							keep = false
-							break
-						}
-					}
-					if keep {
-						newValues = append(newValues, ev)
-					}
-				}
-				if len(newValues) == 0 {
-					delete(modified.Attributes, mod.Attr)
-				} else {
-					modified.SetAttribute(mod.Attr, newValues...)
-				}
-			}
-
-		case ModReplace:
-			if len(mod.Values) == 0 {
-				// Replace with empty = delete
-				delete(modified.Attributes, mod.Attr)
-			} else {
-				modified.SetAttribute(mod.Attr, mod.Values...)
-			}
-		}
-
-		// Validate single-value constraint after modification
-		if at != nil && at.SingleValue {
-			values := modified.GetAttribute(mod.Attr)
-			if len(values) > 1 {
-				return NewValidationErrorWithAttr(ErrSingleValueViolation, "single-value attribute has multiple values", mod.Attr)
-			}
-		}
-
-		// Validate syntax for added/replaced values
-		if mod.Type == ModAdd || mod.Type == ModReplace {
-			if err := v.validateAttributeSyntax(mod.Attr, mod.Values); err != nil {
-				return err
-			}
+		if err := v.modify(modified, mod); err != nil {
+			return err
 		}
 	}
 
 	// Validate the modified entry
 	return v.ValidateEntry(modified)
+}
+
+// modify checks one modification and applies it to the entry.
+func (v *Validator) modify(entry *Entry, mod Modification) error {
+	// Check if attribute is read-only (NO-USER-MODIFICATION)
+	at := v.schema.GetAttributeType(mod.Attr)
+	if at != nil && at.NoUserMod {
+		return NewValidationErrorWithAttr(ErrNoUserModification, "attribute is read-only", mod.Attr)
+	}
+
+	entry.apply(mod)
+
+	// Validate single-value constraint after modification
+	if at != nil && at.SingleValue && len(entry.GetAttribute(mod.Attr)) > 1 {
+		return NewValidationErrorWithAttr(ErrSingleValueViolation, "single-value attribute has multiple values", mod.Attr)
+	}
+
+	// Validate syntax for added/replaced values
+	if mod.Type == ModAdd || mod.Type == ModReplace {
+		return v.validateAttributeSyntax(mod.Attr, mod.Values)
+	}
+	return nil
+}
+
+// apply changes the entry. An attribute without values is removed.
+func (e *Entry) apply(mod Modification) {
+	values := mod.Values
+	switch mod.Type {
+	case ModAdd:
+		values = append(e.GetAttribute(mod.Attr), mod.Values...)
+	case ModDelete:
+		values = remainingValues(e.GetAttribute(mod.Attr), mod.Values)
+	}
+	if len(values) == 0 && mod.Type != ModAdd {
+		delete(e.Attributes, mod.Attr)
+		return
+	}
+	e.SetAttribute(mod.Attr, values...)
+}
+
+// remainingValues returns the existing values that are not in deleted. An empty
+// deleted list removes all values.
+func remainingValues(existing, deleted [][]byte) [][]byte {
+	if len(deleted) == 0 {
+		return nil
+	}
+	return slices.DeleteFunc(existing, func(value []byte) bool {
+		return slices.ContainsFunc(deleted, func(d []byte) bool { return bytesEqual(value, d) })
+	})
 }
 
 // isOperational checks if an attribute is an operational attribute.
