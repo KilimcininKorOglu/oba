@@ -69,6 +69,9 @@ type Node struct {
 	// Status
 	running int32
 
+	// tasks counts the goroutines of the node, so that Stop can wait for them.
+	tasks sync.WaitGroup
+
 	mu sync.RWMutex
 }
 
@@ -175,16 +178,23 @@ func (n *Node) Start() error {
 	}
 
 	// Start main loop
-	go n.run()
+	n.tasks.Go(n.run)
 
 	// Start apply loop
-	go n.applyLoop()
+	n.tasks.Go(n.applyLoop)
 
 	return nil
 }
 
-// Stop stops the Raft node.
+// Stop stops the Raft node and waits until it uses the state machine and its
+// files no more. An apply that runs is finished first.
 func (n *Node) Stop() {
+	n.shutdown()
+	n.tasks.Wait()
+}
+
+// shutdown tells the goroutines of the node to end.
+func (n *Node) shutdown() {
 	if !atomic.CompareAndSwapInt32(&n.running, 1, 0) {
 		return // Not running
 	}
@@ -309,7 +319,7 @@ func (n *Node) requestVotes(term, lastLogIndex, lastLogTerm uint64) <-chan bool 
 	voteCh := make(chan bool, len(n.peers))
 
 	for peerID := range n.peers {
-		go func(peerID uint64) {
+		n.tasks.Go(func() {
 			args := &RequestVoteArgs{
 				Term:         term,
 				CandidateID:  n.id,
@@ -330,7 +340,7 @@ func (n *Node) requestVotes(term, lastLogIndex, lastLogTerm uint64) <-chan bool 
 			}
 
 			voteCh <- reply.VoteGranted
-		}(peerID)
+		})
 	}
 
 	return voteCh
@@ -678,7 +688,7 @@ func (n *Node) sendAppendEntries(peerID uint64, args *AppendEntriesArgs) (*Appen
 // broadcastAppendEntries sends AppendEntries to all peers.
 func (n *Node) broadcastAppendEntries() {
 	for peerID := range n.peers {
-		go n.replicateTo(peerID)
+		n.tasks.Go(func() { n.replicateTo(peerID) })
 	}
 }
 
@@ -842,7 +852,7 @@ func (n *Node) applyLoop() {
 	n.logger.Info("applyLoop started")
 	for {
 		if !n.applyCommitted() {
-			go n.Stop()
+			n.shutdown()
 			return
 		}
 		select {
@@ -851,6 +861,10 @@ func (n *Node) applyLoop() {
 			return
 		}
 	}
+}
+
+func (n *Node) isRunning() bool {
+	return atomic.LoadInt32(&n.running) == 1
 }
 
 // applyCommitted applies the entries that are committed but not applied. It
@@ -864,7 +878,7 @@ func (n *Node) applyCommitted() bool {
 	n.logger.Info("applyLoop: replaying", "commitIndex", commitIndex, "lastApplied", lastApplied)
 	defer n.persistLastApplied()
 
-	for index := lastApplied + 1; index <= commitIndex; index++ {
+	for index := lastApplied + 1; index <= commitIndex && n.isRunning(); index++ {
 		entry, err := n.state.Log().Get(index)
 		if err != nil {
 			n.logger.Error("applyLoop: failed to get entry", "index", index, "error", err)
