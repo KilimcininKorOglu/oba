@@ -1983,9 +1983,9 @@ GET /api/v1/logs
 
 ```json
 {
-  "logs": [
+  "entries": [
     {
-      "id": "1708531200000001",
+      "id": 1708,
       "timestamp": "2026-02-21T12:00:00Z",
       "level": "info",
       "message": "bind successful",
@@ -1997,10 +1997,10 @@ GET /api/v1/logs
       }
     }
   ],
-  "total": 1500,
+  "total_count": 1500,
   "offset": 0,
   "limit": 100,
-  "hasMore": true
+  "has_more": true
 }
 ```
 
@@ -2074,7 +2074,7 @@ curl "http://localhost:8080/api/v1/logs/export?format=jsonl&level=error" \
 
 | Field       | Type   | Description                           |
 |-------------|--------|---------------------------------------|
-| `id`        | string | Unique log entry identifier           |
+| `id`        | int    | Unique log entry identifier           |
 | `timestamp` | string | Log timestamp (RFC3339)               |
 | `level`     | string | Log level: debug, info, warn, error   |
 | `message`   | string | Log message                           |

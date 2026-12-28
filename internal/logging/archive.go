@@ -51,6 +51,7 @@ func DefaultArchiveConfig() ArchiveConfig {
 type LogArchive struct {
 	config ArchiveConfig
 	mu     sync.RWMutex
+	counts map[string]int // entries of each archive, by file name
 }
 
 // NewLogArchive creates a new log archive manager.
@@ -68,7 +69,7 @@ func NewLogArchive(config ArchiveConfig) (*LogArchive, error) {
 		return nil, fmt.Errorf("failed to create archive directory: %w", err)
 	}
 
-	return &LogArchive{config: config}, nil
+	return &LogArchive{config: config, counts: make(map[string]int)}, nil
 }
 
 // ArchiveFile represents a single archive file.
@@ -160,14 +161,39 @@ func compress(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// ListArchives returns all archive files.
+// ListArchives returns all archive files with the number of their entries.
 func (a *LogArchive) ListArchives() ([]ArchiveFile, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.list()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	archives, err := a.list()
+	if err != nil {
+		return nil, err
+	}
+	for i := range archives {
+		if archives[i].Count, err = a.count(archives[i]); err != nil {
+			return nil, fmt.Errorf("count the entries of %s: %w", archives[i].Name, err)
+		}
+	}
+	return archives, nil
 }
 
-// list returns all archive files, newest first. The caller holds a.mu.
+// count returns the number of entries in an archive. It reads each file once,
+// because an archive never changes. The caller holds a.mu for writing.
+func (a *LogArchive) count(archive ArchiveFile) (int, error) {
+	if count, known := a.counts[archive.Name]; known {
+		return count, nil
+	}
+	entries, err := readArchive(archive.Path, QueryOptions{})
+	if err != nil {
+		return 0, err
+	}
+	a.counts[archive.Name] = len(entries)
+	return len(entries), nil
+}
+
+// list returns all archive files, newest first, without a count, because that
+// needs the content of each file. The caller holds a.mu.
 func (a *LogArchive) list() ([]ArchiveFile, error) {
 	entries, err := os.ReadDir(a.config.ArchiveDir)
 	if err != nil {
@@ -197,7 +223,6 @@ func (a *LogArchive) list() ([]ArchiveFile, error) {
 			continue // not a file this package wrote
 		}
 
-		// Count stays 0: counting would read every file.
 		archives = append(archives, ArchiveFile{
 			Name:       name,
 			Path:       filepath.Join(a.config.ArchiveDir, name),
@@ -233,10 +258,13 @@ func parseArchiveFilename(name string) (start, end time.Time, err error) {
 }
 
 // QueryArchive searches entries in a specific archive file.
-func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) (entries []LogEntry, err error) {
+func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) ([]LogEntry, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return readArchive(archivePath, opts)
+}
 
+func readArchive(archivePath string, opts QueryOptions) (entries []LogEntry, err error) {
 	file, err := os.Open(archivePath) // #nosec G304 -- callers pass paths that ListArchives found
 	if err != nil {
 		return nil, err
@@ -284,7 +312,9 @@ func (a *LogArchive) QueryAllArchives(opts QueryOptions) ([]LogEntry, int, error
 
 // query returns every matching entry of the archives in the time range.
 func (a *LogArchive) query(opts QueryOptions) ([]LogEntry, error) {
-	archives, err := a.ListArchives()
+	a.mu.RLock()
+	archives, err := a.list()
+	a.mu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -341,6 +371,7 @@ func (a *LogArchive) CleanupOldArchives() (int, error) {
 			errs = append(errs, err)
 			continue
 		}
+		delete(a.counts, archive.Name) // A later archive can get the same name.
 		deleted++
 	}
 	return deleted, errors.Join(errs...)
