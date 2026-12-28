@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -106,7 +107,9 @@ func TestDirectoryBackupVerifiesAndRestores(t *testing.T) {
 		if _, err := rm.Restore(&RestoreOptions{InputPath: path, Verify: true}); err != nil {
 			t.Fatalf("Restore: %v", err)
 		}
-		checkDirContent(t, dir, newTestFiles())
+		want := newTestFiles()
+		want[replica.RestoredFileName] = "" // It tells the next start to drop the old log.
+		checkDirContent(t, dir, want)
 	})
 }
 

@@ -14,23 +14,22 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 )
 
 // ServerConfig holds REST server configuration.
 type ServerConfig struct {
-	Address        string
-	TLSAddress     string
-	TLSConfig      *tls.Config // Without it there is no TLS listener
-	JWTSecret      string
-	TokenTTL       time.Duration
-	ReadTimeout    time.Duration
-	WriteTimeout   time.Duration
-	IdleTimeout    time.Duration
-	RateLimit      int
-	CORSOrigins    []string
-	AdminDNs       []string
-	InternalSecret string
+	Address      string
+	TLSAddress   string
+	TLSConfig    *tls.Config // Without it there is no TLS listener
+	JWTSecret    string
+	TokenTTL     time.Duration
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	RateLimit    int
+	CORSOrigins  []string
+	AdminDNs     []string
 }
 
 // DefaultServerConfig returns default configuration.
@@ -67,7 +66,7 @@ type Server struct {
 // NewServer creates a new REST server.
 func NewServer(cfg *ServerConfig, be *backend.ObaBackend, logger logging.Logger) *Server {
 	auth := NewAuthenticator(be, cfg.JWTSecret, cfg.TokenTTL)
-	handlers := NewHandlers(be, auth, cfg.InternalSecret)
+	handlers := NewHandlers(be, auth)
 
 	router := NewRouter()
 
@@ -146,9 +145,6 @@ func (s *Server) setupRoutes() {
 	s.router.POST("/api/v1/logs/archive", s.handlers.HandleArchiveLogsNow)
 	s.router.POST("/api/v1/logs/archives/cleanup", s.handlers.HandleCleanupArchives)
 
-	// Internal endpoints (cluster node-to-node communication)
-	s.router.POST("/api/v1/internal/log", s.handlers.HandleInternalLog)
-
 	// Cluster management endpoints
 	s.router.GET("/api/v1/cluster/status", s.handlers.HandleClusterStatus)
 	s.router.GET("/api/v1/cluster/health", s.handlers.HandleClusterHealth)
@@ -173,9 +169,7 @@ func (s *Server) setupMiddleware() {
 		"/api/v1/auth/logout",
 		"/api/v1/config/public",
 		"/api/v1/cluster/health",
-		"/api/v1/cluster/ready",
-		"/api/v1/internal/", // Internal cluster communication (authenticated via shared secret)
-	}))
+		"/api/v1/cluster/ready"}))
 
 	// Admin-only endpoints
 	if len(s.config.AdminDNs) > 0 {
@@ -309,9 +303,9 @@ func (s *Server) SetConfigManager(m *config.ConfigManager) {
 	s.handlers.SetConfigManager(m)
 }
 
-// SetClusterBackend sets the cluster backend for cluster-related endpoints.
-func (s *Server) SetClusterBackend(cb *raft.ClusterBackend) {
-	s.handlers.SetClusterBackend(cb)
+// SetClusterStatus sets the source of the cluster endpoints.
+func (s *Server) SetClusterStatus(status func() replica.Status) {
+	s.handlers.SetClusterStatus(status)
 }
 
 // SetLogger sets the logger for log-related endpoints.

@@ -30,8 +30,6 @@ func asRoot(r *http.Request) *http.Request {
 func newBulkTestHandlers(t *testing.T) *Handlers {
 	t.Helper()
 	h := newCookieTestHandlers(t)
-	addTestEntry(t, h, "dc=example,dc=com", map[string][]string{"objectclass": {"domain"}, "dc": {"example"}})
-	addTestEntry(t, h, "ou=users,dc=example,dc=com", map[string][]string{"objectclass": {"organizationalUnit"}, "ou": {"users"}})
 	addTestEntry(t, h, bulkTestDN, map[string][]string{
 		"objectclass": {"inetOrgPerson"}, "uid": {"alice"}, "cn": {"Alice"}, "sn": {"Smith"},
 	})

@@ -10,8 +10,11 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 const (
@@ -23,25 +26,25 @@ const (
 func newCookieTestHandlers(t *testing.T) *Handlers {
 	t.Helper()
 
-	eng, err := engine.Open(t.TempDir(), storage.DefaultEngineOptions())
-	if err != nil {
-		t.Fatalf("open engine: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := eng.Close(); err != nil {
-			t.Errorf("close engine: %v", err)
-		}
-	})
+	dir := t.TempDir()
+	eng := testutil.Must(engine.Open(dir, storage.DefaultEngineOptions()))(t)
+	t.Cleanup(func() { testutil.Close(t, eng) })
+	feed := backend.NewChangeFeed()
+	store := testutil.Must(replica.OpenSingle(eng, feed, dir, logging.NewNop()))(t)
+	t.Cleanup(func() { testutil.Close(t, store) })
 
-	be := backend.NewBackend(eng, &config.Config{
+	be := backend.NewBackend(store, feed, &config.Config{
 		Directory: config.DirectoryConfig{
 			BaseDN:       "dc=example,dc=com",
 			RootDN:       cookieTestRootDN,
 			RootPassword: "{CLEARTEXT}" + cookieTestRootPW,
 		},
 	})
+	t.Cleanup(be.Close)
+	testutil.NoError(t, be.CreateBaseEntries("dc=example,dc=com"))
 	auth := NewAuthenticator(be, "cookie-test-jwt-secret-of-sufficient-length", time.Hour)
-	h := NewHandlers(be, auth, "")
+	h := NewHandlers(be, auth)
+	h.SetClusterStatus(store.Status)
 	t.Cleanup(h.StopAudit)
 	return h
 }

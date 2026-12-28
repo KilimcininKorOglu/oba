@@ -6,7 +6,6 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -19,13 +18,12 @@ func TestSearchKeepsScopeWithFilter(t *testing.T) {
 		users = "ou=users,dc=example,dc=com"
 		alice = "uid=alice,ou=users,dc=example,dc=com"
 	)
-	db := testutil.Must(engine.Open(t.TempDir(), storage.DefaultEngineOptions()))(t)
-	defer testutil.Close(t, db)
-	b := NewBackend(db, nil)
+	s := newEmptyStore(t)
+	b := s.backend(nil)
 	for _, dn := range []string{base, users, alice} {
-		entry := NewEntry(dn)
-		entry.SetAttribute("objectclass", "top")
-		testutil.NoError(t, b.Add(entry))
+		entry := storage.NewEntry(dn)
+		entry.SetStringAttribute("objectclass", "top")
+		s.put(entry)
 	}
 
 	tests := []struct {

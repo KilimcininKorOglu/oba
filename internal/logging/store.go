@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"os"
 	"sort"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -20,12 +17,10 @@ const (
 	// logsDN is the parent of every log entry.
 	logsDN = "ou=logs"
 
-	// maxPendingEntries limits the startup buffer of the cluster mode.
-	maxPendingEntries = 1000
+	// minTrimBatch is how many entries above the limit a server collects before
+	// it moves them, so that an archive file does not hold a single line.
+	minTrimBatch = 100
 )
-
-// errStoreClosed is returned for operations on a closed log store.
-var errStoreClosed = errors.New("log store is closed")
 
 // LogEntry represents a single log entry stored in the database.
 type LogEntry struct {
@@ -41,51 +36,12 @@ type LogEntry struct {
 
 // LogStore provides persistent storage for log entries using ObaDB.
 type LogStore struct {
-	mu            sync.RWMutex
-	db            *engine.ObaDB
-	clusterWriter ClusterWriter
-	archive       *LogArchive
-	nextID        uint64
-	maxEntries    int
-	stored        int // entries in the database of a standalone server
-
-	// Buffer for entries written before cluster writer is set
-	pendingEntries []*storage.Entry
-	clusterMode    bool // Flag to indicate cluster mode is enabled
-
-	// Retry buffer for entries the leader did not accept yet.
-	// retryMu is never held together with mu.
-	retryBuffer  []*storage.Entry
-	retryMu      sync.Mutex
-	retryRunning bool
-
-	idMu   sync.Mutex // guards idTerm; taken before mu
-	idTerm uint64     // the term as the leader for which nextID is current
-
-	dropMu   sync.Mutex    // held while entries move to the archive; taken before mu
-	dropped  atomic.Uint64 // the ID of the last dropped entry of a cluster node
-	newest   atomic.Uint64 // the ID of the last stored entry of a cluster node
-	trimming atomic.Bool   // a background job removes old entries
-}
-
-// ClusterWriter interface for cluster-aware write operations.
-type ClusterWriter interface {
-	PutLog(entry *storage.Entry) error
-	// DeleteLogs deletes the entries up to an ID on all nodes, DropLogs only on
-	// this node.
-	DeleteLogs(upTo uint64) error
-	DropLogs(upTo uint64) error
-	IsLeader() bool
-	LeaderAddr() string
-	NodeID() uint64
-	Term() uint64
-
-	// LeaderReady tells if this node leads and has applied all earlier entries.
-	LeaderReady() bool
-
-	// ForwardLog sends an entry to the leader. It returns false without an error
-	// when a later try can succeed.
-	ForwardLog(data []byte) (bool, error)
+	mu         sync.RWMutex
+	db         *engine.ObaDB
+	archive    *LogArchive
+	nextID     uint64
+	maxEntries int
+	stored     int // entries in the database
 }
 
 // LogStoreConfig holds configuration for the log store.
@@ -149,21 +105,12 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	return store, nil
 }
 
-// loadNextID continues after the highest ID that was ever stored. It never lowers
-// nextID. It also counts the entries.
+// loadNextID continues after the highest stored ID and counts the entries.
 func (s *LogStore) loadNextID() error {
-	maxID, err := Dropped(s.db)
-	if err != nil {
-		return err
-	}
-	s.dropped.Store(maxID)
-	s.stored = 0
-	err = s.forEachEntry(func(_ string, entry LogEntry) {
-		maxID = max(maxID, entry.ID)
+	return s.forEachEntry(func(_ string, entry LogEntry) {
+		s.nextID = max(s.nextID, entry.ID+1)
 		s.stored++
 	})
-	s.nextID = max(s.nextID, maxID+1)
-	return err
 }
 
 // forEachEntry calls fn for every stored log entry. The caller holds s.mu and
@@ -190,14 +137,14 @@ func (s *LogStore) forEachEntry(fn func(dn string, entry LogEntry)) error {
 
 // Write adds a new log entry to the store.
 func (s *LogStore) Write(level, msg, source, user, requestID string, fields map[string]any) error {
-	// Raft's own logs go to stdout only. Storing them would never end:
-	// Raft log -> Write -> Propose -> Raft log. This check stays before the
-	// lock, because Raft may log while another Write holds it.
-	if source == "raft" {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.db == nil {
 		return nil
 	}
-
 	entry := LogEntry{
+		ID:        s.nextID,
 		Timestamp: time.Now().UTC(),
 		Level:     level,
 		Message:   msg,
@@ -207,78 +154,34 @@ func (s *LogStore) Write(level, msg, source, user, requestID string, fields map[
 		Fields:    fields,
 	}
 
-	cw, stored, err := s.accept(entry)
-	if cw == nil {
-		return err
-	}
-	// The lock is free here: the calls below wait for the network.
-	return s.writeCluster(cw, stored)
-}
-
-// accept prepares an entry for the cluster writer. Its ID comes later from the
-// leader. Without a cluster writer accept stores or buffers the entry and returns
-// a nil writer.
-func (s *LogStore) accept(entry LogEntry) (ClusterWriter, *storage.Entry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.db == nil {
-		return nil, nil, nil
-	}
-
-	if s.clusterWriter != nil {
-		entry.Fields = withNodeID(entry.Fields, s.clusterWriter.NodeID())
-		return s.clusterWriter, logEntryToEntry(entry), nil
-	}
-
-	// Cluster mode is enabled but cluster writer is not ready yet.
-	// Buffer startup logs so they can be flushed via Raft after writer is set.
-	if s.clusterMode {
-		if len(s.pendingEntries) < maxPendingEntries {
-			s.pendingEntries = append(s.pendingEntries, logEntryToEntry(entry))
-		}
-		return nil, nil, nil
-	}
-
-	entry.ID = s.nextID
 	s.nextID++
-	return nil, nil, s.writeLocal(logEntryToEntry(entry))
-}
-
-// withNodeID returns fields with nodeId set. A nodeId that is already present
-// stays, because a forwarded entry names the node it comes from.
-func withNodeID(fields map[string]any, nodeID uint64) map[string]any {
-	if _, exists := fields["nodeId"]; exists {
-		return fields
-	}
-	result := map[string]any{"nodeId": nodeID}
-	maps.Copy(result, fields)
-	return result
-}
-
-// writeLocal writes an entry directly to local database (no Raft).
-// The caller holds s.mu.
-func (s *LogStore) writeLocal(entry *storage.Entry) error {
 	err := storage.Update(s.db, func(tx any) error {
-		if _, err := s.db.Get(tx, logsDN); err != nil {
-			if err := s.db.Put(tx, newLogsParent()); err != nil {
-				return err
-			}
+		_, err := s.db.Get(tx, logsDN)
+		if errors.Is(err, engine.ErrEntryNotFound) {
+			err = s.db.Put(tx, newLogsParent())
 		}
-		return s.db.Put(tx, entry)
+		if err != nil {
+			return err
+		}
+		return s.db.Put(tx, logEntryToEntry(entry))
 	})
 	if err != nil {
 		return err
 	}
 	s.stored++
-	if uint64(s.stored) < s.trimAt() { // #nosec G115 -- a count is not negative
+	if s.stored < s.trimAt() {
 		return nil
 	}
 	return s.trimOldEntries()
 }
 
+// trimAt returns the number of entries at which those above the limit go to the
+// archive: the limit and one batch.
+func (s *LogStore) trimAt() int {
+	return s.maxEntries + max(s.maxEntries/10, min(s.maxEntries, minTrimBatch))
+}
+
 // trimOldEntries archives and removes the oldest entries above maxEntries.
-// It is for the standalone mode; EntryStored does it in a cluster.
 // The caller holds s.mu.
 func (s *LogStore) trimOldEntries() error {
 	type storedEntry struct {
@@ -335,18 +238,8 @@ func (s *LogStore) deleteLocal(dns []string) error {
 	return err
 }
 
-// writer returns the cluster writer, or nil in standalone mode.
-func (s *LogStore) writer() ClusterWriter {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.clusterWriter
-}
-
 // Clear removes all log entries.
 func (s *LogStore) Clear() error {
-	if cw := s.writer(); cw != nil {
-		return s.takeAll(cw, func([]LogEntry) error { return nil })
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -371,16 +264,6 @@ func (s *LogStore) ArchiveNow() (*ArchiveFile, error) {
 	if s.archive == nil {
 		return nil, fmt.Errorf("archiving not enabled")
 	}
-	if cw := s.writer(); cw != nil {
-		var file *ArchiveFile
-		err := s.takeAll(cw, func(entries []LogEntry) error {
-			var err error
-			file, err = s.archive.Archive(entries)
-			return err
-		})
-		return file, err
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -407,8 +290,6 @@ func (s *LogStore) ArchiveNow() (*ArchiveFile, error) {
 
 // Close closes the log store and releases resources.
 func (s *LogStore) Close() error {
-	s.dropMu.Lock() // A running archive job ends first.
-	defer s.dropMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -418,13 +299,6 @@ func (s *LogStore) Close() error {
 		return err
 	}
 	return nil
-}
-
-// Engine returns the underlying storage engine for cluster replication.
-func (s *LogStore) Engine() storage.StorageEngine {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.db
 }
 
 // ListArchives returns all archive files.
@@ -449,14 +323,6 @@ func (s *LogStore) CleanupOldArchives() (int, error) {
 		return 0, nil
 	}
 	return s.archive.CleanupOldArchives()
-}
-
-// reportError reports a failure of a background job. The job has no caller to
-// return the error to, and the log store cannot log its own failure.
-func reportError(action string, err error) {
-	if _, werr := fmt.Fprintf(os.Stderr, "log store: %s: %v\n", action, err); werr != nil {
-		return // stderr itself is broken; no channel is left
-	}
 }
 
 // newLogsParent builds the parent entry of all log entries.

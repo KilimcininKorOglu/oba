@@ -139,7 +139,7 @@ func TestGetBackupInfo(t *testing.T) {
 // CleanDataDir deletes the database files and keeps every other file.
 func TestCleanDataDir(t *testing.T) {
 	dir := writeTestFiles(t, t.TempDir(), map[string]string{
-		"data.oba": "test", "index.oba": "test", "wal.oba": "test", "other.txt": "keep",
+		"data.oba": "test", "index.oba": "test", "wal.oba": "test", "consensus.log": "test", "other.txt": "keep",
 	})
 
 	testutil.NoError(t, NewRestoreManager(dir).CleanDataDir())

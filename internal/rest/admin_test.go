@@ -51,7 +51,7 @@ func newAdminTest(t *testing.T) *adminTest {
 
 	cfg := config.DefaultConfig()
 	cfg.Directory.BaseDN, cfg.Directory.RootDN = "dc=example,dc=com", cookieTestRootDN
-	cfg.Directory.RootPassword, cfg.REST.JWTSecret, cfg.REST.InternalSecret = adminTestSecret, adminTestSecret, adminTestSecret
+	cfg.Directory.RootPassword, cfg.REST.JWTSecret = adminTestSecret, adminTestSecret
 	a.write(a.configFile, cfg.YAML())
 	s.SetConfigManager(config.NewConfigManager(cfg, a.configFile))
 	a.root, a.alice = requestsOf(t, s, cookieTestRootDN), requestsOf(t, s, bulkTestDN)
@@ -267,12 +267,12 @@ func TestRuleChangeKeepsUnloadedFileEdit(t *testing.T) {
 	testutil.Equal(t, "active rules", a.get("/api/v1/acl/rules")["count"], any(1.0))
 }
 
-// Rules of the config file have no file of their own, so the answer says that
-// the change ends with the server.
-func TestRuleChangeWithoutFileIsNotSaved(t *testing.T) {
+// Rules of the config file have no file of their own. The database keeps the
+// change, so no file is behind.
+func TestRuleChangeWithoutFileIsSaved(t *testing.T) {
 	a := newAdminTest(t)
 	a.SetACLManager(testutil.Must(acl.NewManager(&acl.ManagerConfig{EmbeddedConfig: acl.NewConfig()}))(t))
-	testutil.Equal(t, "saved", a.saved(http.MethodPost, "/api/v1/acl/rules", validRuleBody), false)
+	testutil.Equal(t, "saved", a.saved(http.MethodPost, "/api/v1/acl/rules", validRuleBody), true)
 	testutil.Equal(t, "active rules", a.get("/api/v1/acl/rules")["count"], any(1.0))
 }
 

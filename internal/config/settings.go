@@ -165,34 +165,29 @@ func (c *Config) withChanges(older, newer *Config) (*Config, error) {
 	return changed, nil
 }
 
-// settingNames returns data with the section before each key, which is the form
-// of withSnapshot. It leaves out keys that withSettings ignores.
-func settingNames(section string, data map[string]string) map[string]string {
-	section = strings.ToLower(section)
-	named := make(map[string]string, len(data))
-	for key, value := range data {
-		if _, ok := sectionSettings[section][key]; ok {
-			named[section+"."+key] = value
-		}
-	}
-	return named
-}
-
-// withSnapshot returns a copy of c with the named values set.
-func (c *Config) withSnapshot(data map[string]string) (*Config, error) {
-	changed := copyConfig(c)
+// settingsByName holds the settings under the section and the key, such as
+// "rest.rateLimit".
+var settingsByName = func() map[string]setting {
+	byName := make(map[string]setting)
 	for section, settings := range sectionSettings {
 		for key, s := range settings {
-			value, ok := data[section+"."+key]
-			if !ok {
-				continue
-			}
-			if err := s.set(changed, value); err != nil {
-				return nil, fmt.Errorf("%s.%s: %w", section, key, err)
-			}
+			byName[section+"."+key] = s
 		}
 	}
-	return changed, nil
+	return byName
+}()
+
+// settingNames returns the names of the settings in data. It leaves out keys that
+// withSettings ignores.
+func settingNames(section string, data map[string]string) []string {
+	var names []string
+	for key := range data {
+		name := strings.ToLower(section) + "." + key
+		if _, known := settingsByName[name]; known {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // ToStringMap converts the values of a JSON object to text for Raft. It refuses

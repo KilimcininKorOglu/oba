@@ -84,11 +84,6 @@ func (o QueryOptions) newestFirst(entries []LogEntry) []LogEntry {
 // Query searches log entries with the given filters.
 // It returns the requested page and the total number of matches.
 func (s *LogStore) Query(opts QueryOptions) ([]LogEntry, int, error) {
-	if opts.IncludeArchive {
-		// An entry on its way to the archive is in both places for a moment.
-		s.dropMu.Lock()
-		defer s.dropMu.Unlock()
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -124,31 +119,14 @@ type LogStoreStats struct {
 	ByLevel      map[string]int
 	OldestEntry  time.Time
 	NewestEntry  time.Time
-	PendingCount int
-	RetryCount   int
-	RetryRunning bool
-	ClusterMode  bool
-	WriterReady  bool
 }
 
 // GetStats returns statistics about the log store.
 func (s *LogStore) GetStats() (LogStoreStats, error) {
-	s.retryMu.Lock()
-	retryCount, retryRunning := len(s.retryBuffer), s.retryRunning
-	s.retryMu.Unlock()
-
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	stats := LogStoreStats{
-		MaxEntries:   s.maxEntries,
-		ByLevel:      make(map[string]int),
-		PendingCount: len(s.pendingEntries),
-		RetryCount:   retryCount,
-		RetryRunning: retryRunning,
-		ClusterMode:  s.clusterMode,
-		WriterReady:  s.clusterWriter != nil,
-	}
+	stats := LogStoreStats{MaxEntries: s.maxEntries, ByLevel: make(map[string]int)}
 	if s.db == nil {
 		return stats, nil
 	}

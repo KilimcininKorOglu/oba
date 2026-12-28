@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/value"
 )
 
 const persistFile = `# The directory of the test.
@@ -103,7 +104,7 @@ func TestHostileValueStaysOutOfTheFile(t *testing.T) {
 	}
 }
 
-// The caller must learn that a change is active but lost at the next start.
+// The caller must learn that the file does not show an active change.
 func TestUnsavedChangeIsReported(t *testing.T) {
 	broken := strings.Replace(persistFile, `level: "info"`, `level: "loud"`, 1)
 	for name, damage := range map[string]func(path string) error{
@@ -139,25 +140,86 @@ func TestAPIChangeKeepsUnseenEdit(t *testing.T) {
 	}
 }
 
-// An edit of one line must not undo what the cluster has set.
-func TestFileEditKeepsReplicatedSettings(t *testing.T) {
-	manager, path := newFileManager(t, persistFile)
-	testutil.NoError(t, manager.ApplyFromRaft("rest", map[string]string{"rateLimit": "77"}))
-	edited := strings.Replace(persistFile, `level: "info"`, `level: "warn"`, 1)
-	testutil.NoError(t, os.WriteFile(path, []byte(edited), 0o600))
-	testutil.NoError(t, manager.ReloadEdits())
-	testutil.Equal(t, "log level", manager.GetConfig().Logging.Level, "warn")
-	testutil.Equal(t, "rate limit", manager.GetConfig().REST.RateLimit, 77)
+// startWith returns the manager of a server that starts with the config file.
+func startWith(t *testing.T, path string, store value.Store) *ConfigManager {
+	t.Helper()
+	manager := NewConfigManager(testutil.Must(loadValidConfig(path))(t), path)
+	testutil.NoError(t, manager.Attach(store))
+	return manager
+}
 
-	testutil.NoError(t, manager.Reload())
-	testutil.Equal(t, "rate limit after a full reload", manager.GetConfig().REST.RateLimit, 200)
+func writeConfig(t *testing.T, path, content string) {
+	t.Helper()
+	testutil.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// docs/cluster-design.md: after the first change through the API every start uses
+// the stored value. A single server takes an edit of its file as a change, also
+// one from the time when it did not run.
+func TestStoredSettingsSurviveRestart(t *testing.T) {
+	limit := func(value string) string {
+		return strings.Replace(persistFile, "rateLimit: 200", "rateLimit: "+value, 1)
+	}
+	for name, tt := range map[string]struct {
+		lostFile string // The file has this content after the change.
+		want     int
+	}{
+		"saved file":            {want: 77},
+		"file without the save": {lostFile: "other setting", want: 77},
+		"edit while stopped":    {lostFile: limit("300"), want: 300},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &value.Memory{}
+			_, path := newFileManager(t, persistFile)
+			manager := startWith(t, path, store)
+			if tt.lostFile == "other setting" {
+				// The server cannot save, because the file is gone for a moment.
+				testutil.NoError(t, os.Remove(path))
+				tt.lostFile = strings.Replace(persistFile, `level: "info"`, `level: "warn"`, 1)
+			}
+			if err := manager.UpdateSection("rest", map[string]any{"rateLimit": 77.0}); err != nil && !errors.Is(err, ErrNotSaved) {
+				t.Fatalf("UpdateSection: %v", err)
+			}
+			if tt.lostFile != "" {
+				writeConfig(t, path, tt.lostFile)
+			}
+			for range 2 {
+				testutil.Equal(t, "rate limit after a restart", startWith(t, path, store).GetConfig().REST.RateLimit, tt.want)
+			}
+		})
+	}
+}
+
+// The files of a cluster can differ, so an edit has no effect on a setting that
+// the cluster stored. The other settings still come from the file.
+func TestFileEditKeepsStoredSettingsOfCluster(t *testing.T) {
+	store := clusterStore{&value.Memory{}}
+	_, path := newFileManager(t, persistFile)
+	manager := startWith(t, path, store)
+	testutil.NoError(t, manager.UpdateSection("rest", map[string]any{"rateLimit": 77.0}))
+	testutil.Equal(t, "file", readFile(t, path), persistFile)
+
+	edited := strings.Replace(persistFile, `level: "info"`, `level: "warn"`, 1)
+	writeConfig(t, path, strings.Replace(edited, "rateLimit: 200", "rateLimit: 300", 1))
+	for name, reload := range map[string]func() error{"edit": manager.ReloadEdits, "full reload": manager.Reload} {
+		testutil.NoError(t, reload())
+		testutil.Equal(t, "log level after the "+name, manager.GetConfig().Logging.Level, "warn")
+		testutil.Equal(t, "rate limit after the "+name, manager.GetConfig().REST.RateLimit, 77)
+	}
+
+	// The old file must not win only because the other servers are gone.
+	alone := startWith(t, path, store.Memory)
+	testutil.Equal(t, "rate limit of the last server", alone.GetConfig().REST.RateLimit, 77)
+	testutil.NoError(t, alone.Reload())
+	testutil.Equal(t, "rate limit after its full reload", alone.GetConfig().REST.RateLimit, 300)
 }
 
 // A save must not put a value of the environment into the file.
 func TestSaveKeepsSecretReference(t *testing.T) {
 	t.Setenv("OBA_TEST_SECRET", "a-secret-from-the-environment")
-	manager, path := newFileManager(t, persistFile)
-	testutil.NoError(t, manager.ApplyFromRaft("logging", map[string]string{"level": "warn"}))
+	_, path := newFileManager(t, persistFile)
+	manager := startWith(t, path, clusterStore{&value.Memory{}})
+	testutil.NoError(t, manager.UpdateSection("logging", map[string]any{"level": "warn"}))
 	testutil.NoError(t, manager.SaveToFile())
 	testutil.Equal(t, "file", readFile(t, path), strings.Replace(persistFile, `level: "info"`, `level: "warn"`, 1))
 }

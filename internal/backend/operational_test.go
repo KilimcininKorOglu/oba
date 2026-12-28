@@ -357,8 +357,8 @@ func TestUUIDUniqueness(t *testing.T) {
 
 // TestAddWithBindDNSetsOperationalAttrs tests that AddWithBindDN sets operational attributes.
 func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := NewEntry("uid=test,ou=users,dc=example,dc=com")
 	entry.SetAttribute("objectClass", "inetOrgPerson")
@@ -371,7 +371,7 @@ func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
 	testutil.NoError(t, backend.AddWithBindDN(entry, bindDN))
 
 	// Retrieve the entry from storage
-	storedEntry, ok := engine.entries["uid=test,ou=users,dc=example,dc=com"]
+	storedEntry, ok := engine.get("uid=test,ou=users,dc=example,dc=com")
 	if !ok {
 		t.Fatal("Entry not found in storage")
 	}
@@ -395,8 +395,8 @@ func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
 
 // TestModifyWithBindDNSetsOperationalAttrs tests that ModifyWithBindDN sets operational attributes.
 func TestModifyWithBindDNSetsOperationalAttrs(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// First add an entry
 	entry := NewEntry("uid=test,ou=users,dc=example,dc=com")
@@ -412,7 +412,10 @@ func TestModifyWithBindDNSetsOperationalAttrs(t *testing.T) {
 	}
 
 	// Get original values
-	storedEntry, _ := engine.entries["uid=test,ou=users,dc=example,dc=com"]
+	storedEntry, ok := engine.get("uid=test,ou=users,dc=example,dc=com")
+	if !ok {
+		t.Fatal("the added entry is not stored")
+	}
 	originalCreateTimestamp := string(storedEntry.GetAttribute("createtimestamp")[0])
 	originalCreatorsName := string(storedEntry.GetAttribute("creatorsname")[0])
 	originalEntryUUID := string(storedEntry.GetAttribute("entryuuid")[0])
@@ -432,7 +435,10 @@ func TestModifyWithBindDNSetsOperationalAttrs(t *testing.T) {
 	}
 
 	// Retrieve the modified entry
-	modifiedEntry, _ := engine.entries["uid=test,ou=users,dc=example,dc=com"]
+	modifiedEntry, ok := engine.get("uid=test,ou=users,dc=example,dc=com")
+	if !ok {
+		t.Fatal("the modified entry is not stored")
+	}
 
 	// Check createTimestamp is unchanged
 	createTimestamp := string(modifiedEntry.GetAttribute("createtimestamp")[0])

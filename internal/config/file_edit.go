@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -11,9 +10,9 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
-// ErrNotSaved reports a change that is active but not in the config file, so
-// the next start of the server loses it.
-var ErrNotSaved = errors.New("the change is active but not saved to the config file")
+// ErrNotSaved reports a change that is active and stored, but not in the config
+// file.
+var ErrNotSaved = errors.New("the change is active, but the config file does not show it")
 
 var errValueNotStorable = errors.New("the config file cannot hold the value")
 
@@ -128,12 +127,4 @@ func contentLen(lines []string) int {
 func isContent(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	return trimmed != "" && !strings.HasPrefix(trimmed, "#")
-}
-
-// notSaved marks err as a failure to save an active change.
-func notSaved(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("%w: %w", ErrNotSaved, err)
 }

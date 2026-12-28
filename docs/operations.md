@@ -45,6 +45,8 @@ oba version
 
 ## User Management
 
+`oba user` works on the data directory of a stopped server. The rules of the server hold for it too: the parent entry must exist, and a user must be below `ou=users`. The first start of the server creates the base entries. The command refuses to change the data of a cluster member. Use LDAP or the REST API there.
+
 ### Adding Users
 
 ```bash

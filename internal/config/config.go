@@ -142,14 +142,13 @@ type ACLRuleConfig struct {
 
 // RESTConfig holds REST API configuration.
 type RESTConfig struct {
-	Enabled        bool          `yaml:"enabled"`
-	Address        string        `yaml:"address"`
-	TLSAddress     string        `yaml:"tlsAddress"`
-	JWTSecret      string        `yaml:"jwtSecret"`
-	InternalSecret string        `yaml:"internalSecret"`
-	TokenTTL       time.Duration `yaml:"tokenTTL"`
-	RateLimit      int           `yaml:"rateLimit"`
-	CORSOrigins    []string      `yaml:"corsOrigins"`
+	Enabled     bool          `yaml:"enabled"`
+	Address     string        `yaml:"address"`
+	TLSAddress  string        `yaml:"tlsAddress"`
+	JWTSecret   string        `yaml:"jwtSecret"`
+	TokenTTL    time.Duration `yaml:"tokenTTL"`
+	RateLimit   int           `yaml:"rateLimit"`
+	CORSOrigins []string      `yaml:"corsOrigins"`
 }
 
 // ClusterConfig holds Raft cluster configuration.

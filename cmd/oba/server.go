@@ -18,7 +18,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -34,13 +34,14 @@ var (
 // LDAPServer represents the LDAP server instance.
 type LDAPServer struct {
 	config                  *config.Config
-	configFile              string
 	configManager           *config.ConfigManager
 	logger                  logging.Logger
 	handler                 *server.Handler
 	backend                 *backend.ObaBackend
 	engine                  storage.StorageEngine
-	clusterBackend          *raft.ClusterBackend
+	store                   *replica.Store // the only writer of engine
+	feed                    *backend.ChangeFeed
+	changed                 chan struct{} // wakes followValues
 	listener                net.Listener
 	tlsListener             net.Listener
 	tlsConfig               *tls.Config
@@ -54,6 +55,7 @@ type LDAPServer struct {
 	running                 bool
 	mu                      sync.Mutex
 	wg                      sync.WaitGroup
+	workers                 sync.WaitGroup // run until Stop, so Start does not wait for them
 	ctx                     context.Context
 	cancel                  context.CancelFunc
 
@@ -85,17 +87,9 @@ func (s *LDAPServer) Start() error {
 	return nil
 }
 
-// startServices starts the cluster, the listeners, the REST server and the ACL
-// file watcher.
+// startServices starts the listeners, the REST server and the file watchers.
 func (s *LDAPServer) startServices() error {
-	if s.clusterBackend != nil {
-		if err := s.clusterBackend.Start(); err != nil {
-			return fmt.Errorf("failed to start cluster backend: %w", err)
-		}
-		s.logger.WithSource("system").Info("cluster backend started",
-			"nodeID", s.config.Cluster.NodeID,
-			"raftAddr", s.config.Cluster.RaftAddr)
-	}
+	s.workers.Go(s.followValues)
 
 	if err := s.startListeners(); err != nil {
 		return fmt.Errorf("%w: %w", ErrListenerFailed, err)
@@ -110,9 +104,11 @@ func (s *LDAPServer) startServices() error {
 	if s.aclWatcher != nil {
 		s.aclWatcher.Start()
 	}
-	if s.clusterBackend == nil { // The leader does it in a cluster.
-		s.wg.Go(s.hashStoredPasswords)
+	if s.configWatcher != nil {
+		s.configWatcher.Start()
+		s.logger.WithSource("system").Info("config file watcher started", "file", s.configManager.GetConfigFile())
 	}
+	s.wg.Go(s.hashStoredPasswords)
 	return nil
 }
 
@@ -190,13 +186,14 @@ func (s *LDAPServer) Stop(ctx context.Context) error {
 	// Cancel the server context
 	s.cancel()
 
-	if s.clusterBackend != nil {
-		s.clusterBackend.Stop()
-		s.logger.WithSource("system").Info("cluster backend stopped")
-	}
+	// A watcher or a worker must not use the database after it is closed.
 	if s.aclWatcher != nil {
 		s.aclWatcher.Stop()
 	}
+	if s.configWatcher != nil {
+		s.configWatcher.Stop()
+	}
+	s.workers.Wait()
 
 	var errs []error
 	if s.restServer != nil {
@@ -229,10 +226,18 @@ func (s *LDAPServer) waitForConnections(ctx context.Context) error {
 	}
 }
 
-// closeStores closes the log store and then the storage engine. The log store
-// comes first, because it has pending writes.
+// closeStores closes the backend, the replicated log, the log store and then the
+// storage engine. Each one uses only what comes after it.
 func (s *LDAPServer) closeStores() error {
 	var errs []error
+	if s.backend != nil {
+		s.backend.Close()
+	}
+	if s.store != nil {
+		if err := s.store.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close the replicated log: %w", err))
+		}
+	}
 	if err := s.logger.CloseStore(); err != nil {
 		errs = append(errs, fmt.Errorf("close log store: %w", err))
 	}

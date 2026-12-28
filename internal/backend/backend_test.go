@@ -11,164 +11,9 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// mockStorageEngine is a mock implementation of storage.StorageEngine for testing.
-type mockStorageEngine struct {
-	entries map[string]*storage.Entry
-	txID    uint64
-}
-
-func newMockStorageEngine() *mockStorageEngine {
-	return &mockStorageEngine{
-		entries: make(map[string]*storage.Entry),
-	}
-}
-
-func (m *mockStorageEngine) Begin() (any, error) {
-	m.txID++
-	return m.txID, nil
-}
-
-func (m *mockStorageEngine) Commit(tx any) error {
-	return nil
-}
-
-func (m *mockStorageEngine) Rollback(tx any) error {
-	return nil
-}
-
-func (m *mockStorageEngine) Get(tx any, dn string) (*storage.Entry, error) {
-	entry, ok := m.entries[dn]
-	if !ok {
-		return nil, errors.New("entry not found")
-	}
-	return entry.Clone(), nil
-}
-
-func (m *mockStorageEngine) Put(tx any, entry *storage.Entry) error {
-	m.entries[entry.DN] = entry.Clone()
-	return nil
-}
-
-func (m *mockStorageEngine) Delete(tx any, dn string) error {
-	if _, ok := m.entries[dn]; !ok {
-		return errors.New("entry not found")
-	}
-	delete(m.entries, dn)
-	return nil
-}
-
-func (m *mockStorageEngine) HasChildren(tx any, dn string) (bool, error) {
-	// Check if any entry has this DN as a parent
-	for entryDN := range m.entries {
-		if entryDN != dn && len(entryDN) > len(dn) {
-			// Check if entryDN ends with ","+dn (is a child)
-			suffix := "," + dn
-			if len(entryDN) > len(suffix) && entryDN[len(entryDN)-len(suffix):] == suffix {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-func (m *mockStorageEngine) SearchByDN(tx any, baseDN string, scope storage.Scope) storage.Iterator {
-	var results []*storage.Entry
-	for dn, entry := range m.entries {
-		if matchesDNScope(dn, baseDN, scope) {
-			results = append(results, entry.Clone())
-		}
-	}
-	return &mockIterator{entries: results, index: -1}
-}
-
-func (m *mockStorageEngine) SearchByFilter(tx any, baseDN string, f any) storage.Iterator {
-	var results []*storage.Entry
-	matcher, _ := f.(storage.FilterMatcher)
-	for dn, entry := range m.entries {
-		if matchesDNScope(dn, baseDN, storage.ScopeSubtree) {
-			if matcher == nil || matcher.Match(entry) {
-				results = append(results, entry.Clone())
-			}
-		}
-	}
-	return &mockIterator{entries: results, index: -1}
-}
-
-func (m *mockStorageEngine) CreateIndex(attribute string, indexType storage.IndexType) error {
-	return nil
-}
-
-func (m *mockStorageEngine) DropIndex(attribute string) error {
-	return nil
-}
-
-func (m *mockStorageEngine) Checkpoint() error {
-	return nil
-}
-
-func (m *mockStorageEngine) Compact() error {
-	return nil
-}
-
-func (m *mockStorageEngine) ClearIndexes() error {
-	return nil
-}
-
-func (m *mockStorageEngine) Stats() *storage.EngineStats {
-	return &storage.EngineStats{
-		EntryCount: uint64(len(m.entries)),
-	}
-}
-
-func (m *mockStorageEngine) Close() error {
-	return nil
-}
-
-// matchesDNScope checks if a DN matches the base DN with the given scope.
-func matchesDNScope(dn, baseDN string, scope storage.Scope) bool {
-	if baseDN == "" {
-		return true
-	}
-	switch scope {
-	case storage.ScopeBase:
-		return dn == baseDN
-	case storage.ScopeOneLevel:
-		// Simplified: check if DN ends with baseDN and has one more component
-		return len(dn) > len(baseDN) && dn[len(dn)-len(baseDN):] == baseDN
-	case storage.ScopeSubtree:
-		return dn == baseDN || (len(dn) > len(baseDN) && dn[len(dn)-len(baseDN)-1:] == ","+baseDN)
-	}
-	return false
-}
-
-// mockIterator is a mock implementation of storage.Iterator.
-type mockIterator struct {
-	entries []*storage.Entry
-	index   int
-	err     error
-}
-
-func (it *mockIterator) Next() bool {
-	it.index++
-	return it.index < len(it.entries)
-}
-
-func (it *mockIterator) Entry() *storage.Entry {
-	if it.index < 0 || it.index >= len(it.entries) {
-		return nil
-	}
-	return it.entries[it.index]
-}
-
-func (it *mockIterator) Error() error {
-	return it.err
-}
-
-func (it *mockIterator) Close() {}
-
 // TestNewBackend tests creating a new backend.
 func TestNewBackend(t *testing.T) {
-	engine := newMockStorageEngine()
+	engine := newTestStore(t)
 	cfg := &config.Config{
 		Directory: config.DirectoryConfig{
 			RootDN:       "cn=admin,dc=example,dc=com",
@@ -176,14 +21,10 @@ func TestNewBackend(t *testing.T) {
 		},
 	}
 
-	backend := NewBackend(engine, cfg)
+	backend := engine.backend(cfg)
 
 	if backend == nil {
 		t.Fatal("expected backend to be created")
-	}
-
-	if backend.engine != engine {
-		t.Error("expected engine to be set")
 	}
 
 	if backend.rootDN != "cn=admin,dc=example,dc=com" {
@@ -193,8 +34,8 @@ func TestNewBackend(t *testing.T) {
 
 // TestNewBackendNilConfig tests creating a backend with nil config.
 func TestNewBackendNilConfig(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	if backend == nil {
 		t.Fatal("expected backend to be created")
@@ -207,8 +48,8 @@ func TestNewBackendNilConfig(t *testing.T) {
 
 // TestBindAnonymous tests anonymous bind.
 func TestBindAnonymous(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	err := backend.Bind("", "")
 	if err != nil {
@@ -218,14 +59,14 @@ func TestBindAnonymous(t *testing.T) {
 
 // TestBindRootDN tests root DN bind.
 func TestBindRootDN(t *testing.T) {
-	engine := newMockStorageEngine()
+	engine := newTestStore(t)
 	cfg := &config.Config{
 		Directory: config.DirectoryConfig{
 			RootDN:       "cn=admin,dc=example,dc=com",
 			RootPassword: "{CLEARTEXT}secret",
 		},
 	}
-	backend := NewBackend(engine, cfg)
+	backend := engine.backend(cfg)
 
 	tests := []struct {
 		name     string
@@ -250,8 +91,8 @@ func TestBindRootDN(t *testing.T) {
 
 // TestBindUserEntry tests binding with a user entry.
 func TestBindUserEntry(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Create a user entry with a password
 	hashedPassword, _ := server.HashPassword("userpassword", server.SchemeSHA256)
@@ -260,7 +101,7 @@ func TestBindUserEntry(t *testing.T) {
 	userEntry.SetStringAttribute("uid", "alice")
 	userEntry.SetStringAttribute("cn", "Alice Smith")
 	userEntry.SetStringAttribute("userpassword", hashedPassword)
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = userEntry
+	engine.put(userEntry)
 
 	tests := []struct {
 		name     string
@@ -285,14 +126,14 @@ func TestBindUserEntry(t *testing.T) {
 
 // TestBindNoPassword tests binding with an entry that has no password.
 func TestBindNoPassword(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Create a user entry without a password
 	userEntry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	userEntry.SetStringAttribute("objectclass", "person")
 	userEntry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = userEntry
+	engine.put(userEntry)
 
 	err := backend.Bind("uid=alice,ou=users,dc=example,dc=com", "anypassword")
 	if !errors.Is(err, ErrInvalidCredentials) {
@@ -302,8 +143,8 @@ func TestBindNoPassword(t *testing.T) {
 
 // TestAdd tests adding entries.
 func TestAdd(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetAttribute("objectclass", "person", "inetOrgPerson")
@@ -316,15 +157,15 @@ func TestAdd(t *testing.T) {
 	}
 
 	// Verify entry was added
-	if _, ok := engine.entries["uid=alice,ou=users,dc=example,dc=com"]; !ok {
+	if _, ok := engine.get("uid=alice,ou=users,dc=example,dc=com"); !ok {
 		t.Error("expected entry to be added to storage")
 	}
 }
 
 // TestAddDuplicate tests adding a duplicate entry.
 func TestAddDuplicate(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add first entry
 	entry := NewEntry("uid=alice,ou=users,dc=example,dc=com")
@@ -345,8 +186,8 @@ func TestAddDuplicate(t *testing.T) {
 
 // TestAddInvalidEntry tests adding invalid entries.
 func TestAddInvalidEntry(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	tests := []struct {
 		name    string
@@ -368,8 +209,8 @@ func TestAddInvalidEntry(t *testing.T) {
 }
 
 func TestAddRejectsUserOutsideUsersOU(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := NewEntry("uid=alice,ou=groups,dc=example,dc=com")
 	entry.SetAttribute("objectclass", "inetOrgPerson", "person")
@@ -383,8 +224,8 @@ func TestAddRejectsUserOutsideUsersOU(t *testing.T) {
 }
 
 func TestAddWithBindDNRejectsUserOutsideUsersOUWithMixedCaseObjectClassKey(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := &Entry{
 		DN: "uid=wrong,ou=groups,dc=example,dc=com",
@@ -404,13 +245,13 @@ func TestAddWithBindDNRejectsUserOutsideUsersOUWithMixedCaseObjectClassKey(t *te
 
 // TestDelete tests deleting entries.
 func TestDelete(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry first
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("objectclass", "person")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	err := backend.Delete("uid=alice,ou=users,dc=example,dc=com")
 	if err != nil {
@@ -418,15 +259,15 @@ func TestDelete(t *testing.T) {
 	}
 
 	// Verify entry was deleted
-	if _, ok := engine.entries["uid=alice,ou=users,dc=example,dc=com"]; ok {
+	if _, ok := engine.get("uid=alice,ou=users,dc=example,dc=com"); ok {
 		t.Error("expected entry to be deleted from storage")
 	}
 }
 
 // TestDeleteNonExistent tests deleting a non-existent entry.
 func TestDeleteNonExistent(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	err := backend.Delete("uid=nonexistent,dc=example,dc=com")
 	if err != ErrEntryNotFound {
@@ -436,8 +277,8 @@ func TestDeleteNonExistent(t *testing.T) {
 
 // TestDeleteInvalidDN tests deleting with invalid DN.
 func TestDeleteInvalidDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	err := backend.Delete("")
 	if err != ErrInvalidDN {
@@ -447,18 +288,18 @@ func TestDeleteInvalidDN(t *testing.T) {
 
 // TestHasChildren tests checking if an entry has children.
 func TestHasChildren(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add parent entry
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("objectclass", "organizationalUnit")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	// Add child entry
 	child := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	child.SetStringAttribute("objectclass", "person")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = child
+	engine.put(child)
 
 	// Parent should have children
 	hasChildren, err := backend.HasChildren("ou=users,dc=example,dc=com")
@@ -481,8 +322,8 @@ func TestHasChildren(t *testing.T) {
 
 // TestHasChildrenInvalidDN tests HasChildren with invalid DN.
 func TestHasChildrenInvalidDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	_, err := backend.HasChildren("")
 	if err != ErrInvalidDN {
@@ -490,87 +331,44 @@ func TestHasChildrenInvalidDN(t *testing.T) {
 	}
 }
 
-// TestDeleteEntry tests the DeleteEntry method with children check.
-func TestDeleteEntry(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
-
-	// Add a leaf entry
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("objectclass", "person")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
-
-	err := backend.DeleteEntry("uid=alice,ou=users,dc=example,dc=com")
-	if err != nil {
-		t.Fatalf("DeleteEntry() error = %v", err)
-	}
-
-	// Verify entry was deleted
-	if _, ok := engine.entries["uid=alice,ou=users,dc=example,dc=com"]; ok {
-		t.Error("expected entry to be deleted from storage")
-	}
-}
-
-// TestDeleteEntryWithChildren tests that DeleteEntry fails for non-leaf entries.
-func TestDeleteEntryWithChildren(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+// TestDeleteWithChildren tests that Delete fails for non-leaf entries.
+func TestDeleteWithChildren(t *testing.T) {
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add parent entry
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("objectclass", "organizationalUnit")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	// Add child entry
 	child := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	child.SetStringAttribute("objectclass", "person")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = child
+	engine.put(child)
 
 	// Try to delete parent - should fail
-	err := backend.DeleteEntry("ou=users,dc=example,dc=com")
+	err := backend.Delete("ou=users,dc=example,dc=com")
 	if err != ErrNotAllowedOnNonLeaf {
 		t.Errorf("expected ErrNotAllowedOnNonLeaf, got %v", err)
 	}
 
 	// Verify parent was not deleted
-	if _, ok := engine.entries["ou=users,dc=example,dc=com"]; !ok {
+	if _, ok := engine.get("ou=users,dc=example,dc=com"); !ok {
 		t.Error("expected parent entry to still exist")
-	}
-}
-
-// TestDeleteEntryNonExistent tests DeleteEntry with non-existent entry.
-func TestDeleteEntryNonExistent(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
-
-	err := backend.DeleteEntry("uid=nonexistent,dc=example,dc=com")
-	if err != ErrEntryNotFound {
-		t.Errorf("expected ErrEntryNotFound, got %v", err)
-	}
-}
-
-// TestDeleteEntryInvalidDN tests DeleteEntry with invalid DN.
-func TestDeleteEntryInvalidDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
-
-	err := backend.DeleteEntry("")
-	if err != ErrInvalidDN {
-		t.Errorf("expected ErrInvalidDN, got %v", err)
 	}
 }
 
 // TestModify tests modifying entries.
 func TestModify(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry first
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("objectclass", "person")
 	entry.SetStringAttribute("cn", "Alice")
 	entry.SetStringAttribute("mail", "alice@example.com")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Modify the entry
 	changes := []Modification{
@@ -585,8 +383,8 @@ func TestModify(t *testing.T) {
 	}
 
 	// Verify modifications
-	modified := engine.entries["uid=alice,ou=users,dc=example,dc=com"]
-	if modified == nil {
+	modified, ok := engine.get("uid=alice,ou=users,dc=example,dc=com")
+	if !ok {
 		t.Fatal("expected entry to exist")
 	}
 
@@ -611,8 +409,8 @@ func TestModify(t *testing.T) {
 
 // TestModifyNonExistent tests modifying a non-existent entry.
 func TestModifyNonExistent(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	changes := []Modification{
 		{Type: ModReplace, Attribute: "cn", Values: []string{"Test"}},
@@ -626,8 +424,8 @@ func TestModifyNonExistent(t *testing.T) {
 
 // TestModifyEmptyChanges tests modifying with empty changes.
 func TestModifyEmptyChanges(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	err := backend.Modify("uid=alice,dc=example,dc=com", nil)
 	if err != nil {
@@ -642,8 +440,8 @@ func TestModifyEmptyChanges(t *testing.T) {
 
 // TestModifyInvalidDN tests modifying with invalid DN.
 func TestModifyInvalidDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	changes := []Modification{
 		{Type: ModReplace, Attribute: "cn", Values: []string{"Test"}},
@@ -657,24 +455,24 @@ func TestModifyInvalidDN(t *testing.T) {
 
 // TestSearch tests searching entries.
 func TestSearch(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add some entries
 	entry1 := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry1.SetStringAttribute("objectclass", "person")
 	entry1.SetStringAttribute("uid", "alice")
 	entry1.SetStringAttribute("cn", "Alice Smith")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry1
+	engine.put(entry1)
 
 	entry2 := storage.NewEntry("uid=bob,ou=users,dc=example,dc=com")
 	entry2.SetStringAttribute("objectclass", "person")
 	entry2.SetStringAttribute("uid", "bob")
 	entry2.SetStringAttribute("cn", "Bob Jones")
-	engine.entries["uid=bob,ou=users,dc=example,dc=com"] = entry2
+	engine.put(entry2)
 
 	// Search without filter
-	results, err := backend.Search("dc=example,dc=com", int(storage.ScopeSubtree), nil)
+	results, err := backend.Search("ou=users,dc=example,dc=com", int(storage.ScopeOneLevel), nil)
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -686,21 +484,21 @@ func TestSearch(t *testing.T) {
 
 // TestSearchWithFilter tests searching with a filter.
 func TestSearchWithFilter(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add some entries
 	entry1 := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry1.SetStringAttribute("objectclass", "person")
 	entry1.SetStringAttribute("uid", "alice")
 	entry1.SetStringAttribute("cn", "Alice Smith")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry1
+	engine.put(entry1)
 
 	entry2 := storage.NewEntry("uid=bob,ou=users,dc=example,dc=com")
 	entry2.SetStringAttribute("objectclass", "person")
 	entry2.SetStringAttribute("uid", "bob")
 	entry2.SetStringAttribute("cn", "Bob Jones")
-	engine.entries["uid=bob,ou=users,dc=example,dc=com"] = entry2
+	engine.put(entry2)
 
 	// Search with equality filter
 	f := filter.NewEqualityFilter("uid", []byte("alice"))
@@ -720,14 +518,14 @@ func TestSearchWithFilter(t *testing.T) {
 
 // TestSearchBaseScope tests searching with base scope.
 func TestSearchBaseScope(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("objectclass", "person")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Search with base scope
 	results, err := backend.Search("uid=alice,ou=users,dc=example,dc=com", int(storage.ScopeBase), nil)
@@ -1000,19 +798,19 @@ func TestMultiValuedAttributes(t *testing.T) {
 
 // TestModifyDN_BasicRename tests basic RDN change.
 func TestModifyDN_BasicRename(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
 	entry.SetStringAttribute("cn", "Alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Add parent entry
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1026,12 +824,12 @@ func TestModifyDN_BasicRename(t *testing.T) {
 	}
 
 	// Verify old entry is gone
-	if _, ok := engine.entries["uid=alice,ou=users,dc=example,dc=com"]; ok {
+	if _, ok := engine.get("uid=alice,ou=users,dc=example,dc=com"); ok {
 		t.Error("old entry should be deleted")
 	}
 
 	// Verify new entry exists
-	newEntry, ok := engine.entries["uid=alice2,ou=users,dc=example,dc=com"]
+	newEntry, ok := engine.get("uid=alice2,ou=users,dc=example,dc=com")
 	if !ok {
 		t.Fatal("new entry should exist")
 	}
@@ -1044,23 +842,23 @@ func TestModifyDN_BasicRename(t *testing.T) {
 
 // TestModifyDN_MoveToNewParent tests moving an entry to a new parent.
 func TestModifyDN_MoveToNewParent(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Add old parent
 	oldParent := storage.NewEntry("ou=users,dc=example,dc=com")
 	oldParent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = oldParent
+	engine.put(oldParent)
 
 	// Add new parent
 	newParent := storage.NewEntry("ou=people,dc=example,dc=com")
 	newParent.SetStringAttribute("ou", "people")
-	engine.entries["ou=people,dc=example,dc=com"] = newParent
+	engine.put(newParent)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1075,12 +873,12 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 	}
 
 	// Verify old entry is gone
-	if _, ok := engine.entries["uid=alice,ou=users,dc=example,dc=com"]; ok {
+	if _, ok := engine.get("uid=alice,ou=users,dc=example,dc=com"); ok {
 		t.Error("old entry should be deleted")
 	}
 
 	// Verify new entry exists
-	newEntry, ok := engine.entries["uid=alice,ou=people,dc=example,dc=com"]
+	newEntry, ok := engine.get("uid=alice,ou=people,dc=example,dc=com")
 	if !ok {
 		t.Fatal("new entry should exist at new location")
 	}
@@ -1093,8 +891,8 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 
 // TestModifyDN_EntryNotFound tests error when entry doesn't exist.
 func TestModifyDN_EntryNotFound(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=nonexistent,ou=users,dc=example,dc=com",
@@ -1110,23 +908,23 @@ func TestModifyDN_EntryNotFound(t *testing.T) {
 
 // TestModifyDN_NewDNAlreadyExists tests error when new DN already exists.
 func TestModifyDN_NewDNAlreadyExists(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add the entry to rename
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Add parent
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	// Add an entry at the target DN
 	existing := storage.NewEntry("uid=bob,ou=users,dc=example,dc=com")
 	existing.SetStringAttribute("uid", "bob")
-	engine.entries["uid=bob,ou=users,dc=example,dc=com"] = existing
+	engine.put(existing)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1142,13 +940,13 @@ func TestModifyDN_NewDNAlreadyExists(t *testing.T) {
 
 // TestModifyDN_NewSuperiorNotFound tests error when new superior doesn't exist.
 func TestModifyDN_NewSuperiorNotFound(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add the entry to move
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1164,13 +962,13 @@ func TestModifyDN_NewSuperiorNotFound(t *testing.T) {
 }
 
 func TestModifyRejectsGroupClassOutsideGroupsOU(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("objectclass", "person", "inetOrgPerson")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	changes := []Modification{
 		{
@@ -1187,21 +985,21 @@ func TestModifyRejectsGroupClassOutsideGroupsOU(t *testing.T) {
 }
 
 func TestModifyDNRejectsMoveUserToGroupsOU(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("objectclass", "person", "inetOrgPerson")
 	entry.SetStringAttribute("uid", "alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	oldParent := storage.NewEntry("ou=users,dc=example,dc=com")
 	oldParent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = oldParent
+	engine.put(oldParent)
 
 	newParent := storage.NewEntry("ou=groups,dc=example,dc=com")
 	newParent.SetStringAttribute("ou", "groups")
-	engine.entries["ou=groups,dc=example,dc=com"] = newParent
+	engine.put(newParent)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1218,8 +1016,8 @@ func TestModifyDNRejectsMoveUserToGroupsOU(t *testing.T) {
 
 // TestModifyDN_InvalidRequest tests validation errors.
 func TestModifyDN_InvalidRequest(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	tests := []struct {
 		name    string
@@ -1263,19 +1061,19 @@ func TestModifyDN_InvalidRequest(t *testing.T) {
 
 // TestModifyDN_DeleteOldRDN tests the DeleteOldRDN flag.
 func TestModifyDN_DeleteOldRDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry with uid attribute
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
 	entry.SetStringAttribute("cn", "Alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Add parent
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1289,7 +1087,7 @@ func TestModifyDN_DeleteOldRDN(t *testing.T) {
 	}
 
 	// Verify new entry exists
-	newEntry, ok := engine.entries["uid=alice2,ou=users,dc=example,dc=com"]
+	newEntry, ok := engine.get("uid=alice2,ou=users,dc=example,dc=com")
 	if !ok {
 		t.Fatal("new entry should exist")
 	}
@@ -1310,19 +1108,19 @@ func TestModifyDN_DeleteOldRDN(t *testing.T) {
 
 // TestModifyDN_KeepOldRDN tests keeping the old RDN attribute.
 func TestModifyDN_KeepOldRDN(t *testing.T) {
-	engine := newMockStorageEngine()
-	backend := NewBackend(engine, nil)
+	engine := newTestStore(t)
+	backend := engine.backend(nil)
 
 	// Add an entry with uid attribute
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	entry.SetStringAttribute("uid", "alice")
 	entry.SetStringAttribute("cn", "Alice")
-	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = entry
+	engine.put(entry)
 
 	// Add parent
 	parent := storage.NewEntry("ou=users,dc=example,dc=com")
 	parent.SetStringAttribute("ou", "users")
-	engine.entries["ou=users,dc=example,dc=com"] = parent
+	engine.put(parent)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
@@ -1336,7 +1134,7 @@ func TestModifyDN_KeepOldRDN(t *testing.T) {
 	}
 
 	// Verify new entry exists
-	newEntry, ok := engine.entries["uid=alice2,ou=users,dc=example,dc=com"]
+	newEntry, ok := engine.get("uid=alice2,ou=users,dc=example,dc=com")
 	if !ok {
 		t.Fatal("new entry should exist")
 	}

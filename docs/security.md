@@ -214,7 +214,7 @@ security:
 
 - After `maxAttempts` failed authentication attempts, the account is locked
 - Lockout duration is configurable via `lockoutDuration`
-- Administrators can manually unlock accounts using `oba user unlock`
+- Administrators can unlock an account through the REST API, or with `oba user unlock` while the server is stopped
 
 ### Unlocking Accounts
 
@@ -395,7 +395,7 @@ curl -X PUT http://localhost:8080/api/v1/acl/default \
   -d '{"policy": "deny"}'
 ```
 
-The server saves each change to the ACL file at once. The answer has `"saved": false` when it cannot, for example for inline rules.
+The server stores each change in its database, so the change stays active after a restart. It also writes the change to the ACL file at once. The answer has `"saved": false` when it cannot, and only the file is then behind.
 
 See [REST API Documentation](REST_API.md#acl-management) for complete endpoint reference.
 

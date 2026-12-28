@@ -138,6 +138,8 @@ oba config validate --config /etc/oba/config.yaml
 sudo systemctl start oba
 ```
 
+The restored data belongs to a single server, also when the backup comes from a cluster. The first start after the restore drops the replicated log of the directory, so no change from after the backup comes back.
+
 ### Restore with Verification
 
 ```bash

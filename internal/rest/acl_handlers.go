@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
 )
 
 // ACLRuleJSON represents an ACL rule in JSON format.
@@ -135,42 +134,22 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// changeACL makes the edit and answers the request. It tells if the rules
-// changed. A cluster writes the new rules to its Raft log, and a single server
-// writes them to its ACL file.
-func (h *Handlers) changeACL(w http.ResponseWriter, edit acl.Edit, status int, message string, answer map[string]any) bool {
-	if h.clusterBackend == nil {
-		if err := h.aclManager.Change(edit); err != nil {
-			h.refuseACLChange(w, err)
-			return false
-		}
-		answer["message"] = message
-		h.writeSaved(w, status, answer, h.aclManager.SaveChange())
-		return true
-	}
-
-	err := h.clusterBackend.ProposeACL(func() (*raft.ACLCommand, error) { return h.aclManager.Proposal(edit) })
-	if err != nil {
-		h.refuseACLChange(w, err)
-		return false
-	}
-	answer["message"], answer["replicated"] = message+" and replicated", true
-	writeJSON(w, status, answer)
-	return true
-}
-
-func (h *Handlers) refuseACLChange(w http.ResponseWriter, err error) {
+// changeACL makes the change and answers the request. It tells if the rules
+// changed.
+func (h *Handlers) changeACL(w http.ResponseWriter, change acl.Change, status int, message string, answer map[string]any) bool {
+	err := h.aclManager.Change(change)
 	switch {
+	case err == nil, errors.Is(err, acl.ErrNotSaved):
+		answer["message"] = message
+		h.writeSaved(w, status, answer, err)
+		return true
 	case errors.Is(err, acl.ErrInvalidChange):
 		writeError(w, http.StatusBadRequest, "change_failed", err.Error())
-	case errors.Is(err, raft.ErrNotLeader):
-		writeError(w, http.StatusServiceUnavailable, "not_leader",
-			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
-	case errors.Is(err, raft.ErrLeaderNotReady):
-		writeError(w, http.StatusServiceUnavailable, "leader_not_ready", err.Error())
 	default:
-		writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
 	}
+	return false
 }
 
 // ruleIndex returns the index in the path of an existing rule. For any other

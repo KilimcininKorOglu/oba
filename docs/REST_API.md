@@ -1596,17 +1596,7 @@ Response:
 }
 ```
 
-The server saves each change (add, update, delete, default policy) to the ACL file at once. `saved` is `false`, and `saveError` gives the reason, when the file cannot be written, when it holds an edit that is not active, or when the rules are inline. The change is then active until the next restart.
-
-In cluster mode, the response includes replication status:
-
-```json
-{
-  "message": "rule added and replicated",
-  "replicated": true,
-  "rule": {...}
-}
-```
+The server stores each change (add, update, delete, default policy) in its database, so the change stays active after a restart. A server without other members also writes it to the ACL file. `saved` is `false`, and `saveError` gives the reason, when the file cannot be written or holds an edit that is not active. Only the file is then behind.
 
 #### Update ACL Rule
 
@@ -1745,16 +1735,16 @@ Response (invalid):
 
 #### Cluster Mode ACL Replication
 
-In cluster mode, ACL changes (add, update, delete rules, set default policy) are automatically replicated to all nodes via Raft consensus. File-based operations (reload, save) only affect the local node.
+The rules are part of the replicated data, so every member of a cluster uses the same rules. The ACL file gives the rules until the first change through the REST API. After that change the files of the members have no effect, and no member writes to its file on its own.
 
-| Operation          | Replicated in Cluster |
-|--------------------|-----------------------|
-| Add rule           | Yes                   |
-| Update rule        | Yes                   |
-| Delete rule        | Yes                   |
-| Set default policy | Yes                   |
-| Reload from file   | No (local only)       |
-| Save to file       | No (local only)       |
+| Operation          | Effect in a cluster                                |
+|--------------------|----------------------------------------------------|
+| Add rule           | On all members                                     |
+| Update rule        | On all members                                     |
+| Delete rule        | On all members                                     |
+| Set default policy | On all members                                     |
+| Reload from file   | 409 after the first change through the REST API    |
+| Save to file       | Writes the current rules to the file of one member |
 
 ---
 
@@ -1886,17 +1876,9 @@ Response:
 }
 ```
 
-The server saves the change to the config file at once and rewrites only the lines of the changed settings. When it cannot, `saved` is `false` and `saveError` gives the reason. The change is then active until the next restart.
+The server stores the change in its database, so the change stays active after a restart. A server without other members also writes it to the config file and rewrites only the lines of the changed settings. When it cannot, `saved` is `false` and `saveError` gives the reason. Only the file is then behind.
 
-In cluster mode, the response includes replication status:
-
-```json
-{
-  "message": "config section updated and replicated",
-  "replicated": true,
-  "section": "logging"
-}
-```
+In a cluster the change is active on all members. The config files give a setting until its first change through the REST API.
 
 #### Reload Config from File
 
@@ -2084,8 +2066,6 @@ curl "http://localhost:8080/api/v1/logs/export?format=jsonl&level=error" \
 | `user`      | string | Username (if authenticated operation) |
 | `fields`    | object | Additional structured fields          |
 
-In cluster mode, `fields.nodeId` indicates which node generated the log entry.
-
 #### Log Archives
 
 When log archiving is enabled, old logs are automatically archived to compressed files.
@@ -2171,7 +2151,7 @@ Remove archives older than configured `retainDays`.
 
 ### Cluster Management
 
-Cluster endpoints are available when running in cluster mode (`cluster.enabled: true`).
+These endpoints need no login, so a load balancer can use them. A server without other members answers with `"mode": "standalone"`.
 
 #### Cluster Status
 
@@ -2219,12 +2199,18 @@ Returns current cluster state and configuration.
 GET /api/v1/cluster/health
 ```
 
-HAProxy-compatible health check endpoint.
+Returns `200 OK` while the server runs, also when it knows no leader. Use it to decide if the process must be restarted.
 
-- Returns `200 OK` if this node is the leader
-- Returns `503 Service Unavailable` if this node is a follower
+#### Cluster Ready
 
-Use this for load balancer health checks to route writes to the leader.
+```
+GET /api/v1/cluster/ready
+```
+
+- Returns `200 OK` if a load balancer can send requests to this server
+- Returns `503 Service Unavailable` if the server has no contact with the majority of the members, or if a single server does not take changes yet
+
+Every member can take every request, not only the leader.
 
 #### Get Leader
 
@@ -2286,13 +2272,17 @@ All errors are returned as JSON with consistent structure.
 | `password_refused`        | 400         | New password breaks the password policy  |
 | `insufficient_access`     | 403         | No ACL rule allows the operation         |
 | `forbidden`               | 403         | Endpoint is only for the administrator   |
+| `below_itself`            | 400         | An entry cannot move below itself        |
 | `not_found`               | 404         | Entry not found                          |
+| `parent_not_found`        | 404         | Parent of the new entry does not exist   |
 | `entry_exists`            | 409         | Entry already exists                     |
 | `not_allowed_on_non_leaf` | 409         | Cannot delete entry with children        |
 | `entry_too_large`         | 413         | DN over 1024 bytes or entry over 64 MB   |
 | `time_limit_exceeded`     | 408         | Search time limit exceeded               |
 | `rate_limited`            | 429         | Too many requests                        |
 | `internal_error`          | 500         | Internal server error                    |
+| `unavailable`             | 503         | No majority, nothing was changed         |
+| `result_unknown`          | 503         | The change can still take effect         |
 
 ### LDAP Result Code to HTTP Status Mapping
 

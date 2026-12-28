@@ -12,57 +12,50 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
-// raftLoggerAdapter adapts logging.Logger to raft.Logger interface.
-type raftLoggerAdapter struct {
-	logger logging.Logger
-}
+// errNoClusterTransport refuses a configuration that this version cannot run.
+var errNoClusterTransport = errors.New("cluster.enabled: this version runs only a single server")
 
-func (a *raftLoggerAdapter) Debug(msg string, args ...any) {
-	a.logger.Debug(msg, args...)
-}
-
-func (a *raftLoggerAdapter) Info(msg string, args ...any) {
-	a.logger.Info(msg, args...)
-}
-
-func (a *raftLoggerAdapter) Warn(msg string, args ...any) {
-	a.logger.Warn(msg, args...)
-}
-
-func (a *raftLoggerAdapter) Error(msg string, args ...any) {
-	a.logger.Error(msg, args...)
-}
-
-// NewServer creates a new LDAP server with the given configuration. On an error
-// it closes everything it has opened.
+// NewServer creates an LDAP server whose configuration comes from no file.
 func NewServer(cfg *config.Config) (*LDAPServer, error) {
-	s := &LDAPServer{
-		config:         cfg,
-		logger:         newServerLogger(cfg),
-		maxConnections: cfg.Server.MaxConnections,
-		readTimeout:    cfg.Server.ReadTimeout,
-		writeTimeout:   cfg.Server.WriteTimeout,
+	return newServer(cfg, "", func() (*config.Config, error) { return cfg, nil })
+}
+
+// newServer creates an LDAP server. Load reads the configuration cfg again from
+// configFile and must keep the overrides of the command line. On an error
+// newServer closes everything it has opened.
+func newServer(cfg *config.Config, configFile string, load func() (*config.Config, error)) (*LDAPServer, error) {
+	if cfg.Cluster.Enabled {
+		return nil, errNoClusterTransport
 	}
+	s := &LDAPServer{
+		config:        cfg,
+		configManager: config.NewConfigManager(cfg, configFile),
+		logger:        newServerLogger(cfg),
+		changed:       make(chan struct{}, 1),
+	}
+	s.configManager.SetLoader(load)
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 
 	for _, setup := range []func() error{
 		s.setupStorage,
+		s.setupSettings,
+		s.setupDirectory,
 		s.setupTLS,
 		s.setupACL,
 		s.setupREST,
-		s.setupCluster,
 	} {
 		if err := setup(); err != nil {
 			return nil, errors.Join(err, s.discard())
 		}
 	}
+	s.configManager.SetOnUpdate(s.handleConfigReload)
 	return s, nil
 }
 
@@ -93,19 +86,13 @@ func newServerLogger(cfg *config.Config) logging.Logger {
 		return logger
 	}
 
-	// Enable cluster mode buffering BEFORE setting store on logger
-	// This ensures all subsequent logs are buffered
-	if cfg.Cluster.Enabled {
-		logStore.EnableClusterMode()
-	}
 	logger.SetStore(logStore)
 	logger.WithSource("system").Info("log store enabled",
 		"path", storeCfg.DBPath, "archiveDir", storeCfg.ArchiveDir)
 	return logger
 }
 
-// setupStorage opens the database and connects the backend and the LDAP
-// handlers to it.
+// setupStorage opens the database and its replicated log.
 func (s *LDAPServer) setupStorage() error {
 	opts := storage.DefaultEngineOptions().
 		WithPageSize(s.config.Storage.PageSize).
@@ -123,11 +110,81 @@ func (s *LDAPServer) setupStorage() error {
 		return fmt.Errorf("failed to open storage engine: %w", err)
 	}
 	s.engine = db
-	s.backend = backend.NewBackend(db, s.config)
-	if !s.config.Cluster.Enabled { // The leader creates them in a cluster.
-		if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
-			return err
+
+	s.feed = backend.NewChangeFeed()
+	s.feed.OnValue = func(string) { s.valuesChanged() }
+	s.feed.OnReplace = s.valuesChanged
+	s.store, err = replica.OpenSingle(db, s.feed, s.config.Storage.DataDir, s.logger.WithSource("cluster"))
+	if err != nil {
+		return fmt.Errorf("failed to open the replicated log: %w", err)
+	}
+	return nil
+}
+
+// valuesChanged wakes followValues and never blocks.
+func (s *LDAPServer) valuesChanged() {
+	select {
+	case s.changed <- struct{}{}:
+	default: // A wake-up that waits already covers this change.
+	}
+}
+
+// followValues applies the settings and access rules that a command stored.
+func (s *LDAPServer) followValues() {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.changed:
+			if err := errors.Join(s.configManager.Refresh(), s.aclManager.Refresh()); err != nil {
+				s.logger.WithSource("system").Error("changed settings not applied", "error", err)
+			}
 		}
+	}
+}
+
+// setupSettings makes the stored settings part of the configuration, before
+// anything reads a setting that the API can change.
+func (s *LDAPServer) setupSettings() error {
+	if err := s.configManager.Attach(storedValue{s.store, settingsValue}); err != nil {
+		return fmt.Errorf("failed to load the stored settings: %w", err)
+	}
+	s.config = s.configManager.GetConfig()
+	s.logger.SetLevel(logging.ParseLevel(s.config.Logging.Level))
+	s.logger.SetFormat(logging.ParseFormat(s.config.Logging.Format))
+	s.maxConnections = s.config.Server.MaxConnections
+	s.readTimeout = s.config.Server.ReadTimeout
+	s.writeTimeout = s.config.Server.WriteTimeout
+	return s.setupConfigWatcher()
+}
+
+// setupConfigWatcher prepares the watch of the config file, if there is one. A
+// server that cannot watch its file still runs.
+func (s *LDAPServer) setupConfigWatcher() error {
+	file := s.configManager.GetConfigFile()
+	if file == "" {
+		return nil
+	}
+	watcher, err := config.NewConfigWatcher(&config.WatcherConfig{
+		FilePath: file,
+		OnChange: s.configManager.ReloadEdits,
+		OnError: func(err error) {
+			s.logger.WithSource("config").Error("config reload failed", "error", err)
+		},
+	})
+	if err != nil {
+		s.logger.WithSource("system").Warn("failed to create config watcher", "error", err)
+		return nil
+	}
+	s.configWatcher = watcher
+	return nil
+}
+
+// setupDirectory connects the backend and the LDAP handlers to the database.
+func (s *LDAPServer) setupDirectory() error {
+	s.backend = backend.NewBackend(s.store, s.feed, s.config)
+	if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
+		return err
 	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(persistentSearchView{s.backend})
 	s.handler = server.NewHandler()
@@ -158,6 +215,9 @@ func (s *LDAPServer) setupTLS() error {
 func (s *LDAPServer) setupACL() error {
 	if err := s.loadACL(); err != nil {
 		return err
+	}
+	if err := s.aclManager.Attach(storedValue{s.store, aclValue}); err != nil {
+		return fmt.Errorf("failed to load the stored ACL rules: %w", err)
 	}
 	s.backend.SetAccessPolicy(s.aclManager)
 	return nil
@@ -230,94 +290,24 @@ func (s *LDAPServer) setupREST() error {
 		return nil
 	}
 	s.restServer = rest.NewServer(&rest.ServerConfig{
-		Address:        cfg.Address,
-		TLSAddress:     cfg.TLSAddress,
-		TLSConfig:      s.tlsConfig,
-		JWTSecret:      cfg.JWTSecret,
-		InternalSecret: cfg.InternalSecret,
-		TokenTTL:       cfg.TokenTTL,
-		RateLimit:      cfg.RateLimit,
-		CORSOrigins:    cfg.CORSOrigins,
-		AdminDNs:       []string{s.config.Directory.RootDN},
-		ReadTimeout:    30 * time.Second,
-		WriteTimeout:   30 * time.Second,
-		IdleTimeout:    120 * time.Second,
+		Address:      cfg.Address,
+		TLSAddress:   cfg.TLSAddress,
+		TLSConfig:    s.tlsConfig,
+		JWTSecret:    cfg.JWTSecret,
+		TokenTTL:     cfg.TokenTTL,
+		RateLimit:    cfg.RateLimit,
+		CORSOrigins:  cfg.CORSOrigins,
+		AdminDNs:     []string{s.config.Directory.RootDN},
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}, s.backend, s.logger)
 
 	s.restServer.SetACLManager(s.aclManager)
+	s.restServer.SetConfigManager(s.configManager)
+	s.restServer.SetClusterStatus(s.store.Status)
 	s.restServer.SetLogger(s.logger)
 
 	s.logger.WithSource("system").Info("REST API enabled", "address", cfg.Address)
-	return nil
-}
-
-// completeACL stores the complete rules in the Raft log when the log holds only
-// the single changes of an older version. The next leader repeats a failed try.
-func (s *LDAPServer) completeACL() {
-	if s.aclManager == nil || !s.aclManager.HasSingleChanges() {
-		return
-	}
-	unchanged := func(*acl.Config) error { return nil }
-	err := s.clusterBackend.ProposeACL(func() (*raft.ACLCommand, error) { return s.aclManager.Proposal(unchanged) })
-	if err != nil {
-		s.logger.WithSource("system").Error("complete ACL rules not stored", "error", err)
-	}
-}
-
-// setupCluster creates the Raft node, if cluster mode is enabled, and sends all
-// writes of the backend and the log store through it.
-func (s *LDAPServer) setupCluster() error {
-	cfg := s.config.Cluster
-	if !cfg.Enabled {
-		return nil
-	}
-	sysLogger := s.logger.WithSource("system")
-	sysLogger.Info("cluster mode enabled", "nodeID", cfg.NodeID, "raftAddr", cfg.RaftAddr)
-
-	clusterBackend, err := raft.NewClusterBackend(&raft.ClusterBackendConfig{
-		Engine:        s.engine,
-		ClusterConfig: &s.config.Cluster,
-		OnLeading: func() {
-			sysLogger.Info("this node became the leader")
-			// If the leadership is lost meanwhile, the next leader does this.
-			if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
-				sysLogger.Error("base entries not created", "error", err)
-			}
-			s.completeACL()
-			s.hashStoredPasswords()
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create cluster backend: %w", err)
-	}
-	s.clusterBackend = clusterBackend
-
-	// Set logger for Raft debugging - use a separate logger without LogStore
-	// to avoid deadlock (Raft logging -> LogStore.Write -> Propose -> waits for runLeader)
-	raftLogger := logging.New(logging.Config{
-		Level:  s.config.Logging.Level,
-		Format: s.config.Logging.Format,
-		Output: "stdout",
-	})
-	clusterBackend.SetLogger(&raftLoggerAdapter{logger: raftLogger.WithSource("raft")})
-
-	if s.restServer != nil {
-		s.restServer.SetClusterBackend(clusterBackend)
-	}
-	s.backend.SetClusterWriter(clusterBackend)
-
-	// Note: Raft's own logs (source="raft") are excluded to prevent infinite loop
-	if logStore := s.logger.GetStore(); logStore != nil {
-		logStore.SetClusterWriter(clusterBackend)
-		clusterBackend.SetLogReceiver(logStore.ReceiveForwarded)
-		clusterBackend.SetOnLogStored(logStore.EntryStored)
-		// Set log engine on cluster backend for multi-database replication
-		clusterBackend.SetLogEngine(logStore.Engine())
-		sysLogger.Info("log store cluster replication enabled")
-	}
-
-	// Note: Config and ACL appliers are set in setConfigFile
-
-	sysLogger.Info("cluster backend created", "peers", len(cfg.Peers))
 	return nil
 }

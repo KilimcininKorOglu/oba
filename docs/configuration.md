@@ -538,43 +538,17 @@ curl -X PATCH http://localhost:8080/api/v1/config/security.ratelimit \
   -d '{"enabled": true, "maxAttempts": 3, "lockoutDuration": "10m"}'
 ```
 
-The server saves each change to the config file at once, so the file and the running server hold the same values. It rewrites only the lines of the changed settings. Comments and `${VAR}` references stay.
+The server stores each change in its database, so the change stays active after a restart. It also writes the change to the config file at once and rewrites only the lines of the changed settings. Comments and `${VAR}` references stay.
 
-The answer has `"saved": false` and a `saveError` when the server cannot write the file. The change is then active until the next restart.
+The answer has `"saved": false` and a `saveError` when the server cannot write the file. The change is then active and stored, and only the file is behind.
+
+An edit of the file is also a change, while the server runs and while it is stopped. The last change of a setting counts, no matter where it was made.
 
 See [REST API Documentation](REST_API.md#config-management) for all config endpoints.
 
-### Cluster Mode Configuration Sync
+### Settings in a Cluster
 
-In cluster mode, configuration changes made via REST API are automatically synchronized across all nodes via Raft consensus. This ensures consistent configuration across the entire cluster.
-
-```bash
-# Update config on leader - automatically replicated to followers
-curl -X PATCH http://localhost:8081/api/v1/config/logging \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"level": "warn"}'
-```
-
-Response includes replication status:
-
-```json
-{
-  "message": "config section updated and replicated",
-  "replicated": true,
-  "section": "logging"
-}
-```
-
-A replicated change is stored in the Raft log and its snapshot, and not in the config files. Each node applies it again at start.
-
-Note: File-based operations (reload, save) only affect the local node. For cluster-wide changes, use the REST API on the leader node.
-
-### Cluster Mode Log Sync
-
-In cluster mode, all logs from any node are automatically replicated to all nodes. Each log entry includes `nodeId` in fields to identify which node generated the log.
-
-See [Cluster Documentation](cluster.md#configuration-and-acl-synchronization) for details.
+The hot-reloadable settings and the access rules are part of the replicated data. A change through the REST API of any member is active on all members. The files of the members give a value until its first change through the REST API. After that change they have no effect, because the files of the members can differ.
 
 ## Validating Configuration
 

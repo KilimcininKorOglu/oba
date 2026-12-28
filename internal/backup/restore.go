@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -143,9 +144,21 @@ func restoreFull(in io.ReadSeeker, verify bool, dataDir string, stats *RestoreSt
 	if header.IsMultiFile() {
 		return restoreStorageFiles(reader, dataDir, stats)
 	}
-	return fsutil.WriteFileFunc(filepath.Join(dataDir, dataFileName), func(out *os.File) error {
+	return writeDataFile(dataDir, func(out *os.File) error {
 		return restorePages(out, reader, header, stats)
 	})
+}
+
+// markPath returns the path of the file that tells the next start that the
+// replicated log in the directory belongs to the data from before.
+func markPath(dataDir string) string { return filepath.Join(dataDir, replica.RestoredFileName) }
+
+// writeDataFile replaces the main database file.
+func writeDataFile(dataDir string, write func(out *os.File) error) error {
+	if err := fsutil.WriteFileFunc(filepath.Join(dataDir, dataFileName), write); err != nil {
+		return err
+	}
+	return fsutil.WriteFile(markPath(dataDir))
 }
 
 // restorePages writes a database file with the pages in r to out.
@@ -179,7 +192,7 @@ func restorePages(out io.Writer, r io.Reader, header *BackupHeader, stats *Resto
 // This requires an existing database to apply the incremental changes to.
 func restoreIncremental(in io.ReadSeeker, verify bool, dataDir string, stats *RestoreStats) error {
 	path := filepath.Join(dataDir, dataFileName)
-	return fsutil.WriteFileFunc(path, func(out *os.File) error {
+	return writeDataFile(dataDir, func(out *os.File) error {
 		if err := copyFile(out, path); err != nil {
 			return fmt.Errorf("incremental restore requires an existing database: %w", err)
 		}
@@ -466,8 +479,8 @@ func (rm *RestoreManager) CleanDataDir() error {
 	}
 
 	for _, entry := range entries {
-		// Only remove .oba files to be safe
-		if !strings.HasSuffix(entry.Name(), ".oba") {
+		// Only remove the files of the database. Its log would bring the data back.
+		if !strings.HasSuffix(entry.Name(), ".oba") && entry.Name() != replica.LogFileName {
 			continue
 		}
 		if err := os.Remove(filepath.Join(rm.dataDir, entry.Name())); err != nil {
@@ -486,7 +499,12 @@ func restoreStorageFiles(r io.Reader, dataDir string, stats *RestoreStats) error
 		return fmt.Errorf("read file count: %w", err)
 	}
 
-	var staged []*fsutil.Staged
+	// The mark comes first, so a crash never leaves new data with the old log.
+	mark, err := fsutil.Stage(markPath(dataDir))
+	if err != nil {
+		return err
+	}
+	staged := []*fsutil.Staged{mark}
 	for range count {
 		s, size, err := stageStorageFile(r, dataDir)
 		if err != nil {

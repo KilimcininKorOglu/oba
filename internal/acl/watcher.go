@@ -170,7 +170,7 @@ func (w *FileWatcher) triggerReload() {
 		w.logger.Info("ACL file changed, reloading", "file", w.filePath)
 	}
 
-	if err := w.manager.Reload(); err != nil {
+	if err := w.manager.ReloadEdits(); err != nil {
 		if w.logger != nil {
 			w.logger.Error("ACL reload failed", "error", err)
 		}

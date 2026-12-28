@@ -19,7 +19,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
@@ -29,7 +29,7 @@ import (
 type directory interface {
 	backend.Backend
 	Stats() *storage.EngineStats
-	GetLockedAccountCount() int
+	GetLockedAccountCount() (int, error)
 	GetDisabledAccountCount() int
 	// RepairUIDUniqueness is only for the admin endpoint.
 	RepairUIDUniqueness(dryRun bool, bindDN string) (*backend.UIDRepairReport, error)
@@ -46,8 +46,7 @@ type Handlers struct {
 	requestCount  atomic.Int64
 	activeConns   atomic.Int64
 
-	// Cluster backend (nil if not in cluster mode)
-	clusterBackend *raft.ClusterBackend
+	clusterStatus func() replica.Status
 
 	// Operation counters
 	bindCount    atomic.Int64
@@ -59,9 +58,6 @@ type Handlers struct {
 
 	// Failed login counter (last 24h tracking)
 	failedLogins24h atomic.Int64
-
-	// Shared secret for internal cluster endpoints
-	internalSecret string
 
 	// Buffered audit log channel
 	auditCh   chan auditEntry
@@ -75,14 +71,13 @@ type auditEntry struct {
 }
 
 // NewHandlers creates new handlers.
-func NewHandlers(be *backend.ObaBackend, auth *Authenticator, internalSecret string) *Handlers {
+func NewHandlers(be *backend.ObaBackend, auth *Authenticator) *Handlers {
 	h := &Handlers{
-		backend:        be,
-		auth:           auth,
-		internalSecret: internalSecret,
-		startTime:      time.Now(),
-		auditCh:        make(chan auditEntry, 1024),
-		auditDone:      make(chan struct{}),
+		backend:   be,
+		auth:      auth,
+		startTime: time.Now(),
+		auditCh:   make(chan auditEntry, 1024),
+		auditDone: make(chan struct{}),
 	}
 	go h.auditWorker()
 	return h
@@ -116,11 +111,6 @@ func (h *Handlers) SetACLManager(m *acl.Manager) {
 // SetConfigManager sets the config manager for config-related endpoints.
 func (h *Handlers) SetConfigManager(m *config.ConfigManager) {
 	h.configManager = m
-}
-
-// SetClusterBackend sets the cluster backend for cluster mode.
-func (h *Handlers) SetClusterBackend(cb *raft.ClusterBackend) {
-	h.clusterBackend = cb
 }
 
 // IncrementConnections increments active connection count.
@@ -729,8 +719,14 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get security stats
+	lockedAccounts, err := h.backend.GetLockedAccountCount()
+	if err != nil {
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
+		return
+	}
 	securityStats := SecurityStats{
-		LockedAccounts:   h.backend.GetLockedAccountCount(),
+		LockedAccounts:   lockedAccounts,
 		DisabledAccounts: h.backend.GetDisabledAccountCount(),
 		FailedLogins24h:  int(h.failedLogins24h.Load()),
 	}
@@ -861,7 +857,8 @@ func runBulk(session *backend.Session, req BulkRequest) (results []BulkOperation
 		}
 		if err := runBulkOperation(session, op); err != nil {
 			result.Error = err.Error()
-			result.ResultCode = ldapResultCodeFromError(err)
+			code, _ := backend.LDAPResult(err)
+			result.ResultCode = int(code)
 			failed++
 			continue
 		}
@@ -979,123 +976,4 @@ func calculateNewDN(oldDN, newRDN, newSuperior string) string {
 		return newRDN + "," + parts[1]
 	}
 	return newRDN
-}
-
-// HandleClusterStatus handles GET /api/v1/cluster/status
-func (h *Handlers) HandleClusterStatus(w http.ResponseWriter, r *http.Request) {
-	h.requestCount.Add(1)
-
-	if h.clusterBackend == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled": false,
-			"mode":    "standalone",
-		})
-		return
-	}
-
-	status := h.clusterBackend.Status()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":     true,
-		"mode":        "cluster",
-		"nodeId":      status.NodeID,
-		"state":       status.State,
-		"term":        status.Term,
-		"leaderId":    status.LeaderID,
-		"leaderAddr":  status.LeaderAddr,
-		"commitIndex": status.CommitIndex,
-		"lastApplied": status.LastApplied,
-		"peers":       status.Peers,
-	})
-}
-
-// HandleClusterHealth handles GET /api/v1/cluster/health
-// Returns 200 if leader, 503 if not leader (for HAProxy routing)
-func (h *Handlers) HandleClusterHealth(w http.ResponseWriter, r *http.Request) {
-	if h.clusterBackend == nil {
-		// Standalone mode - always healthy
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status": "ok",
-			"mode":   "standalone",
-		})
-		return
-	}
-
-	isLeader := h.clusterBackend.IsLeader()
-	status := map[string]any{
-		"status":   "ok",
-		"mode":     "cluster",
-		"nodeId":   h.clusterBackend.NodeID(),
-		"state":    h.clusterBackend.State(),
-		"isLeader": isLeader,
-		"leaderId": h.clusterBackend.LeaderID(),
-	}
-
-	if isLeader {
-		writeJSON(w, http.StatusOK, status)
-	} else {
-		// Return 503 for non-leaders (HAProxy will route writes to leader)
-		writeJSON(w, http.StatusServiceUnavailable, status)
-	}
-}
-
-// HandleClusterReady handles GET /api/v1/cluster/ready
-// Returns 200 only when this node is leader and fully caught up (lastApplied == commitIndex).
-func (h *Handlers) HandleClusterReady(w http.ResponseWriter, r *http.Request) {
-	if h.clusterBackend == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status": "ok",
-			"mode":   "standalone",
-			"ready":  true,
-		})
-		return
-	}
-
-	st := h.clusterBackend.Status()
-	isLeader := h.clusterBackend.IsLeader()
-	caughtUp := st.LastApplied >= st.CommitIndex
-	ready := isLeader && caughtUp
-
-	status := map[string]any{
-		"status":      "ok",
-		"mode":        "cluster",
-		"nodeId":      st.NodeID,
-		"state":       st.State,
-		"isLeader":    isLeader,
-		"leaderId":    st.LeaderID,
-		"commitIndex": st.CommitIndex,
-		"lastApplied": st.LastApplied,
-		"caughtUp":    caughtUp,
-		"ready":       ready,
-	}
-
-	if ready {
-		writeJSON(w, http.StatusOK, status)
-		return
-	}
-
-	writeJSON(w, http.StatusServiceUnavailable, status)
-}
-
-// HandleClusterLeader handles GET /api/v1/cluster/leader
-func (h *Handlers) HandleClusterLeader(w http.ResponseWriter, r *http.Request) {
-	h.requestCount.Add(1)
-
-	if h.clusterBackend == nil {
-		writeError(w, http.StatusBadRequest, "not_cluster_mode", "server is not in cluster mode")
-		return
-	}
-
-	leaderID := h.clusterBackend.LeaderID()
-	leaderAddr := h.clusterBackend.LeaderAddr()
-
-	if leaderID == 0 {
-		writeError(w, http.StatusServiceUnavailable, "no_leader", "no leader elected")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"leaderId":   leaderID,
-		"leaderAddr": leaderAddr,
-		"isLeader":   h.clusterBackend.IsLeader(),
-	})
 }

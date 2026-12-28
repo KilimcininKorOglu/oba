@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -39,31 +40,38 @@ func (b *ObaBackend) HashStoredPasswords(ctx context.Context) (int, error) {
 // again, because a client can have changed or deleted it since the scan. The
 // operational attributes stay, because no user changed the entry.
 func (b *ObaBackend) hashPasswordsOf(dn string) error {
-	defer b.locks.lock(dn)()
-	entry, err := b.getEntry(dn)
+	err := b.modifyEntry(dn, func(entry *Entry) error {
+		if !holdsPlainPassword(entry) {
+			return errUnchanged
+		}
+		return hashPlainPasswords(entry)
+	})
 	if errors.Is(err, ErrEntryNotFound) {
 		return nil
 	}
-	if err != nil || !holdsPlainPassword(entry) {
-		return err
-	}
+	return err
+}
 
+func hashPlainPasswords(entry *Entry) error {
 	for name, values := range entry.Attributes {
 		if !isPasswordAttribute(name) {
 			continue
 		}
-		hashes := make([]string, len(values))
+		hashes := slices.Clone(values)
 		for i, value := range values {
-			hashes[i] = value
-			if plain, ok := plainPassword(value); ok {
-				if hashes[i], err = server.HashPassword(plain, server.SchemePBKDF2SHA512); err != nil {
-					return err
-				}
+			plain, ok := plainPassword(value)
+			if !ok {
+				continue
 			}
+			hash, err := server.HashPassword(plain, server.SchemePBKDF2SHA512)
+			if err != nil {
+				return err
+			}
+			hashes[i] = hash
 		}
 		entry.Attributes[name] = hashes
 	}
-	return b.put(convertToStorageEntry(entry))
+	return nil
 }
 
 func holdsPlainPassword(entry *Entry) bool {

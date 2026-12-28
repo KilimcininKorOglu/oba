@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
-	"github.com/KilimcininKorOglu/oba/internal/server"
+	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
@@ -20,12 +22,6 @@ import (
 const (
 	// defaultDataDir is the default data directory for the database.
 	defaultDataDir = "/var/lib/oba"
-
-	// pwdAccountLockedTimeAttr is the attribute for account lock time.
-	pwdAccountLockedTimeAttr = "pwdaccountlockedtime"
-
-	// userPasswordAttr is the attribute for user password.
-	userPasswordAttr = "userpassword"
 
 	// objectClassAttr is the attribute for object class.
 	objectClassAttr = "objectclass"
@@ -63,16 +59,22 @@ type userCmdImpl struct {
 	stderr         io.Writer
 	stdin          io.Reader
 	passwordReader passwordReader
-	openDB         func(path string, opts storage.EngineOptions) (storage.StorageEngine, error)
+	openDB         func(path string) (openedDB, error)
 }
 
-// openEngine opens the database in the directory path.
-func openEngine(path string, opts storage.EngineOptions) (storage.StorageEngine, error) {
-	db, err := engine.Open(path, opts)
+// openedDB is the database of a stopped server.
+type openedDB struct {
+	*engine.ObaDB
+	close func() error
+}
+
+// openEngine opens the existing database in the directory path.
+func openEngine(path string) (openedDB, error) {
+	db, err := engine.Open(path, storage.DefaultEngineOptions().WithDataDir(path).WithCreateIfNotExists(false))
 	if err != nil {
-		return nil, err
+		return openedDB{}, err
 	}
-	return db, nil
+	return openedDB{db, db.Close}, nil
 }
 
 // newUserCmdImpl creates a new userCmdImpl with default dependencies.
@@ -212,51 +214,56 @@ func (u *userCmdImpl) promptNewPassword(prompt, confirmPrompt string) (string, e
 	return password, nil
 }
 
-// setPassword stores the hash of the password in the entry.
-func setPassword(entry *storage.Entry, password string) error {
-	hash, err := server.HashPassword(password, server.SchemePBKDF2SHA512)
-	if err != nil {
-		return fmt.Errorf("failed to hash the password: %w", err)
-	}
-	entry.SetStringAttribute(userPasswordAttr, hash)
-	return nil
-}
-
 // withDB opens the database, calls fn and closes the database. Closing writes
 // data to disk, so its error is an error of the command.
-func (u *userCmdImpl) withDB(dataDir string, create bool, fn func(db storage.StorageEngine) error) (err error) {
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(dataDir).
-		WithCreateIfNotExists(create)
-
-	db, err := u.openDB(dataDir, opts)
+func (u *userCmdImpl) withDB(dataDir string, fn func(db *engine.ObaDB) error) error {
+	db, err := u.openDB(dataDir)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
-	defer fsutil.CloseInto(&err, db)
-	return fn(db)
+	return errors.Join(fn(db.ObaDB), db.close())
 }
 
-// updateUser changes the entry of a user in one transaction. An error of change
-// leaves the entry as it was.
-func (u *userCmdImpl) updateUser(dataDir, dn string, change func(entry *storage.Entry) error) error {
-	return u.withDB(dataDir, false, func(db storage.StorageEngine) error {
-		return storage.Update(db, func(tx any) error {
-			entry, err := db.Get(tx, dn)
-			if errors.Is(err, engine.ErrEntryNotFound) {
-				return fmt.Errorf("user not found: %s", dn)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to get user: %w", err)
-			}
-			if err := change(entry); err != nil {
-				return err
-			}
-			if err := db.Put(tx, entry); err != nil {
-				return fmt.Errorf("failed to update user: %w", err)
-			}
-			return nil
-		})
+// directory is the directory of a stopped server. Its changes go the same way as
+// the changes of a running server.
+type directory struct {
+	*backend.ObaBackend
+	store *replica.Store
+}
+
+// withDirectory opens the directory for a change and calls fn. It refuses the data
+// of a cluster, because a change on one server would make the servers different.
+func (u *userCmdImpl) withDirectory(dataDir string, fn func(directory) error) error {
+	return u.withDB(dataDir, func(db *engine.ObaDB) (err error) {
+		feed := backend.NewChangeFeed()
+		store, err := replica.OpenSingle(db, feed, dataDir, logging.NewNop())
+		if errors.Is(err, replica.ErrHasMembers) {
+			return fmt.Errorf("%w: use LDAP or the REST API of a running server", err)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to open the replicated log: %w", err)
+		}
+		defer fsutil.CloseInto(&err, store)
+		be := backend.NewBackend(store, feed, nil)
+		defer be.Close()
+		return fn(directory{be, store})
+	})
+}
+
+// updateUser calls change with the present entry of a user.
+func (u *userCmdImpl) updateUser(dataDir, dn string, change func(d directory, entry *storage.Entry) error) error {
+	return u.withDirectory(dataDir, func(d directory) error {
+		entry, err := d.GetEntry(dn)
+		if err != nil {
+			return fmt.Errorf("failed to get user: %w", err)
+		}
+		if entry == nil {
+			return fmt.Errorf("user not found: %s", dn)
+		}
+		if err := change(d, entry); err != nil {
+			return fmt.Errorf("failed to update user: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -272,17 +279,15 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 		},
 	}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		entry := storage.NewEntry(dn)
-		entry.SetStringAttribute(objectClassAttr, "top", "person", "inetOrgPerson")
+		entry := backend.NewEntry(dn)
+		entry.SetAttribute(objectClassAttr, "top", "person", "inetOrgPerson")
 		if askPassword {
 			password, err := u.promptNewPassword("Enter password: ", "Confirm password: ")
 			if err != nil {
 				return "", err
 			}
 			if password != "" {
-				if err := setPassword(entry, password); err != nil {
-					return "", err
-				}
+				entry.SetAttribute(backend.PasswordAttribute, password)
 			}
 		}
 		return "User added: " + dn, u.addUser(dataDir, entry)
@@ -290,18 +295,16 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 }
 
 // addUser stores the entry of a new user.
-func (u *userCmdImpl) addUser(dataDir string, entry *storage.Entry) error {
-	return u.withDB(dataDir, true, func(db storage.StorageEngine) error {
-		return storage.Update(db, func(tx any) error {
-			err := db.Put(tx, entry)
-			if errors.Is(err, engine.ErrEntryExists) {
-				return fmt.Errorf("user already exists: %s", entry.DN)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to add user: %w", err)
-			}
-			return nil
-		})
+func (u *userCmdImpl) addUser(dataDir string, entry *backend.Entry) error {
+	return u.withDirectory(dataDir, func(d directory) error {
+		err := d.Add(entry)
+		if errors.Is(err, backend.ErrEntryExists) {
+			return fmt.Errorf("user already exists: %s", entry.DN)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to add user: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -315,17 +318,15 @@ func (u *userCmdImpl) userDeleteCmdImpl(args []string) int {
 
 // deleteUser removes the entry of a user.
 func (u *userCmdImpl) deleteUser(dataDir, dn string) error {
-	return u.withDB(dataDir, false, func(db storage.StorageEngine) error {
-		return storage.Update(db, func(tx any) error {
-			err := db.Delete(tx, dn)
-			if errors.Is(err, engine.ErrEntryNotFound) {
-				return fmt.Errorf("user not found: %s", dn)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to delete user: %w", err)
-			}
-			return nil
-		})
+	return u.withDirectory(dataDir, func(d directory) error {
+		err := d.Delete(dn)
+		if errors.Is(err, backend.ErrEntryNotFound) {
+			return fmt.Errorf("user not found: %s", dn)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to delete user: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -341,7 +342,7 @@ func (u *userCmdImpl) userListCmdImpl(args []string) int {
 		},
 		run: func(dataDir string) (string, error) {
 			var count int
-			err := u.withDB(dataDir, false, func(db storage.StorageEngine) error {
+			err := u.withDB(dataDir, func(db *engine.ObaDB) error {
 				var err error
 				count, err = u.listUsers(db, base)
 				return err
@@ -352,7 +353,7 @@ func (u *userCmdImpl) userListCmdImpl(args []string) int {
 }
 
 // listUsers prints the users under base and returns their number.
-func (u *userCmdImpl) listUsers(db storage.StorageEngine, base string) (int, error) {
+func (u *userCmdImpl) listUsers(db storage.Reader, base string) (int, error) {
 	iter := db.SearchByDN(nil, base, storage.ScopeSubtree)
 	defer iter.Close()
 
@@ -391,7 +392,7 @@ func isUserEntry(entry *storage.Entry) bool {
 
 // isAccountLocked checks if an account is locked.
 func isAccountLocked(entry *storage.Entry) bool {
-	lockedTime := entry.GetAttribute(pwdAccountLockedTimeAttr)
+	lockedTime := entry.GetAttribute(backend.AccountLockedAttribute)
 	return len(lockedTime) > 0 && len(lockedTime[0]) > 0
 }
 
@@ -406,8 +407,8 @@ func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 		if password == "" {
 			return "", errors.New("the password is empty")
 		}
-		return "Password changed for: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
-			return setPassword(entry, password)
+		return "Password changed for: " + dn, u.updateUser(dataDir, dn, func(d directory, _ *storage.Entry) error {
+			return d.Modify(dn, []backend.Modification{*backend.NewModification(backend.ModReplace, backend.PasswordAttribute, password)})
 		})
 	})
 }
@@ -416,14 +417,12 @@ func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 func (u *userCmdImpl) userLockCmdImpl(args []string) int {
 	cmd := userCommand{name: "lock", summary: "Lock a user account"}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		return "User locked: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
+		return "User locked: " + dn, u.updateUser(dataDir, dn, func(d directory, entry *storage.Entry) error {
 			if isAccountLocked(entry) {
 				return fmt.Errorf("user is already locked: %s", dn)
 			}
-			// LDAP generalized time format
-			lockTime := time.Now().UTC().Format("20060102150405Z")
-			entry.SetStringAttribute(pwdAccountLockedTimeAttr, lockTime)
-			return nil
+			lock := backend.NewModification(backend.ModReplace, backend.AccountLockedAttribute, backend.FormatTimestamp(time.Now()))
+			return d.Modify(dn, []backend.Modification{*lock})
 		})
 	})
 }
@@ -432,12 +431,15 @@ func (u *userCmdImpl) userLockCmdImpl(args []string) int {
 func (u *userCmdImpl) userUnlockCmdImpl(args []string) int {
 	cmd := userCommand{name: "unlock", summary: "Unlock a user account"}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		return "User unlocked: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
-			if !isAccountLocked(entry) {
+		return "User unlocked: " + dn, u.updateUser(dataDir, dn, func(d directory, entry *storage.Entry) error {
+			failures, err := d.store.Login(dn)
+			if err != nil {
+				return err
+			}
+			if !isAccountLocked(entry) && len(failures) == 0 {
 				return fmt.Errorf("user is not locked: %s", dn)
 			}
-			delete(entry.Attributes, pwdAccountLockedTimeAttr)
-			return nil
+			return d.UnlockAccount(dn, "")
 		})
 	})
 }

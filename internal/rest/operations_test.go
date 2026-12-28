@@ -211,24 +211,13 @@ func TestArchiveMovesLogs(t *testing.T) {
 	testutil.Equal(t, "archived entries", stats["total_entries"], any(2.0))
 }
 
-// Only a node of the cluster knows the secret. Any other client must not be able
-// to write into the log.
-func TestInternalLogNeedsTheSecret(t *testing.T) {
+// No client can write into the log.
+func TestLogTakesNoForeignEntries(t *testing.T) {
 	root, store := newLogServer(t)
-	root.server.handlers.internalSecret = "the-secret-of-the-cluster"
-	for secret, want := range map[string]int{
-		"":                          http.StatusForbidden,
-		"wrong":                     http.StatusForbidden,
-		"the-secret-of-the-cluster": http.StatusBadRequest, // This server is in no cluster.
-	} {
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/internal/log", strings.NewReader(`{"level":"error","message":"forged"}`))
-		r.Header.Set("Authorization", "Bearer "+root.token)
-		if secret != "" {
-			r.Header.Set("X-Internal-Secret", secret)
+	for _, path := range []string{"/api/v1/internal/log", "/api/v1/logs"} {
+		if status, _ := root.send(http.MethodPost, path, `{"level":"error","message":"forged"}`); status/100 != 4 {
+			t.Errorf("POST %s = %d, want a refusal", path, status)
 		}
-		rec := httptest.NewRecorder()
-		root.server.router.ServeHTTP(rec, r)
-		testutil.Equal(t, "status with the secret "+secret, rec.Code, want)
 	}
 	_, forged, err := store.Query(logging.QueryOptions{Search: "forged"})
 	testutil.NoError(t, err)

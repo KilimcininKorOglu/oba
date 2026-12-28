@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/value"
 )
 
 // newTestManager returns a manager with the default config and a channel that
@@ -56,17 +57,9 @@ func TestUpdateSectionRefusesInvalidValues(t *testing.T) {
 			if !reflect.DeepEqual(manager.GetConfig(), DefaultConfig()) {
 				t.Error("a refused update changed the config")
 			}
+			testutil.Equal(t, "stored size", len(testutil.Must(manager.store.Value())(t)), 0)
 		})
 	}
-}
-
-func TestCheckUpdateChangesNothing(t *testing.T) {
-	manager := NewConfigManager(DefaultConfig(), "")
-	testutil.NoError(t, manager.CheckUpdate("logging", map[string]string{"level": "debug"}))
-	if err := manager.CheckUpdate("logging", map[string]string{"level": "loud"}); err == nil {
-		t.Error("CheckUpdate() of an invalid level = nil, want an error")
-	}
-	testutil.Equal(t, "log level", manager.GetConfig().Logging.Level, DefaultConfig().Logging.Level)
 }
 
 func TestUpdateSectionAppliesValues(t *testing.T) {
@@ -85,41 +78,37 @@ func TestUpdateSectionAppliesValues(t *testing.T) {
 	testutil.Equal(t, "historyCount", policy.HistoryCount, 3)
 }
 
-// TestReplicatedListCanBeCleared proves that an empty origin list reaches the
-// other nodes too.
-func TestReplicatedListCanBeCleared(t *testing.T) {
-	manager := NewConfigManager(DefaultConfig(), "")
-	for _, origins := range [][]any{{"https://a.example.com", "https://b.example.com"}, {}} {
-		values := testutil.Must(ToStringMap(map[string]any{"corsOrigins": origins}))(t)
-		testutil.NoError(t, manager.ApplyFromRaft("rest", values))
-		testutil.Equal(t, "origin count", len(manager.GetConfig().REST.CORSOrigins), len(origins))
-	}
-}
+// clusterStore is the store of a server that has other members.
+type clusterStore struct{ *value.Memory }
 
-// TestRestoreConfigSnapshot proves that a snapshot carries what the cluster
-// changed and nothing from the config file of one node, reaches the running
-// server and leaves the config that readers hold unchanged.
-func TestRestoreConfigSnapshot(t *testing.T) {
+func (clusterStore) SoleServer() uint64 { return 0 }
+
+// A change on one server reaches the others with nothing else from its config
+// file, and leaves the config that readers hold unchanged.
+func TestClusterSharesOnlyChangedSettings(t *testing.T) {
+	store := clusterStore{&value.Memory{}}
 	file := DefaultConfig()
-	file.Server.MaxConnections, file.Server.TLSKey = 12, "/source/server.key"
+	file.Server.MaxConnections = 12
 	source := NewConfigManager(file, "")
-	testutil.NoError(t, source.ApplyFromRaft("REST", map[string]string{"rateLimit": "77", "tokenTTL": "2h"}))
-	testutil.NoError(t, source.ApplyFromRaft("server", map[string]string{"tlsCert": "/source/server.crt"}))
-	snapshot := testutil.Must(source.GetConfigSnapshot())(t)
-
+	testutil.NoError(t, source.Attach(store))
 	target, updates := newTestManager()
+	testutil.NoError(t, target.Attach(store))
 	held := target.GetConfig()
-	testutil.NoError(t, target.RestoreConfigSnapshot(snapshot))
 
-	restored := waitForUpdate(t, updates)
-	testutil.Equal(t, "rate limit", restored.REST.RateLimit, 77)
-	testutil.Equal(t, "token TTL", restored.REST.TokenTTL, 2*time.Hour)
-	testutil.Equal(t, "certificate from the cluster", restored.Server.TLSCert, "/source/server.crt")
-	testutil.Equal(t, "key of this node", restored.Server.TLSKey, held.Server.TLSKey)
-	testutil.Equal(t, "connections of this node", restored.Server.MaxConnections, held.Server.MaxConnections)
-	testutil.Equal(t, "version", target.GetVersion(), source.GetVersion())
-	testutil.Equal(t, "next snapshot", string(testutil.Must(target.GetConfigSnapshot())(t)), string(snapshot))
+	testutil.NoError(t, source.UpdateSection("REST", map[string]any{"rateLimit": 77.0, "tokenTTL": "2h", "corsOrigins": []any{}}))
+	testutil.NoError(t, target.Refresh())
+	changed := waitForUpdate(t, updates)
+	testutil.Equal(t, "rate limit", changed.REST.RateLimit, 77)
+	testutil.Equal(t, "token TTL", changed.REST.TokenTTL, 2*time.Hour)
+	testutil.Equal(t, "origin count", len(changed.REST.CORSOrigins), 0)
+	testutil.Equal(t, "connections of this server", changed.Server.MaxConnections, held.Server.MaxConnections)
 	if !reflect.DeepEqual(held, DefaultConfig()) {
-		t.Error("the restore changed the config that a reader holds")
+		t.Error("the change is in the config that a reader holds")
 	}
+
+	// The second server changes another setting and must keep the first change.
+	testutil.NoError(t, target.UpdateSection("logging", map[string]any{"level": "debug"}))
+	testutil.NoError(t, source.Refresh())
+	testutil.Equal(t, "log level", source.GetConfig().Logging.Level, "debug")
+	testutil.Equal(t, "rate limit after both changes", source.GetConfig().REST.RateLimit, 77)
 }

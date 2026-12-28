@@ -84,27 +84,29 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if h.clusterBackend != nil {
-		h.replicateConfigSection(w, r, section, data)
+	saveErr := h.configManager.UpdateSection(section, data)
+	if saveErr != nil && !errors.Is(saveErr, config.ErrNotSaved) {
+		refuseConfigChange(w, saveErr)
 		return
 	}
-
-	// Standalone mode - direct update
-	err := h.configManager.UpdateSection(section, data)
-	if err != nil && !errors.Is(err, config.ErrNotSaved) {
-		writeError(w, http.StatusBadRequest, "update_failed", err.Error())
-		return
-	}
-
-	// Get updated section
-	updated, _ := h.configManager.GetSection(section)
 
 	h.auditLog(r, "config updated", "section", section)
-	h.writeSaved(w, http.StatusOK, map[string]any{
-		"message": "config section updated",
-		"section": section,
-		"config":  updated,
-	}, err)
+	answer := map[string]any{"message": "config section updated", "section": section}
+	// A part of a section, such as security.ratelimit, has no form of its own.
+	if updated, err := h.configManager.GetSection(section); err == nil {
+		answer["config"] = updated
+	}
+	h.writeSaved(w, http.StatusOK, answer, saveErr)
+}
+
+// refuseConfigChange answers a change that has no effect, or whose result is not
+// known.
+func refuseConfigChange(w http.ResponseWriter, err error) {
+	if status, code, msg := mapBackendError(err); status == http.StatusServiceUnavailable {
+		writeError(w, status, code, msg)
+		return
+	}
+	writeError(w, http.StatusBadRequest, "update_failed", err.Error())
 }
 
 // writeSaved answers a change that is active. saveErr tells why the file does
@@ -115,37 +117,6 @@ func (h *Handlers) writeSaved(w http.ResponseWriter, status int, answer map[stri
 		answer["saveError"] = saveErr.Error()
 	}
 	writeJSON(w, status, answer)
-}
-
-// replicateConfigSection writes a valid config change to the Raft log.
-func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request, section string, data map[string]any) {
-	if !h.clusterBackend.IsLeader() {
-		writeError(w, http.StatusServiceUnavailable, "not_leader",
-			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
-		return
-	}
-
-	values, err := config.ToStringMap(data)
-	if err == nil {
-		err = h.configManager.CheckUpdate(section, values)
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "update_failed", err.Error())
-		return
-	}
-
-	version := h.configManager.GetVersion() + 1
-	if err := h.clusterBackend.ProposeConfigChange(section, values, version); err != nil {
-		writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-		return
-	}
-
-	h.auditLog(r, "config updated via Raft", "section", section)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"message":    "config section updated and replicated",
-		"section":    section,
-		"replicated": true,
-	})
 }
 
 // HandleReloadConfig handles POST /api/v1/config/reload

@@ -2,12 +2,12 @@ package backend
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
-	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -34,14 +34,21 @@ func newDirectory(t *testing.T) *ObaBackend {
 	cfg.Security.RateLimit.LockoutDuration = time.Hour
 	cfg.Security.PasswordPolicy.Enabled = false
 
-	db := testutil.Must(engine.Open(t.TempDir(), storage.DefaultEngineOptions()))(t)
-	t.Cleanup(func() { testutil.Close(t, db) })
-	b := NewBackend(db, cfg)
+	b := newEmptyStore(t).backend(cfg)
 	testutil.NoError(t, b.CreateBaseEntries(cfg.Directory.BaseDN))
-	testutil.NoError(t, b.Add(newUser(testAliceDN, "alice")))
-	testutil.NoError(t, b.Add(newUser(testBobDN, "bob")))
+	hash := testutil.Must(testUserHash())(t)
+	for uid, dn := range map[string]string{"alice": testAliceDN, "bob": testBobDN} {
+		user := newUser(dn, uid)
+		user.SetAttribute("userPassword", hash)
+		testutil.NoError(t, b.Add(user))
+	}
 	return b
 }
+
+// testUserHash hashes the password once, because each hash is slow on purpose.
+var testUserHash = sync.OnceValues(func() (string, error) {
+	return server.HashPassword(testUserPW, server.SchemePBKDF2SHA512)
+})
 
 func newUser(dn, uid string) *Entry {
 	entry := NewEntry(dn)

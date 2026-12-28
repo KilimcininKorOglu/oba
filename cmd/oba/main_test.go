@@ -196,7 +196,7 @@ func TestRun_UserAdd(t *testing.T) {
 }
 
 func TestRun_UserAddWithDN(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := newDataDir(t)
 	exitCode := run([]string{"oba", "user", "add", "-dn", "uid=test,ou=users,dc=example,dc=com", "-data-dir", tmpDir})
 	if exitCode != 0 {
 		t.Errorf("expected exit code 0 for user add with dn, got %d", exitCode)
@@ -249,11 +249,10 @@ func TestRun_UserPasswdWithDN(t *testing.T) {
 
 func TestRun_UserList(t *testing.T) {
 	// User list requires a database and a base DN
-	tmpDir := t.TempDir()
-	// First add a user to create the database
-	exitCode := run([]string{"oba", "user", "add", "-dn", "uid=test,dc=example,dc=com", "-data-dir", tmpDir})
+	tmpDir := newDataDir(t)
+	exitCode := run([]string{"oba", "user", "add", "-dn", "uid=test,ou=users,dc=example,dc=com", "-data-dir", tmpDir})
 	if exitCode != 0 {
-		t.Fatalf("failed to create database: exit code %d", exitCode)
+		t.Fatalf("failed to add a user: exit code %d", exitCode)
 	}
 	// Now list users with a base DN (required by the storage engine)
 	exitCode = run([]string{"oba", "user", "list", "-base", "dc=example,dc=com", "-data-dir", tmpDir})
@@ -263,11 +262,10 @@ func TestRun_UserList(t *testing.T) {
 }
 
 func TestRun_UserListWithBase(t *testing.T) {
-	tmpDir := t.TempDir()
-	// First add a user to create the database
+	tmpDir := newDataDir(t)
 	exitCode := run([]string{"oba", "user", "add", "-dn", "uid=test,ou=users,dc=example,dc=com", "-data-dir", tmpDir})
 	if exitCode != 0 {
-		t.Fatalf("failed to create database: exit code %d", exitCode)
+		t.Fatalf("failed to add a user: exit code %d", exitCode)
 	}
 	// Now list users with base
 	exitCode = run([]string{"oba", "user", "list", "-base", "ou=users,dc=example,dc=com", "-data-dir", tmpDir})

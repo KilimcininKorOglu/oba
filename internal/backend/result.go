@@ -1,0 +1,50 @@
+package backend
+
+import (
+	"cmp"
+	"errors"
+
+	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+)
+
+// ldapResults maps errors to the result codes of RFC 4511, appendix A. An empty
+// message stands for the text of the error itself. The first match counts.
+var ldapResults = []struct {
+	err     error
+	code    ldap.ResultCode
+	message string
+}{
+	{ErrInsufficientAccess, ldap.ResultInsufficientAccessRights, "insufficient access rights"},
+	{ErrInvalidCredentials, ldap.ResultInvalidCredentials, "invalid credentials"},
+	{ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
+	{ErrNoParent, ldap.ResultNoSuchObject, "the parent entry does not exist"},
+	{ErrEntryNotFound, ldap.ResultNoSuchObject, "entry not found"},
+	{ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
+	{ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
+	{ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},
+	{ErrPasswordRefused, ldap.ResultConstraintViolation, ""},
+	{engine.ErrUIDNotUnique, ldap.ResultConstraintViolation, "the uid belongs to another user"},
+	{engine.ErrEntryTooLarge, ldap.ResultAdminLimitExceeded, ""},
+	{ErrInvalidPlacement, ldap.ResultNamingViolation, ""},
+	{ErrInvalidDN, ldap.ResultInvalidDNSyntax, "invalid DN"},
+	{ErrInvalidEntry, ldap.ResultInvalidDNSyntax, "the entry has no DN"},
+	{ErrBelowItself, ldap.ResultUnwillingToPerform, ""},
+	{replica.ErrUnknown, ldap.ResultUnavailable, "the result is not known, the change can still take effect"},
+	{replica.ErrUnavailable, ldap.ResultUnavailable, "no server takes changes now, nothing was changed"},
+}
+
+// LDAPResult returns the LDAP result code and the message for an error of this
+// package. An unknown error is an internal one.
+func LDAPResult(err error) (ldap.ResultCode, string) {
+	if err == nil {
+		return ldap.ResultSuccess, ""
+	}
+	for _, m := range ldapResults {
+		if errors.Is(err, m.err) {
+			return m.code, cmp.Or(m.message, err.Error())
+		}
+	}
+	return ldap.ResultOther, err.Error()
+}

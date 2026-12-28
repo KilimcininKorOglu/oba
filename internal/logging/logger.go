@@ -361,8 +361,8 @@ func (l *logger) clone() *logger {
 	return &newLogger
 }
 
-// log writes a log entry. It holds no lock while the store writes, because a
-// store in a cluster waits for other nodes and for code that logs too.
+// log writes a log entry. It holds no lock while the store writes, because the
+// store waits for the disk.
 func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 	settings := l.sink.get()
 	if level < settings.level {
@@ -435,6 +435,13 @@ func (l *logger) emit(settings sinkSettings, entry map[string]any) {
 	defer l.sink.lineMu.Unlock()
 	if _, err := fmt.Fprintln(settings.output, line); err != nil {
 		reportError("write log line", err)
+	}
+}
+
+// reportError reports a failure of the logger itself, which it cannot log.
+func reportError(action string, err error) {
+	if _, werr := fmt.Fprintf(os.Stderr, "logging: %s: %v\n", action, err); werr != nil {
+		return // stderr itself is broken; no channel is left
 	}
 }
 

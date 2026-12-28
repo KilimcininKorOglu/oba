@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
@@ -9,7 +8,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -42,38 +40,11 @@ func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
 	h.SetModifyHandler(handlers.modify)
 }
 
-// ldapResults maps backend errors to LDAP results.
-var ldapResults = []struct {
-	err     error
-	code    ldap.ResultCode
-	message string
-}{
-	{backend.ErrInsufficientAccess, ldap.ResultInsufficientAccessRights, "insufficient access rights"},
-	{backend.ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
-	{backend.ErrEntryNotFound, ldap.ResultNoSuchObject, "entry not found"},
-	{backend.ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
-	{backend.ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
-	{backend.ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},
-	{backend.ErrPasswordRefused, ldap.ResultConstraintViolation, ""},
-	{engine.ErrEntryTooLarge, ldap.ResultAdminLimitExceeded, ""},
-}
-
 // operationResult returns the LDAP result for a backend error, or success for
 // nil.
 func operationResult(err error) *server.OperationResult {
-	if err == nil {
-		return &server.OperationResult{ResultCode: ldap.ResultSuccess}
-	}
-	for _, m := range ldapResults {
-		if errors.Is(err, m.err) {
-			message := m.message
-			if message == "" {
-				message = err.Error()
-			}
-			return &server.OperationResult{ResultCode: m.code, DiagnosticMessage: message}
-		}
-	}
-	return &server.OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
+	code, message := backend.LDAPResult(err)
+	return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
 }
 
 func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {

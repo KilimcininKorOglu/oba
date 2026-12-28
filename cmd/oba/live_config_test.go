@@ -30,6 +30,8 @@ type liveServer struct {
 	*LDAPServer
 	t          *testing.T
 	configFile string
+	logLevel   string
+	stopped    chan error
 	tlsAddress string
 	certs      [2][]byte // The first certificate is in use at the start.
 	client     *http.Client
@@ -85,24 +87,30 @@ rest:
   corsOrigins: [%[7]q]
 `, freeAddr(t), l.tlsAddress, dir, rootDN, rootPW, freeAddr(t), oldOrigin), 0o600))
 
-	opts := &serveOptions{configFile: l.configFile, logLevel: logLevel}
-	l.LDAPServer = testutil.Must(NewServer(testutil.Must(opts.loadConfig())(t)))(t)
-	l.setConfigFile(opts)
-	stopWatcher := l.startConfigWatcher()
-	stopped := make(chan error, 1)
-	go func() { stopped <- l.Start() }()
-	t.Cleanup(func() {
-		stopWatcher()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		testutil.NoError(t, l.Stop(ctx))
-		testutil.NoError(t, <-stopped)
-	})
-	waitFor(t, "the REST API answers", func() bool {
+	l.logLevel = logLevel
+	l.start()
+	t.Cleanup(l.stop)
+	return l
+}
+
+func (l *liveServer) start() {
+	l.t.Helper()
+	opts := &serveOptions{configFile: l.configFile, logLevel: l.logLevel}
+	srv := testutil.Must(newServer(testutil.Must(opts.loadConfig())(l.t), opts.configFile, opts.loadConfig))(l.t)
+	l.LDAPServer, l.stopped = srv, make(chan error, 1)
+	go func() { l.stopped <- srv.Start() }()
+	waitFor(l.t, "the REST API answers", func() bool {
 		resp, err := l.client.Get(l.url("/health"))
 		return err == nil && resp.Body.Close() == nil
 	})
-	return l
+}
+
+func (l *liveServer) stop() {
+	l.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	testutil.NoError(l.t, l.Stop(ctx))
+	testutil.NoError(l.t, <-l.stopped)
 }
 
 func (l *liveServer) url(path string) string {
@@ -152,7 +160,7 @@ func (l *liveServer) addUser(password string) (string, bool) {
 	l.t.Helper()
 	l.users++
 	uid := fmt.Sprintf("user%d", l.users)
-	dn := "uid=" + uid + "," + clusterUsers
+	dn := "uid=" + uid + "," + usersDN
 	resp, _ := l.send(http.MethodPost, "/entries", `{"dn":"`+dn+`","attributes":{"objectClass":["inetOrgPerson"],"uid":["`+
 		uid+`"],"cn":["`+uid+`"],"sn":["`+uid+`"],"userPassword":["`+password+`"]}}`)
 	return dn, resp.StatusCode == http.StatusCreated
@@ -203,47 +211,55 @@ func (l *liveServer) servesCert(cert []byte) bool {
 	return bytes.Equal(conn.ConnectionState().PeerCertificates[0].Raw, cert)
 }
 
+// settingChange is a setting that can change while the server runs. A %s stands
+// for the directory of the config file.
+type settingChange struct {
+	name             string
+	section, patch   string
+	oldText, newText string
+	applied          func(*liveServer) bool
+}
+
+func (c settingChange) patchIn(dir string) string { return strings.ReplaceAll(c.patch, "%s", dir) }
+
+var settingChanges = []settingChange{
+	{
+		"log level", "logging", `{"level":"warn"}`, `level: "error"`, `level: "warn"`,
+		func(l *liveServer) bool { return l.logger.GetLevel() == logging.LevelWarn },
+	},
+	{
+		"CORS origins", "rest", `{"corsOrigins":["` + newOrigin + `"]}`, oldOrigin, newOrigin,
+		func(l *liveServer) bool { return l.allowedOrigin(newOrigin) && !l.allowedOrigin(oldOrigin) },
+	},
+	{
+		"REST rate limit", "rest", `{"rateLimit":3}`, "rateLimit: 1000", "rateLimit: 3",
+		(*liveServer).limitsRequests,
+	},
+	{
+		"token TTL", "rest", `{"tokenTTL":"1h"}`, "tokenTTL: 24h", "tokenTTL: 1h",
+		func(l *liveServer) bool { return l.login(rootDN, rootPW).Cookies()[0].MaxAge == 3600 },
+	},
+	{
+		"account lockout", "security.ratelimit", `{"enabled":true,"maxAttempts":2}`,
+		"enabled: false\n    maxAttempts: 5", "enabled: true\n    maxAttempts: 2",
+		(*liveServer).locksAccounts,
+	},
+	{
+		"password policy", "security.passwordpolicy", `{"enabled":true}`,
+		"enabled: false\n    minLength", "enabled: true\n    minLength",
+		func(l *liveServer) bool { return !l.changesOwnPassword("Short-1") },
+	},
+	{
+		"TLS certificate", "server", `{"tlsCert":"%s/cert1.pem","tlsKey":"%s/key1.pem"}`,
+		"cert0.pem\"\n  tlsKey: \"%s/key0.pem", "cert1.pem\"\n  tlsKey: \"%s/key1.pem",
+		func(l *liveServer) bool { return l.servesCert(l.certs[1]) && !l.servesCert(l.certs[0]) },
+	},
+}
+
 // docs/operations.md promises that these settings change without a restart,
 // through the config file and through the REST API.
 func TestSettingsChangeWithoutRestart(t *testing.T) {
-	tests := []struct {
-		name             string
-		section, patch   string
-		oldText, newText string
-		applied          func(*liveServer) bool
-	}{
-		{
-			"log level", "logging", `{"level":"warn"}`, `level: "error"`, `level: "warn"`,
-			func(l *liveServer) bool { return l.logger.GetLevel() == logging.LevelWarn },
-		},
-		{
-			"CORS origins", "rest", `{"corsOrigins":["` + newOrigin + `"]}`, oldOrigin, newOrigin,
-			func(l *liveServer) bool { return l.allowedOrigin(newOrigin) && !l.allowedOrigin(oldOrigin) },
-		},
-		{
-			"REST rate limit", "rest", `{"rateLimit":3}`, "rateLimit: 1000", "rateLimit: 3",
-			(*liveServer).limitsRequests,
-		},
-		{
-			"token TTL", "rest", `{"tokenTTL":"1h"}`, "tokenTTL: 24h", "tokenTTL: 1h",
-			func(l *liveServer) bool { return l.login(rootDN, rootPW).Cookies()[0].MaxAge == 3600 },
-		},
-		{
-			"account lockout", "security.ratelimit", `{"enabled":true,"maxAttempts":2}`,
-			"enabled: false\n    maxAttempts: 5", "enabled: true\n    maxAttempts: 2",
-			(*liveServer).locksAccounts,
-		},
-		{
-			"password policy", "security.passwordpolicy", `{"enabled":true}`,
-			"enabled: false\n    minLength", "enabled: true\n    minLength",
-			func(l *liveServer) bool { return !l.changesOwnPassword("Short-1") },
-		},
-		{
-			"TLS certificate", "server", "", "cert0.pem\"\n  tlsKey: \"%s/key0.pem", "cert1.pem\"\n  tlsKey: \"%s/key1.pem",
-			func(l *liveServer) bool { return l.servesCert(l.certs[1]) && !l.servesCert(l.certs[0]) },
-		},
-	}
-	for _, tt := range tests {
+	for _, tt := range settingChanges {
 		for _, source := range []string{"REST API", "config file"} {
 			t.Run(tt.name+" by "+source, func(t *testing.T) {
 				t.Parallel()
@@ -251,12 +267,7 @@ func TestSettingsChangeWithoutRestart(t *testing.T) {
 				testutil.Equal(t, "applied before the change", tt.applied(l), false)
 				dir := filepath.Dir(l.configFile)
 				if source == "REST API" {
-					patch := tt.patch
-					if patch == "" {
-						patch = fmt.Sprintf(`{"tlsCert":"%[1]s/cert1.pem","tlsKey":"%[1]s/key1.pem"}`, dir)
-					}
-					resp, body := l.send(http.MethodPatch, "/config/"+tt.section, patch)
-					testutil.Equal(t, "status, "+body, resp.StatusCode, http.StatusOK)
+					l.patch(tt.section, tt.patchIn(dir))
 				} else {
 					l.editFile(strings.ReplaceAll(tt.oldText, "%s", dir), strings.ReplaceAll(tt.newText, "%s", dir))
 				}

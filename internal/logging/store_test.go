@@ -1,36 +1,12 @@
 package logging
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
-
-// fakeCluster is a leader that records every write.
-type fakeCluster struct {
-	put []string
-}
-
-func (f *fakeCluster) PutLog(entry *storage.Entry) error {
-	f.put = append(f.put, entry.DN)
-	return nil
-}
-func (f *fakeCluster) DeleteLogs(uint64) error { return nil }
-func (f *fakeCluster) DropLogs(uint64) error   { return nil }
-func (f *fakeCluster) IsLeader() bool          { return true }
-func (f *fakeCluster) LeaderAddr() string      { return "" }
-func (f *fakeCluster) NodeID() uint64          { return 1 }
-func (f *fakeCluster) Term() uint64            { return 1 }
-func (f *fakeCluster) LeaderReady() bool       { return true }
-
-func (f *fakeCluster) ForwardLog([]byte) (bool, error) {
-	return false, errors.New("a leader does not forward")
-}
 
 func openStore(t *testing.T, cfg LogStoreConfig) *LogStore {
 	t.Helper()
@@ -176,28 +152,6 @@ func TestCleanupOldArchives(t *testing.T) {
 	}
 	if len(left) != 1 || left[0].EndTime.Before(now.AddDate(0, 0, -7)) {
 		t.Errorf("archives left = %v, want only the recent one", left)
-	}
-}
-
-// TestClusterClearKeepsIDs checks that an ID is never used twice in cluster
-// mode: the state machine drops an entry whose ID it already holds.
-func TestClusterClearKeepsIDs(t *testing.T) {
-	store := openStore(t, LogStoreConfig{})
-	cluster := &fakeCluster{}
-	store.SetClusterWriter(cluster)
-
-	writeLogs(t, store, 1)
-	if err := store.Clear(); err != nil {
-		t.Fatalf("clear: %v", err)
-	}
-	writeLogs(t, store, 1)
-
-	seen := map[string]bool{}
-	for _, dn := range cluster.put {
-		if dn != "ou=logs" && seen[dn] {
-			t.Errorf("%s was written twice", dn)
-		}
-		seen[dn] = true
 	}
 }
 

@@ -239,14 +239,13 @@ func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 
 func applyRESTConfig(node *yamlNode, config *RESTConfig) error {
 	return applyFields(node, map[string]yamlSetter{
-		"enabled":        setBool(&config.Enabled),
-		"address":        setString(&config.Address),
-		"tlsAddress":     setString(&config.TLSAddress),
-		"jwtSecret":      setString(&config.JWTSecret),
-		"internalSecret": setString(&config.InternalSecret),
-		"tokenTTL":       setDuration(&config.TokenTTL),
-		"rateLimit":      setInt(&config.RateLimit),
-		"corsOrigins":    setList(&config.CORSOrigins),
+		"enabled":     setBool(&config.Enabled),
+		"address":     setString(&config.Address),
+		"tlsAddress":  setString(&config.TLSAddress),
+		"jwtSecret":   setString(&config.JWTSecret),
+		"tokenTTL":    setDuration(&config.TokenTTL),
+		"rateLimit":   setInt(&config.RateLimit),
+		"corsOrigins": setList(&config.CORSOrigins),
 	})
 }
 

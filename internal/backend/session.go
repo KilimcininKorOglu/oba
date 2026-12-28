@@ -207,29 +207,12 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 	if req == nil || req.DN == "" || req.NewRDN == "" {
 		return ErrInvalidDN
 	}
-	b := s.backend
-	oldDN := normalizeDN(req.DN)
-	newDN, err := b.calculateNewDN(oldDN, normalizeDN(req.NewRDN), req.NewSuperior)
-	if err != nil {
-		return err
-	}
-
-	check := func(dn string) error {
-		if err := s.require(acl.Delete, dn); err != nil {
+	return s.backend.moveTree(req, func(oldDN, newDN string) error {
+		if err := s.require(acl.Delete, oldDN); err != nil {
 			return err
 		}
-		return s.require(acl.Add, b.replaceParentDN(dn, oldDN, newDN))
-	}
-	if err := check(oldDN); err != nil {
-		return err
-	}
-	err = b.scan(oldDN, storage.ScopeSubtree, func(entry *storage.Entry) error {
-		return check(normalizeDN(entry.DN))
+		return s.require(acl.Add, newDN)
 	})
-	if err != nil {
-		return err
-	}
-	return b.ModifyDN(req)
 }
 
 // Compare tells if the attribute has the value. The user needs the compare right
@@ -284,7 +267,7 @@ func (s *Session) LockStatus(dn string) (bool, error) {
 // error. Errors of visit are returned unchanged.
 func (b *ObaBackend) scan(baseDN string, scope storage.Scope, visit func(*storage.Entry) error) error {
 	return b.view(func(txn any) error {
-		iter := b.engine.SearchByDN(txn, baseDN, scope)
+		iter := b.data.SearchByDN(txn, baseDN, scope)
 		defer iter.Close()
 
 		for iter.Next() {

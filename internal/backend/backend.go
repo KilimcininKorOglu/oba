@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/password"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -76,45 +76,34 @@ type Backend interface {
 	RecordAuthSuccess(dn string)
 }
 
-// ObaBackend implements the Backend interface using the ObaDB storage engine.
+// ObaBackend implements the Backend interface on a replicated database.
 type ObaBackend struct {
-	engine       storage.StorageEngine
+	store        Store
+	data         storage.Reader
 	schema       *schema.Schema
 	rootDN       string
 	rootPW       string
-	changeStream *stream.Broker
-
-	// Cluster mode support
-	clusterWriter ClusterWriter
-
-	locks        *entryLocks
+	changeStream *ChangeFeed
 	accessPolicy AccessPolicy
+	recent       recentLogins
+	loginWriter  sync.WaitGroup
 
 	// Security settings (hot-reloadable)
 	rateLimitEnabled  bool
 	rateLimitAttempts int
 	rateLimitDuration time.Duration
 	passwordPolicy    *password.Policy
-	accountLockouts   map[string]*password.AccountLockout
 	securityMu        sync.RWMutex
 }
 
-// ClusterWriter interface for cluster-aware write operations.
-// When set, write operations are routed through this interface for Raft consensus.
-type ClusterWriter interface {
-	Put(entry *storage.Entry) error
-	Delete(dn string) error
-	ModifyDN(oldDN string, newEntry *storage.Entry) error
-	IsLeader() bool
-}
-
-// NewBackend creates a new ObaBackend with the given storage engine and configuration.
-func NewBackend(engine storage.StorageEngine, cfg *config.Config) *ObaBackend {
+// NewBackend creates a new ObaBackend. The feed must be the listener of the
+// store.
+func NewBackend(store Store, feed *ChangeFeed, cfg *config.Config) *ObaBackend {
 	b := &ObaBackend{
-		engine:          engine,
-		changeStream:    stream.NewBroker(),
-		locks:           newEntryLocks(),
-		accountLockouts: make(map[string]*password.AccountLockout),
+		store:        store,
+		data:         store.Data(),
+		changeStream: feed,
+		recent:       newRecentLogins(),
 	}
 
 	if cfg != nil {
@@ -141,32 +130,6 @@ func NewBackend(engine storage.StorageEngine, cfg *config.Config) *ObaBackend {
 	}
 
 	return b
-}
-
-// CreateBaseEntries creates the entry baseDN with ou=users and ou=groups below
-// it, if baseDN does not exist. In cluster mode the entries go through Raft like
-// every other write, so only the leader can call it.
-func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
-	if baseDN == "" {
-		return nil
-	}
-	base := normalizeDN(baseDN)
-	if _, err := b.getEntry(base); !errors.Is(err, ErrEntryNotFound) {
-		return err
-	}
-
-	// The base entry comes last: it marks the set as complete, so an interrupted
-	// run is finished by the next one.
-	for _, entry := range []*Entry{
-		organizationalUnit("users", base),
-		organizationalUnit("groups", base),
-		baseEntry(base),
-	} {
-		if err := b.Add(entry); err != nil && !errors.Is(err, ErrEntryExists) {
-			return fmt.Errorf("create base entry %s: %w", entry.DN, err)
-		}
-	}
-	return nil
 }
 
 func organizationalUnit(name, base string) *Entry {
@@ -202,13 +165,6 @@ func extractDCFromDN(dn string) string {
 // SetSchema sets the schema for entry validation.
 func (b *ObaBackend) SetSchema(s *schema.Schema) {
 	b.schema = s
-}
-
-// SetClusterWriter sets the cluster writer for cluster-aware write operations.
-// When set, all write operations (Add, Delete, Modify, ModifyDN) are routed
-// through the cluster writer for Raft consensus replication.
-func (b *ObaBackend) SetClusterWriter(cw ClusterWriter) {
-	b.clusterWriter = cw
 }
 
 // Bind authenticates a user with the given DN and password.
@@ -316,9 +272,9 @@ func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entr
 		// The engine search by filter covers only the whole subtree.
 		var iter storage.Iterator
 		if f != nil && storage.Scope(scope) == storage.ScopeSubtree {
-			iter = b.engine.SearchByFilter(txn, normalizedBaseDN, matcher)
+			iter = b.data.SearchByFilter(txn, normalizedBaseDN, matcher)
 		} else {
-			iter = b.engine.SearchByDN(txn, normalizedBaseDN, storage.Scope(scope))
+			iter = b.data.SearchByDN(txn, normalizedBaseDN, storage.Scope(scope))
 		}
 		defer iter.Close()
 
@@ -335,100 +291,6 @@ func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entr
 	return results, nil
 }
 
-// Add adds a new entry to the directory.
-// This is a convenience method that calls AddWithBindDN with an empty bindDN.
-func (b *ObaBackend) Add(entry *Entry) error {
-	return b.AddWithBindDN(entry, "")
-}
-
-// AddWithBindDN adds a new entry to the directory with operational attributes.
-// The bindDN is used to set creatorsName and modifiersName.
-func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
-	if entry == nil || entry.DN == "" {
-		return ErrInvalidEntry
-	}
-
-	normalizedDN := normalizeDN(entry.DN)
-	entry.DN = normalizedDN
-
-	// Set operational attributes for add operation
-	SetOperationalAttrs(entry, OpAdd, bindDN)
-
-	if err := b.protectEntry(entry, bindDN); err != nil {
-		return err
-	}
-	if err := b.checkEntry(entry); err != nil {
-		return err
-	}
-
-	defer b.locks.lock(normalizedDN)()
-	storageEntry := convertToStorageEntry(entry)
-	if err := b.insert(storageEntry); err != nil {
-		return err
-	}
-
-	// Emit change event after successful commit
-	b.emitChange(stream.OpInsert, normalizedDN, storageEntry)
-
-	return nil
-}
-
-// insert stores a new entry. It returns ErrEntryExists when the DN is taken.
-func (b *ObaBackend) insert(entry *storage.Entry) error {
-	if b.clusterWriter == nil {
-		return b.update(func(txn any) error {
-			if err := b.checkAbsent(txn, entry.DN); err != nil {
-				return err
-			}
-			return wrapStorageError(b.engine.Put(txn, entry))
-		})
-	}
-
-	// The checks read local data; the write itself goes through Raft.
-	err := b.view(func(txn any) error {
-		// Reject orphan writes under managed OUs early.
-		if dnUnderOU(entry.DN, "users") || dnUnderOU(entry.DN, "groups") {
-			if err := b.checkParent(txn, entry.DN); err != nil {
-				return err
-			}
-		}
-		return b.checkAbsent(txn, entry.DN)
-	})
-	if err != nil {
-		return err
-	}
-	return b.put(entry)
-}
-
-// Delete removes an entry from the directory.
-func (b *ObaBackend) Delete(dn string) error {
-	if dn == "" {
-		return ErrInvalidDN
-	}
-
-	normalizedDN := normalizeDN(dn)
-	defer b.locks.lock(normalizedDN)()
-
-	var err error
-	if b.clusterWriter != nil {
-		// The check reads local data; the delete itself goes through Raft.
-		err = b.view(func(txn any) error { return b.checkDeletable(txn, normalizedDN) })
-		if err == nil {
-			err = wrapStorageError(b.clusterWriter.Delete(normalizedDN))
-		}
-	} else {
-		err = b.deleteLocal(normalizedDN)
-	}
-	if err != nil {
-		return err
-	}
-
-	// Emit change event after successful commit
-	b.emitChange(stream.OpDelete, normalizedDN, nil)
-
-	return nil
-}
-
 // HasChildren returns true if the entry has child entries.
 func (b *ObaBackend) HasChildren(dn string) (bool, error) {
 	if dn == "" {
@@ -440,73 +302,31 @@ func (b *ObaBackend) HasChildren(dn string) (bool, error) {
 	var hasChildren bool
 	err := b.view(func(txn any) error {
 		var err error
-		hasChildren, err = b.engine.HasChildren(txn, normalizedDN)
+		hasChildren, err = b.data.HasChildren(txn, normalizedDN)
 		return err
 	})
 	return hasChildren, err
 }
 
-// Modify modifies an existing entry.
-// This is a convenience method that calls ModifyWithBindDN with an empty bindDN.
-func (b *ObaBackend) Modify(dn string, changes []Modification) error {
-	return b.ModifyWithBindDN(dn, changes, "")
-}
-
-// ModifyWithBindDN modifies an existing entry with operational attributes.
-// The bindDN is used to set modifiersName.
-func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN string) error {
-	if dn == "" {
-		return ErrInvalidDN
-	}
-
-	if len(changes) == 0 {
-		return nil
-	}
-
-	normalizedDN := normalizeDN(dn)
-
-	changes, err := b.protectChanges(changes, bindDN)
-	if err != nil {
-		return err
-	}
-
-	defer b.locks.lock(normalizedDN)()
-	entry, err := b.getEntry(normalizedDN)
-	if err != nil {
-		return err
-	}
-	for _, mod := range changes {
-		applyModification(entry, mod)
-	}
-
-	// Set operational attributes for modify operation
-	SetOperationalAttrs(entry, OpModify, bindDN)
-
-	if err := b.checkEntry(entry); err != nil {
-		return err
-	}
-
-	modifiedStorageEntry := convertToStorageEntry(entry)
-	if err := b.put(modifiedStorageEntry); err != nil {
-		return err
-	}
-
-	// Emit change event after successful commit
-	b.emitChange(stream.OpUpdate, normalizedDN, modifiedStorageEntry)
-
-	return nil
-}
-
 // getEntry retrieves an entry by DN.
 func (b *ObaBackend) getEntry(dn string) (*Entry, error) {
-	var entry *Entry
+	stored, err := b.getStored(dn)
+	if err != nil {
+		return nil, err
+	}
+	return convertFromStorageEntry(stored), nil
+}
+
+// getStored returns the stored entry, or ErrEntryNotFound.
+func (b *ObaBackend) getStored(dn string) (*storage.Entry, error) {
+	var entry *storage.Entry
 	err := b.view(func(txn any) error {
-		storageEntry, err := b.engine.Get(txn, dn)
-		if err != nil {
+		var err error
+		entry, err = b.data.Get(txn, dn)
+		if errors.Is(err, engine.ErrEntryNotFound) {
 			return ErrEntryNotFound
 		}
-		entry = convertFromStorageEntry(storageEntry)
-		return nil
+		return wrapStorageError(err)
 	})
 	if err != nil {
 		return nil, err
@@ -592,9 +412,14 @@ func (w *filterMatcherWrapper) Match(entry *storage.Entry) bool {
 
 // normalizeDN returns the one spelling of a DN that names an entry in the
 // storage, the access rules, the lockouts and the root account: lowercase and
-// without spaces around the parts.
+// without spaces around the parts. An invalid DN names no entry and stays as it
+// is.
 func normalizeDN(dn string) string {
-	return acl.NewMatcher().NormalizeDN(dn)
+	canonical, err := writtenDN(dn)
+	if err != nil {
+		return dn
+	}
+	return canonical
 }
 
 // wrapStorageError wraps a storage error with a backend error.
@@ -628,26 +453,13 @@ func (b *ObaBackend) ChangeStreamStats() stream.BrokerStats {
 	return b.changeStream.Stats()
 }
 
-// emitChange publishes a change event to all matching subscribers.
-func (b *ObaBackend) emitChange(op stream.OperationType, dn string, entry *storage.Entry) {
-	if !b.changeStream.HasSubscribers() {
-		return
-	}
-	b.changeStream.Publish(stream.ChangeEvent{
-		Operation: op,
-		DN:        dn,
-		Entry:     entry,
-	})
-}
-
-// Close closes the backend and releases resources.
+// Close ends the background work and the subscriptions. Call it before the store
+// closes.
 func (b *ObaBackend) Close() {
-	if b.changeStream != nil {
-		b.changeStream.Close()
-	}
+	b.loginWriter.Wait()
+	b.changeStream.Close()
 }
 
-// Returns an iterator over matching entries.
 // Ensure ObaBackend implements Backend interface.
 var _ Backend = (*ObaBackend)(nil)
 
@@ -659,12 +471,6 @@ func (b *ObaBackend) SetRateLimitConfig(enabled bool, maxAttempts int, lockoutDu
 	b.rateLimitEnabled = enabled
 	b.rateLimitAttempts = maxAttempts
 	b.rateLimitDuration = lockoutDuration
-
-	// Update existing lockouts with new settings
-	for _, lockout := range b.accountLockouts {
-		lockout.SetMaxFailures(maxAttempts)
-		lockout.SetLockoutDuration(lockoutDuration)
-	}
 }
 
 // GetRateLimitConfig returns the current rate limit configuration.
@@ -688,87 +494,9 @@ func (b *ObaBackend) GetPasswordPolicy() *password.Policy {
 	return b.passwordPolicy
 }
 
-// GetAccountLockout returns the lockout state for a DN.
-func (b *ObaBackend) GetAccountLockout(dn string) *password.AccountLockout {
-	b.securityMu.Lock()
-	defer b.securityMu.Unlock()
-
-	normalizedDN := normalizeDN(dn)
-	lockout, exists := b.accountLockouts[normalizedDN]
-	if !exists {
-		lockout = password.NewAccountLockout(b.rateLimitAttempts, b.rateLimitDuration, 0)
-		b.accountLockouts[normalizedDN] = lockout
-	}
-	return lockout
-}
-
-// IsAccountLocked checks if failed logins have locked an account. Bind checks the
-// lock of an administrator, because only a client with the password may learn it.
-func (b *ObaBackend) IsAccountLocked(dn string) bool {
-	enabled, _, _ := b.GetRateLimitConfig()
-	return enabled && b.GetAccountLockout(dn).IsLocked()
-}
-
-// LockStatus tells if an account is locked, by failed logins or by an
-// administrator.
-func (b *ObaBackend) LockStatus(dn string) (bool, error) {
-	if b.IsAccountLocked(dn) {
-		return true, nil
-	}
-	entry, err := b.getEntry(normalizeDN(dn))
-	if errors.Is(err, ErrEntryNotFound) {
-		return false, nil
-	}
-	return err == nil && entry.HasAttribute(AccountLockedAttribute), err
-}
-
-// RecordAuthFailure records a failed authentication attempt.
-func (b *ObaBackend) RecordAuthFailure(dn string) {
-	if enabled, _, _ := b.GetRateLimitConfig(); enabled {
-		b.GetAccountLockout(dn).RecordFailure()
-	}
-}
-
-// RecordAuthSuccess records a successful authentication.
-func (b *ObaBackend) RecordAuthSuccess(dn string) {
-	if enabled, _, _ := b.GetRateLimitConfig(); enabled {
-		b.GetAccountLockout(dn).RecordSuccess()
-	}
-}
-
-// UnlockAccount removes both locks of an account, the one of failed logins and
-// the one of an administrator. An account without an entry, such as the root
-// account, has only the first one.
-func (b *ObaBackend) UnlockAccount(dn, bindDN string) error {
-	b.GetAccountLockout(dn).Unlock()
-
-	entry, err := b.getEntry(normalizeDN(dn))
-	if errors.Is(err, ErrEntryNotFound) {
-		return nil
-	}
-	if err != nil || !entry.HasAttribute(AccountLockedAttribute) {
-		return err
-	}
-	return b.ModifyWithBindDN(dn, []Modification{{Type: ModDelete, Attribute: AccountLockedAttribute}}, bindDN)
-}
-
 // Stats returns storage engine statistics.
 func (b *ObaBackend) Stats() *storage.EngineStats {
-	return b.engine.Stats()
-}
-
-// GetLockedAccountCount returns the number of currently locked accounts.
-func (b *ObaBackend) GetLockedAccountCount() int {
-	b.securityMu.RLock()
-	defer b.securityMu.RUnlock()
-
-	count := 0
-	for _, lockout := range b.accountLockouts {
-		if lockout.IsLocked() {
-			count++
-		}
-	}
-	return count
+	return b.data.Stats()
 }
 
 // GetDisabledAccountCount returns the number of disabled accounts.

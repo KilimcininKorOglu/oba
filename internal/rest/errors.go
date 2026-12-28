@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
-	"github.com/KilimcininKorOglu/oba/internal/ldap"
-	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -24,7 +22,10 @@ var backendErrors = []struct {
 	{backend.ErrInsufficientAccess, http.StatusForbidden, "insufficient_access", "insufficient access rights"},
 	{backend.ErrTimeLimitExceeded, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
 	{backend.ErrPasswordRefused, http.StatusBadRequest, "password_refused", ""},
-	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
+	{replica.ErrUnknown, http.StatusServiceUnavailable, "result_unknown", "the result is not known, the change can still take effect"},
+	{replica.ErrUnavailable, http.StatusServiceUnavailable, "unavailable", "no server takes changes now, nothing was changed"},
+	{backend.ErrNoParent, http.StatusNotFound, "parent_not_found", "the parent entry does not exist"},
+	{backend.ErrBelowItself, http.StatusBadRequest, "below_itself", ""},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrEntryTooLarge, http.StatusRequestEntityTooLarge, "entry_too_large", ""},
 	{backend.ErrInvalidPlacement, http.StatusBadRequest, "invalid_placement", "entry must be under the correct OU"},
@@ -46,35 +47,7 @@ func mapBackendError(err error) (int, string, string) {
 			return m.status, m.code, cmp.Or(m.message, err.Error())
 		}
 	}
-	text := strings.ToLower(err.Error())
-	if strings.Contains(text, "uid attribute") && strings.Contains(text, "unique") {
-		return http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"
-	}
 	return http.StatusInternalServerError, "internal_error", err.Error()
-}
-
-// ldapResultCodeFromError returns LDAP result code from backend error.
-func ldapResultCodeFromError(err error) int {
-	switch {
-	case errors.Is(err, backend.ErrInsufficientAccess):
-		return int(ldap.ResultInsufficientAccessRights)
-	case errors.Is(err, backend.ErrPasswordRefused):
-		return int(ldap.ResultConstraintViolation)
-	case errors.Is(err, backend.ErrInvalidCredentials):
-		return int(ldap.ResultInvalidCredentials)
-	case errors.Is(err, backend.ErrEntryNotFound):
-		return int(ldap.ResultNoSuchObject)
-	case errors.Is(err, backend.ErrEntryExists):
-		return int(ldap.ResultEntryAlreadyExists)
-	case errors.Is(err, backend.ErrInvalidDN):
-		return int(ldap.ResultInvalidDNSyntax)
-	case errors.Is(err, backend.ErrNotAllowedOnNonLeaf):
-		return int(ldap.ResultNotAllowedOnNonLeaf)
-	case errors.Is(err, engine.ErrEntryTooLarge):
-		return int(ldap.ResultAdminLimitExceeded)
-	default:
-		return int(ldap.ResultOther)
-	}
 }
 
 // writeJSON writes a JSON response. The data is encoded before the header is

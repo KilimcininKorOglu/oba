@@ -103,18 +103,15 @@ func serve(opts *serveOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	srv, err := NewServer(cfg)
+	srv, err := newServer(cfg, opts.configFile, opts.loadConfig)
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
-	srv.setConfigFile(opts)
 
 	if err := srv.writePIDFile(); err != nil {
 		return errors.Join(err, srv.discard())
 	}
 	defer func() { err = errors.Join(err, srv.removePIDFile()) }()
-
-	defer srv.startConfigWatcher()()
 
 	return srv.run()
 }
@@ -140,7 +137,7 @@ func (s *LDAPServer) run() error {
 			s.logger.Info("received signal, shutting down", "signal", sig.String())
 			return s.shutdown()
 		case err := <-errCh:
-			return err
+			return errors.Join(err, s.shutdown()) // The database must close cleanly.
 		}
 	}
 }
@@ -154,55 +151,4 @@ func (s *LDAPServer) shutdown() error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
-}
-
-// setConfigFile connects the server to its config file, so the REST API and
-// the cluster can change the configuration. Without a file it only connects
-// the ACL manager. The overrides of opts stay valid when the file is read again.
-func (s *LDAPServer) setConfigFile(opts *serveOptions) {
-	sysLogger := s.logger.WithSource("system")
-	s.configFile = opts.configFile
-
-	if s.configFile != "" {
-		s.configManager = config.NewConfigManager(s.config, s.configFile)
-		s.configManager.SetLoader(opts.loadConfig)
-		s.configManager.SetOnUpdate(s.handleConfigReload)
-		if s.restServer != nil {
-			s.restServer.SetConfigManager(s.configManager)
-		}
-		if s.clusterBackend != nil {
-			s.clusterBackend.SetConfigApplier(s.configManager)
-			sysLogger.Info("config manager cluster replication enabled")
-		}
-	}
-
-	if s.clusterBackend != nil && s.aclManager != nil {
-		s.clusterBackend.SetACLApplier(s.aclManager)
-		sysLogger.Info("ACL manager cluster replication enabled")
-	}
-}
-
-// startConfigWatcher watches the config file, if there is one, and returns a
-// function that stops the watcher.
-func (s *LDAPServer) startConfigWatcher() (stop func()) {
-	if s.configFile == "" {
-		return func() {}
-	}
-
-	sysLogger := s.logger.WithSource("system")
-	watcher, err := config.NewConfigWatcher(&config.WatcherConfig{
-		FilePath: s.configFile,
-		OnChange: s.configManager.ReloadEdits,
-		OnError: func(err error) {
-			s.logger.WithSource("config").Error("config reload failed", "error", err)
-		},
-	})
-	if err != nil {
-		sysLogger.Warn("failed to create config watcher", "error", err)
-		return func() {}
-	}
-	s.configWatcher = watcher
-	watcher.Start()
-	sysLogger.Info("config file watcher started", "file", s.configFile)
-	return watcher.Stop
 }

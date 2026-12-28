@@ -91,17 +91,17 @@ func TestSearchPages(t *testing.T) {
 		entries       int
 		hasMore       bool
 	}{
-		{"all", "", "", 3, false},
+		{"all", "", "", 4, false},
 		{"first page", "0", "2", 2, true},
-		{"last page", "2", "2", 1, false},
-		{"exact end", "1", "2", 2, false},
-		{"after the end", "3", "2", 0, false},
+		{"last page", "3", "2", 1, false},
+		{"exact end", "2", "2", 2, false},
+		{"after the end", "4", "2", 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dns, response := searchDNs(t, h, url.Values{"baseDN": {base}, "offset": {tt.offset}, "limit": {tt.limit}})
 			testutil.Equal(t, "entries", len(dns), tt.entries)
-			testutil.Equal(t, "totalCount", response.TotalCount, 3)
+			testutil.Equal(t, "totalCount", response.TotalCount, 4)
 			testutil.Equal(t, "hasMore", response.HasMore, tt.hasMore)
 		})
 	}
@@ -127,8 +127,8 @@ func TestSearchScopeWithFilter(t *testing.T) {
 		want  []string
 	}{
 		{"base", []string{"dc=example,dc=com"}},
-		{"one", []string{"ou=users,dc=example,dc=com"}},
-		{"sub", []string{"dc=example,dc=com", "ou=users,dc=example,dc=com", bulkTestDN}},
+		{"one", []string{"ou=groups,dc=example,dc=com", "ou=users,dc=example,dc=com"}},
+		{"sub", []string{"dc=example,dc=com", "ou=groups,dc=example,dc=com", "ou=users,dc=example,dc=com", bulkTestDN}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.scope, func(t *testing.T) {

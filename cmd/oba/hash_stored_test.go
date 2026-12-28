@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -69,43 +68,20 @@ func oldUsers() []*storage.Entry {
 }
 
 func TestStartHashesStoredPasswords(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Directory.BaseDN = "dc=example,dc=com"
-	srv := testutil.Must(newOfflineServer(cfg, t.TempDir()))(t)
-	for _, user := range oldUsers() {
-		txn := testutil.Must(srv.engine.Begin())(t)
-		testutil.NoError(t, srv.engine.Put(txn, user))
-		testutil.NoError(t, srv.engine.Commit(txn))
-	}
+	dir := t.TempDir()
+	db := testutil.Must(engine.Open(dir, storage.DefaultEngineOptions()))(t)
+	testutil.NoError(t, storage.Update(db, func(tx any) error {
+		for _, user := range oldUsers() {
+			if err := db.Put(tx, user); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	testutil.NoError(t, db.Close())
 
+	srv := testutil.Must(newOfflineServer(directoryConfig(), dir))(t)
 	testutil.NoError(t, srv.Start())
 	checkHashedUsers(t, srv)
 	testutil.NoError(t, srv.Stop(context.Background()))
-}
-
-// In a cluster the leader hashes the passwords through Raft, so all nodes store
-// the same hash.
-func TestClusterHashesStoredPasswords(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "cluster")
-	peers := []config.PeerConfig{{ID: 1, Addr: freeAddr(t)}, {ID: 2, Addr: freeAddr(t)}, {ID: 3, Addr: freeAddr(t)}}
-	servers := startCluster(t, dir, peers)
-	sameEntries(t, servers, clusterBaseDNs)
-	leader := servers[slices.IndexFunc(servers, func(s *LDAPServer) bool { return s.clusterBackend.IsLeader() })]
-	for _, user := range oldUsers() {
-		testutil.NoError(t, leader.clusterBackend.Put(user))
-	}
-	stopCluster(t, servers)
-
-	servers = startCluster(t, dir, peers)
-	for _, srv := range servers {
-		waitFor(t, "the node has all users", func() bool { return storedAttribute(t, srv, carolDN, "sn") != nil })
-		checkHashedUsers(t, srv)
-	}
-	want := storedAttribute(t, servers[0], aliceDN, "userpassword")
-	for _, srv := range servers[1:] {
-		if got := storedAttribute(t, srv, aliceDN, "userpassword"); !slices.Equal(got, want) {
-			t.Errorf("the nodes store different hashes: %v and %v", got, want)
-		}
-	}
-	stopCluster(t, servers)
 }

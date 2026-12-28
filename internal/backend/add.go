@@ -1,55 +1,76 @@
 package backend
 
 import (
-	"strings"
+	"errors"
+	"fmt"
 
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// ErrNoParent is returned when the parent entry does not exist.
-var ErrNoParent = ErrEntryNotFound
+// ErrNoParent is returned when the parent entry does not exist. It counts as
+// ErrEntryNotFound, because RFC 4511 (4.7) gives both the same result.
+var ErrNoParent = fmt.Errorf("%w: the parent entry does not exist", ErrEntryNotFound)
 
-// ErrObjectClassRequired is returned when an entry is missing the objectClass attribute.
-var ErrObjectClassRequired = ErrInvalidEntry
+// baseEntriesName is the value that tells that the base entries were created. An
+// administrator can delete them later, so a start must not create them again.
+const baseEntriesName = "base-entries"
 
-// AddEntry adds a new entry to the directory with full validation.
-// This method accepts a storage.Entry and performs the following checks:
-// 1. Validates the DN is not empty
-// 2. Checks if the entry already exists (returns ErrEntryExists)
-// 3. Checks if the parent entry exists (returns ErrNoParent)
-// 4. Validates that objectClass attribute is present
-// 5. Validates entry against schema if available
-// 6. Inserts the entry into storage within a transaction
-func (b *ObaBackend) AddEntry(entry *storage.Entry) error {
+// CreateBaseEntries creates the entry baseDN with ou=users and ou=groups below
+// it in a new database. An interrupted run is finished by the next one.
+func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
+	if baseDN == "" {
+		return nil
+	}
+	if _, created, err := b.store.Value(baseEntriesName); err != nil || created {
+		return err
+	}
+	base, err := writtenDN(baseDN)
+	if err != nil {
+		return fmt.Errorf("base DN %q: %w", baseDN, err)
+	}
+	for _, entry := range []*Entry{baseEntry(base), organizationalUnit("users", base), organizationalUnit("groups", base)} {
+		if err := b.add(entry, "", entry.DN == base); err != nil && !errors.Is(err, ErrEntryExists) {
+			return fmt.Errorf("create base entry %s: %w", entry.DN, err)
+		}
+	}
+	return b.write(baseEntriesName, func() (replica.Operation, error) {
+		return replica.Set{Name: baseEntriesName, Value: []byte(base)}, nil
+	})
+}
+
+// Add adds a new entry to the directory.
+// This is a convenience method that calls AddWithBindDN with an empty bindDN.
+func (b *ObaBackend) Add(entry *Entry) error {
+	return b.AddWithBindDN(entry, "")
+}
+
+// AddWithBindDN adds a new entry to the directory with operational attributes.
+// The bindDN is used to set creatorsName and modifiersName.
+func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
+	return b.add(entry, bindDN, false)
+}
+
+// add stores a new entry. Only the top entry of the directory needs no parent.
+func (b *ObaBackend) add(entry *Entry, bindDN string, top bool) error {
 	if entry == nil || entry.DN == "" {
 		return ErrInvalidEntry
 	}
-
-	normalizedDN := normalizeDN(entry.DN)
-
-	if !hasStorageObjectClass(entry) {
-		return ErrObjectClassRequired
-	}
-
-	// Convert to backend entry for validation
-	backendEntry := convertFromStorageEntry(entry)
-	backendEntry.DN = normalizedDN
-	if err := b.protectEntry(backendEntry, ""); err != nil {
+	dn, err := writtenDN(entry.DN)
+	if err != nil {
 		return err
 	}
-	if err := b.checkEntry(backendEntry); err != nil {
+	entry.DN = dn
+	SetOperationalAttrs(entry, OpAdd, bindDN)
+
+	if err := b.protectEntry(entry, bindDN); err != nil {
 		return err
 	}
-	storageEntry := convertToStorageEntry(backendEntry)
-
-	return b.update(func(txn any) error {
-		if err := b.checkAbsent(txn, normalizedDN); err != nil {
-			return err
-		}
-		if err := b.checkParent(txn, normalizedDN); err != nil {
-			return err
-		}
-		return wrapStorageError(b.engine.Put(txn, storageEntry))
+	if err := b.checkEntry(entry); err != nil {
+		return err
+	}
+	return b.write(dn, func() (replica.Operation, error) {
+		return replica.Add{Entry: convertToStorageEntry(entry), Top: top}, nil
 	})
 }
 
@@ -59,35 +80,9 @@ func (b *ObaBackend) GetEntry(dn string) (*storage.Entry, error) {
 	if dn == "" {
 		return nil, ErrInvalidDN
 	}
-
-	normalizedDN := normalizeDN(dn)
-
-	var entry *storage.Entry
-	err := b.view(func(txn any) error {
-		found, err := b.engine.Get(txn, normalizedDN)
-		if err == nil {
-			entry = found
-		}
-		return nil // A missing entry is no error here.
-	})
-	if err != nil {
-		return nil, err
+	entry, err := b.getStored(normalizeDN(dn))
+	if errors.Is(err, ErrEntryNotFound) {
+		return nil, nil
 	}
-	return entry, nil
-}
-
-// hasStorageObjectClass checks if the storage entry has an objectClass attribute with at least one value.
-func hasStorageObjectClass(entry *storage.Entry) bool {
-	if entry == nil || entry.Attributes == nil {
-		return false
-	}
-
-	// Check for objectClass attribute (case-insensitive)
-	for name, values := range entry.Attributes {
-		if strings.EqualFold(name, "objectclass") {
-			return len(values) > 0
-		}
-	}
-
-	return false
+	return entry, err
 }

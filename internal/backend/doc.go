@@ -27,11 +27,13 @@
 //
 // # Creating a Backend
 //
-// Create a new backend with a storage engine and configuration:
+// Create a new backend with a replicated store and configuration. The feed is the
+// listener of the store, so that watchers also see the changes of other servers:
 //
-//	engine, err := storage.NewEngine(opts)
+//	feed := backend.NewChangeFeed()
+//	store, err := replica.OpenSingle(db, feed, dataDir, logger)
 //	if err != nil {
-//	    log.Fatal(err)
+//	    return err
 //	}
 //
 //	cfg := &config.Config{
@@ -41,7 +43,7 @@
 //	    },
 //	}
 //
-//	backend := backend.NewBackend(engine, cfg)
+//	b := backend.NewBackend(store, feed, cfg)
 //
 // # Entry Operations
 //

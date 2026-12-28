@@ -32,8 +32,9 @@ func modifyPassword(b *ObaBackend, kind ModificationType, values ...string) erro
 // docs/security.md: passwords are never stored in plain text.
 func TestPasswordsAreStoredAsHashes(t *testing.T) {
 	b := newDirectory(t)
-	checkHashed(t, storedPasswords(t, b, testAliceDN), 1)
-	testutil.NoError(t, b.Bind(testAliceDN, testUserPW))
+	testutil.NoError(t, b.Add(newUser(testCarolDN, "carol")))
+	checkHashed(t, storedPasswords(t, b, testCarolDN), 1)
+	testutil.NoError(t, b.Bind(testCarolDN, testUserPW))
 
 	testutil.NoError(t, modifyPassword(b, ModReplace, "Replaced-1"))
 	checkHashed(t, storedPasswords(t, b, testAliceDN), 1)

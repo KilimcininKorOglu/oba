@@ -174,11 +174,11 @@ func (a *ACL) coversAllAttributes() bool {
 type Config struct {
 	// DefaultPolicy is applied when no rules match.
 	// Can be "allow" or "deny". Default is "deny".
-	DefaultPolicy string
+	DefaultPolicy string `json:"defaultPolicy"`
 
 	// Rules is the ordered list of ACL rules.
 	// Rules are evaluated in order; first match wins.
-	Rules []*ACL
+	Rules []*ACL `json:"rules"`
 }
 
 // NewConfig creates a new ACL configuration with default deny policy.

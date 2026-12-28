@@ -130,7 +130,11 @@ A connection is accepted only when the certificate comes from the authority of t
 
 The settings that can change at run time and the access rules are part of the replicated state. The files give the first values. After the first change through the API, every restart uses the stored values.
 
-With one member, the server also writes an API change to the file and takes an edit of the file as a change. With more members the files have no effect after the first change, because the files of the servers can differ.
+With one member, the server also writes an API change to the file and takes an edit of the file as a change, also an edit made while the server was stopped. With more members the files have no effect after the first change, because the files of the servers can differ.
+
+To find an edit, each stored value holds a note: the ID of the server and the content of its file at the last use. When the note is of this server and the file has another content, the file was edited. When the note is of another server, the file proves nothing, so the stored value stays and the note is renewed. Settings have one note per setting, the access rules have one note for the whole list.
+
+A change that the server could not write to its file is active and stored. The answer says that the file is behind.
 
 ## Server Logs
 
@@ -141,7 +145,7 @@ The log API asks all members over the cluster connection and merges the answers 
 ## Commands on the Data Directory
 
 - `oba user` writes to a stopped server only when it is the only member. In a larger cluster it refuses and names the API, because a local change would make the servers different.
-- `oba restore` creates the data of a single server with a new cluster ID. The other servers then join with empty directories.
+- `oba restore` creates the data of a single server with a new cluster ID. It leaves a mark in the directory, and the next start drops the old log and the old members. The other servers then join with empty directories.
 
 ## Tests
 

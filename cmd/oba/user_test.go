@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -95,7 +96,7 @@ func TestIsAccountLocked(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			entry := storage.NewEntry("cn=test,dc=example,dc=com")
 			if tt.lockedTime != "" {
-				entry.SetStringAttribute(pwdAccountLockedTimeAttr, tt.lockedTime)
+				entry.SetStringAttribute(backend.AccountLockedAttribute, tt.lockedTime)
 			}
 
 			result := isAccountLocked(entry)
@@ -285,7 +286,7 @@ func TestUserUnlockCmdImpl_MissingDN(t *testing.T) {
 // Test successful operations
 
 func TestUserAddCmdImpl_Success(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := newDataDir(t)
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{
@@ -311,7 +312,7 @@ func TestUserAddCmdImpl_Success(t *testing.T) {
 }
 
 func TestUserAddCmdImpl_WithPassword(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := newDataDir(t)
 
 	var stdout, stderr bytes.Buffer
 	impl := &userCmdImpl{

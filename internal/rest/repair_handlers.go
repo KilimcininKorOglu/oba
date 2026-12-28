@@ -21,12 +21,6 @@ func (h *Handlers) HandleRepairUIDUniqueness(w http.ResponseWriter, r *http.Requ
 		dryRun = parsed
 	}
 
-	if h.clusterBackend != nil && !h.clusterBackend.IsLeader() {
-		writeError(w, http.StatusServiceUnavailable, "not_leader",
-			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
-		return
-	}
-
 	bindDN := BindDN(r)
 	report, err := h.backend.RepairUIDUniqueness(dryRun, bindDN)
 	if err != nil {

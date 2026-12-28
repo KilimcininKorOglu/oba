@@ -22,6 +22,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
@@ -54,6 +55,7 @@ type TestServer struct {
 	listener net.Listener
 	handler  *server.Handler
 	backend  *backend.ObaBackend
+	store    *replica.Store
 	engine   storage.StorageEngine
 	dataDir  string
 	running  bool
@@ -88,9 +90,15 @@ func NewTestServer(cfg *TestConfig) (*TestServer, error) {
 			RootPassword: "{CLEARTEXT}" + cfg.RootPassword,
 		},
 	}
-	be := backend.NewBackend(eng, backendCfg)
-	if err := be.CreateBaseEntries(cfg.BaseDN); err != nil {
+	feed := backend.NewChangeFeed()
+	store, err := replica.OpenSingle(eng, feed, dataDir, logging.NewNop())
+	if err != nil {
 		return nil, errors.Join(err, eng.Close(), os.RemoveAll(dataDir))
+	}
+	be := backend.NewBackend(store, feed, backendCfg)
+	if err := be.CreateBaseEntries(cfg.BaseDN); err != nil {
+		be.Close()
+		return nil, errors.Join(err, store.Close(), eng.Close(), os.RemoveAll(dataDir))
 	}
 
 	// Create handler
@@ -126,6 +134,7 @@ func NewTestServer(cfg *TestConfig) (*TestServer, error) {
 		config:  cfg,
 		handler: handler,
 		backend: be,
+		store:   store,
 		engine:  eng,
 		dataDir: dataDir,
 		done:    make(chan struct{}),
@@ -177,7 +186,8 @@ func (s *TestServer) Stop() error {
 	// Wait for all connections to finish
 	s.wg.Wait()
 
-	return errors.Join(listenerErr, s.engine.Close(), os.RemoveAll(s.dataDir))
+	s.backend.Close()
+	return errors.Join(listenerErr, s.store.Close(), s.engine.Close(), os.RemoveAll(s.dataDir))
 }
 
 // Address returns the server's listening address.
@@ -309,61 +319,20 @@ func createAddHandler(be *backend.ObaBackend) server.AddHandler {
 		}
 
 		// Add entry
-		err := be.AddWithBindDN(entry, conn.BindDN())
-		if err != nil {
-			resultCode := ldap.ResultOperationsError
-			switch err {
-			case backend.ErrEntryExists:
-				resultCode = ldap.ResultEntryAlreadyExists
-			case backend.ErrInvalidEntry:
-				resultCode = ldap.ResultInvalidDNSyntax
-			}
-			return &server.OperationResult{
-				ResultCode:        resultCode,
-				DiagnosticMessage: err.Error(),
-			}
-		}
-
-		return &server.OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+		return operationResult(be.AddWithBindDN(entry, conn.BindDN()))
 	}
+}
+
+// operationResult returns the LDAP result of a backend operation.
+func operationResult(err error) *server.OperationResult {
+	code, message := backend.LDAPResult(err)
+	return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
 }
 
 // createDeleteHandler creates a delete handler for the test server.
 func createDeleteHandler(be *backend.ObaBackend) server.DeleteHandler {
 	return func(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-		// Check for children
-		hasChildren, err := be.HasChildren(req.DN)
-		if err != nil {
-			return &server.OperationResult{
-				ResultCode:        ldap.ResultOperationsError,
-				DiagnosticMessage: err.Error(),
-			}
-		}
-		if hasChildren {
-			return &server.OperationResult{
-				ResultCode:        ldap.ResultNotAllowedOnNonLeaf,
-				DiagnosticMessage: "entry has children",
-			}
-		}
-
-		// Delete entry
-		err = be.Delete(req.DN)
-		if err != nil {
-			resultCode := ldap.ResultOperationsError
-			if err == backend.ErrEntryNotFound {
-				resultCode = ldap.ResultNoSuchObject
-			}
-			return &server.OperationResult{
-				ResultCode:        resultCode,
-				DiagnosticMessage: err.Error(),
-			}
-		}
-
-		return &server.OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+		return operationResult(be.Delete(req.DN))
 	}
 }
 
@@ -385,22 +354,7 @@ func createModifyHandler(be *backend.ObaBackend) server.ModifyHandler {
 			changes = append(changes, mod)
 		}
 
-		// Modify entry
-		err := be.ModifyWithBindDN(req.Object, changes, conn.BindDN())
-		if err != nil {
-			resultCode := ldap.ResultOperationsError
-			if err == backend.ErrEntryNotFound {
-				resultCode = ldap.ResultNoSuchObject
-			}
-			return &server.OperationResult{
-				ResultCode:        resultCode,
-				DiagnosticMessage: err.Error(),
-			}
-		}
-
-		return &server.OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+		return operationResult(be.ModifyWithBindDN(req.Object, changes, conn.BindDN()))
 	}
 }
 

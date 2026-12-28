@@ -1,8 +1,6 @@
 package rest
 
 import (
-	"crypto/hmac"
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -36,11 +34,6 @@ type LogStatsResponse struct {
 	ByLevel      map[string]int `json:"by_level"`
 	OldestEntry  string         `json:"oldest_entry,omitempty"`
 	NewestEntry  string         `json:"newest_entry,omitempty"`
-	PendingCount int            `json:"pending_entries"`
-	RetryCount   int            `json:"retry_buffer_size"`
-	RetryRunning bool           `json:"retry_running"`
-	ClusterMode  bool           `json:"cluster_mode"`
-	WriterReady  bool           `json:"writer_ready"`
 }
 
 // HandleGetLogs handles GET /api/v1/logs
@@ -96,11 +89,6 @@ func (h *Handlers) HandleGetLogStats(w http.ResponseWriter, r *http.Request) {
 		TotalEntries: stats.TotalEntries,
 		MaxEntries:   stats.MaxEntries,
 		ByLevel:      stats.ByLevel,
-		PendingCount: stats.PendingCount,
-		RetryCount:   stats.RetryCount,
-		RetryRunning: stats.RetryRunning,
-		ClusterMode:  stats.ClusterMode,
-		WriterReady:  stats.WriterReady,
 	}
 
 	if !stats.OldestEntry.IsZero() {
@@ -292,84 +280,4 @@ func (h *Handlers) HandleCleanupArchives(w http.ResponseWriter, r *http.Request)
 // SetLogger sets the logger for log-related endpoints.
 func (h *Handlers) SetLogger(logger logging.Logger) {
 	h.logger = logger
-}
-
-// InternalLogRequest represents a log entry forwarded from another node.
-type InternalLogRequest struct {
-	Timestamp time.Time      `json:"timestamp"`
-	Level     string         `json:"level"`
-	Message   string         `json:"message"`
-	Source    string         `json:"source,omitempty"`
-	User      string         `json:"user,omitempty"`
-	RequestID string         `json:"request_id,omitempty"`
-	Fields    map[string]any `json:"fields,omitempty"`
-}
-
-// HandleInternalLog handles POST /api/v1/internal/log
-// Followers of an older version send their log entries here. A node of this
-// version sends them over the Raft connection, so the endpoint serves only the
-// upgrade of a cluster, node by node.
-func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
-	// Validate shared secret for internal cluster communication
-	if h.internalSecret != "" {
-		secret := r.Header.Get("X-Internal-Secret")
-		if !hmac.Equal([]byte(secret), []byte(h.internalSecret)) { // Takes the same time for every wrong secret
-			writeError(w, http.StatusForbidden, "forbidden", "invalid or missing internal secret")
-			return
-		}
-	}
-
-	if h.clusterBackend == nil {
-		writeError(w, http.StatusBadRequest, "not_cluster_mode", "server is not in cluster mode")
-		return
-	}
-
-	// Only leader should accept forwarded logs
-	if !h.clusterBackend.IsLeader() {
-		writeError(w, http.StatusServiceUnavailable, "not_leader", "only leader accepts forwarded logs")
-		return
-	}
-
-	var req InternalLogRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-
-	if h.logger != nil {
-		req.writeTo(h.logger)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"success": true,
-	})
-}
-
-// writeTo logs the entry. The logger of the leader sends it through Raft.
-func (req *InternalLogRequest) writeTo(logger logging.Logger) {
-	if req.Source != "" {
-		logger = logger.WithSource(req.Source)
-	}
-	if req.User != "" {
-		logger = logger.WithUser(req.User)
-	}
-	if req.RequestID != "" {
-		logger = logger.WithRequestID(req.RequestID)
-	}
-
-	keyvals := make([]any, 0, 2*len(req.Fields))
-	for k, v := range req.Fields {
-		keyvals = append(keyvals, k, v)
-	}
-
-	write := logger.Info
-	switch req.Level {
-	case "debug":
-		write = logger.Debug
-	case "warn", "warning":
-		write = logger.Warn
-	case "error":
-		write = logger.Error
-	}
-	write(req.Message, keyvals...)
 }

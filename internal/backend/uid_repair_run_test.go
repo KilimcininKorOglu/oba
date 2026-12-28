@@ -1,10 +1,16 @@
 package backend
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -13,11 +19,76 @@ const (
 	repairGroups = ",ou=groups,dc=example,dc=com"
 )
 
-// newRepairBackend uses the mock engine, because the real engine refuses the
-// duplicate uid that only an old database can hold.
+// looseStore holds entries in memory and, unlike the real store, accepts a
+// duplicate uid. The repair is about such entries.
+type looseStore struct {
+	storage.Reader
+	entries map[string]*storage.Entry
+}
+
+func (s *looseStore) Data() storage.Reader { return s }
+
+func (s *looseStore) Write(_ context.Context, _ string, build func() (replica.Operation, error)) error {
+	operation, err := build()
+	if err != nil {
+		return err
+	}
+	switch o := operation.(type) {
+	case replica.Modify:
+		s.entries[o.Entry.DN] = o.Entry
+	case replica.Delete:
+		if s.entries[o.DN] == nil {
+			return replica.NotFound
+		}
+		delete(s.entries, o.DN)
+	default:
+		return fmt.Errorf("the repair must not use %T", operation)
+	}
+	return nil
+}
+
+func (s *looseStore) WriteTree(context.Context, func() (replica.Operation, error)) error {
+	return errors.New("the repair must not move entries")
+}
+
+func (s *looseStore) Value(string) ([]byte, bool, error) { return nil, false, nil }
+func (s *looseStore) Login(string) ([]byte, error)       { return nil, nil }
+func (s *looseStore) Logins() (map[string][]byte, error) { return nil, nil }
+func (s *looseStore) Begin() (any, error)                { return s, nil }
+func (s *looseStore) Rollback(any) error                 { return nil }
+
+func (s *looseStore) Get(_ any, dn string) (*storage.Entry, error) {
+	if entry := s.entries[dn]; entry != nil {
+		return entry.Clone(), nil
+	}
+	return nil, engine.ErrEntryNotFound
+}
+
+// SearchByDN returns all entries, because the repair always reads all.
+func (s *looseStore) SearchByDN(any, string, storage.Scope) storage.Iterator {
+	return &sliceIterator{entries: slices.Collect(maps.Values(s.entries))}
+}
+
+type sliceIterator struct {
+	entries []*storage.Entry
+	current *storage.Entry
+}
+
+func (it *sliceIterator) Next() bool {
+	if len(it.entries) == 0 {
+		return false
+	}
+	it.current, it.entries = it.entries[0], it.entries[1:]
+	return true
+}
+
+func (it *sliceIterator) Entry() *storage.Entry { return it.current }
+func (it *sliceIterator) Error() error          { return nil }
+func (it *sliceIterator) Close()                {}
+
 func newRepairBackend(t *testing.T) *ObaBackend {
 	t.Helper()
-	db := newMockStorageEngine()
+	db := &looseStore{entries: make(map[string]*storage.Entry)}
 
 	entries := []struct{ dn, uid, class string }{
 		// A uid is only valid below ou=users.
@@ -38,9 +109,9 @@ func newRepairBackend(t *testing.T) *ObaBackend {
 		entry := storage.NewEntry(e.dn)
 		entry.SetStringAttribute("uid", e.uid)
 		entry.SetStringAttribute("objectclass", e.class)
-		testutil.NoError(t, db.Put(nil, entry))
+		db.entries[e.dn] = entry
 	}
-	return NewBackend(db, nil)
+	return NewBackend(db, NewChangeFeed(), nil)
 }
 
 // storedUIDs returns the uid of every stored entry by its DN.

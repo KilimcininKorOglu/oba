@@ -36,12 +36,12 @@ func TestUserCommandReportsFailedClose(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: func(path string, opts storage.EngineOptions) (storage.StorageEngine, error) {
-			db, err := openEngine(path, opts)
-			return failingClose{db}, err
+		openDB: func(path string) (openedDB, error) {
+			db, err := openEngine(path)
+			return openedDB{db.ObaDB, func() error { return errors.Join(errClose, db.close()) }}, err
 		},
 	}
-	code := impl.userAddCmdImpl([]string{"-dn", "uid=test,dc=example,dc=com", "-data-dir", t.TempDir()})
+	code := impl.userAddCmdImpl([]string{"-dn", cliUserDN, "-data-dir", newDataDir(t)})
 
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)

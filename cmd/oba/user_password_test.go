@@ -38,7 +38,7 @@ func checkLogin(t *testing.T, dir, valid, invalid string) {
 
 // A user logs in to the server with the password that the command set.
 func TestUserCommandPasswordCanLogIn(t *testing.T) {
-	dir := t.TempDir()
+	dir := newDataDir(t)
 	args := []string{"-dn", cliUserDN, "-data-dir", dir}
 
 	code, stderr := runUserCommand(t, func(u *userCmdImpl) int {
