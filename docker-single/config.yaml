@@ -12,7 +12,7 @@ directory:
   rootPassword: "admin"
 
 storage:
-  dataDir: "/var/lib/oba"
+  dataDir: "/var/lib/oba/data"
   pageSize: 4096
   bufferPoolSize: "256MB"
   checkpointInterval: 5m0s
