@@ -77,16 +77,6 @@
 //	    // Entry matches filter
 //	}
 //
-// # Filter Optimization
-//
-// The Optimizer can reorder and simplify filters for better performance:
-//
-//	optimizer := filter.NewOptimizer()
-//	optimized := optimizer.Optimize(f)
-//
-// Optimization strategies include:
-//
-//   - Reordering AND/OR children by selectivity
-//   - Eliminating redundant filters
-//   - Simplifying nested structures
+// The storage engine uses the filter to choose which entries it reads. The
+// Evaluator always decides whether an entry matches.
 package filter
