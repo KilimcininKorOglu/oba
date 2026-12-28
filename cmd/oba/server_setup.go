@@ -268,6 +268,7 @@ func (s *LDAPServer) setupCluster() error {
 			if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
 				sysLogger.Error("base entries not created", "error", err)
 			}
+			s.hashStoredPasswords()
 		},
 	})
 	if err != nil {

@@ -110,7 +110,23 @@ func (s *LDAPServer) startServices() error {
 	if s.aclWatcher != nil {
 		s.aclWatcher.Start()
 	}
+	if s.clusterBackend == nil { // The leader does it in a cluster.
+		s.wg.Go(s.hashStoredPasswords)
+	}
 	return nil
+}
+
+// hashStoredPasswords hashes the passwords that an earlier version stored in
+// plain text, while the server answers clients. It ends when the server stops.
+func (s *LDAPServer) hashStoredPasswords() {
+	logger := s.logger.WithSource("system")
+	count, err := s.backend.HashStoredPasswords(s.ctx)
+	if count > 0 {
+		logger.Info("stored plain text passwords hashed", "entries", count)
+	}
+	if err != nil && s.ctx.Err() == nil {
+		logger.Error("plain text passwords are left, the next start hashes them", "error", err)
+	}
 }
 
 // startListeners starts the LDAP listener and, with a certificate, the LDAPS
