@@ -115,79 +115,41 @@ func ParseLDAPMessage(data []byte) (*LDAPMessage, error) {
 // parseControls parses the Controls field from the decoder.
 // Controls ::= SEQUENCE OF control Control
 func parseControls(decoder *ber.BERDecoder) ([]Control, error) {
-	// Read context tag [0]
-	ctrlSeqLength, err := decoder.ExpectContextTag(ContextTagControls)
+	contents, err := decoder.ReadContextTagContents(ContextTagControls)
 	if err != nil {
 		return nil, err
 	}
-
-	if ctrlSeqLength == 0 {
-		return nil, nil
-	}
-
-	// Check what comes next - it could be:
-	// 1. A SEQUENCE OF Control (standard)
-	// 2. Direct Control SEQUENCE(s) (some clients)
-	class, _, tagNum, peekErr := decoder.PeekTag()
-	if peekErr != nil {
-		return nil, peekErr
+	if wrapped := wrappedControls(contents); wrapped != nil {
+		contents = wrapped
 	}
 
 	var controls []Control
-
-	// If it's a SEQUENCE, check if it's a wrapper SEQUENCE OF or a Control SEQUENCE
-	if class == ber.ClassUniversal && tagNum == ber.TagSequence {
-		// Save position to potentially re-read
-		startOffset := decoder.Offset()
-
-		// Try to read as SEQUENCE OF Control first
-		seqLength, err := decoder.ExpectSequence()
+	for contents.Remaining() > 0 {
+		ctrl, err := parseControl(contents)
 		if err != nil {
 			return nil, err
 		}
-
-		seqEnd := decoder.Offset() + seqLength
-
-		// Check if the first element inside is an OCTET STRING (OID) or another SEQUENCE
-		if decoder.Remaining() > 0 {
-			innerClass, _, innerTag, _ := decoder.PeekTag()
-
-			if innerClass == ber.ClassUniversal && innerTag == ber.TagOctetString {
-				// This SEQUENCE is a Control, not a wrapper
-				// Reset and parse as single Control
-				decoder.SetOffset(startOffset)
-				ctrl, err := parseControl(decoder)
-				if err != nil {
-					return nil, err
-				}
-				controls = append(controls, ctrl)
-
-				// Parse remaining controls
-				for decoder.Remaining() > 0 {
-					ctrl, err := parseControl(decoder)
-					if err != nil {
-						break
-					}
-					controls = append(controls, ctrl)
-				}
-				return controls, nil
-			}
-		}
-
-		// It's a wrapper SEQUENCE OF Control
-		for decoder.Offset() < seqEnd && decoder.Remaining() > 0 {
-			ctrl, err := parseControl(decoder)
-			if err != nil {
-				return nil, err
-			}
-			controls = append(controls, ctrl)
-		}
-	} else {
-		// Not a SEQUENCE, unexpected
-		return nil, NewParseError(decoder.Offset(), "expected SEQUENCE for controls", nil)
+		controls = append(controls, ctrl)
 	}
-
 	return controls, nil
+}
+
+// wrappedControls returns the contents of the extra SEQUENCE that some clients
+// put around the controls, or nil. A control itself begins with its OID.
+func wrappedControls(decoder *ber.BERDecoder) *ber.BERDecoder {
+	start := decoder.Offset()
+	sequence, err := decoder.ReadSequenceContents()
+	decoder.SetOffset(start)
+	if err != nil || nextIsUniversal(sequence, ber.TagOctetString) {
+		return nil
+	}
+	return sequence
+}
+
+// nextIsUniversal reports whether the next element has the given universal tag.
+func nextIsUniversal(decoder *ber.BERDecoder, tag int) bool {
+	class, _, number, err := decoder.PeekTag()
+	return err == nil && class == ber.ClassUniversal && number == tag
 }
 
 // parseControl parses a single Control from the decoder.
@@ -217,26 +179,18 @@ func parseControl(decoder *ber.BERDecoder) (Control, error) {
 	ctrl.OID = string(oidBytes)
 
 	// Check for optional criticality (BOOLEAN)
-	if ctrlSeqDecoder.Remaining() > 0 {
-		class, _, tagNum, err := ctrlSeqDecoder.PeekTag()
-		if err == nil && class == ber.ClassUniversal && tagNum == ber.TagBoolean {
-			criticality, err := ctrlSeqDecoder.ReadBoolean()
-			if err != nil {
-				return ctrl, NewParseError(ctrlSeqDecoder.Offset(), "failed to read control criticality", err)
-			}
-			ctrl.Criticality = criticality
+	if nextIsUniversal(ctrlSeqDecoder, ber.TagBoolean) {
+		ctrl.Criticality, err = ctrlSeqDecoder.ReadBoolean()
+		if err != nil {
+			return ctrl, NewParseError(ctrlSeqDecoder.Offset(), "failed to read control criticality", err)
 		}
 	}
 
 	// Check for optional controlValue (OCTET STRING)
-	if ctrlSeqDecoder.Remaining() > 0 {
-		class, _, tagNum, err := ctrlSeqDecoder.PeekTag()
-		if err == nil && class == ber.ClassUniversal && tagNum == ber.TagOctetString {
-			value, err := ctrlSeqDecoder.ReadOctetString()
-			if err != nil {
-				return ctrl, NewParseError(ctrlSeqDecoder.Offset(), "failed to read control value", err)
-			}
-			ctrl.Value = value
+	if nextIsUniversal(ctrlSeqDecoder, ber.TagOctetString) {
+		ctrl.Value, err = ctrlSeqDecoder.ReadOctetString()
+		if err != nil {
+			return ctrl, NewParseError(ctrlSeqDecoder.Offset(), "failed to read control value", err)
 		}
 	}
 
