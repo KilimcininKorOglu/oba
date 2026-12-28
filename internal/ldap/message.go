@@ -308,22 +308,15 @@ func isConstructedOperation(tag int) bool {
 	}
 }
 
-// encodeControls encodes the Controls field.
+// encodeControls encodes the Controls field. The tag [0] is implicit: it
+// replaces the tag of the SEQUENCE OF, so the controls follow it directly.
 func encodeControls(encoder *ber.BEREncoder, controls []Control) error {
-	// Write context tag [0] for controls
 	ctxPos := encoder.WriteContextTag(ContextTagControls, true)
-
-	// Write SEQUENCE OF Control
-	seqPos := encoder.BeginSequence()
 
 	for _, ctrl := range controls {
 		if err := encodeControl(encoder, ctrl); err != nil {
 			return err
 		}
-	}
-
-	if err := encoder.EndSequence(seqPos); err != nil {
-		return err
 	}
 
 	return encoder.EndContextTag(ctxPos)
