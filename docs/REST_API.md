@@ -1948,6 +1948,8 @@ Response (invalid):
 
 Query and export server logs. Requires persistent log storage to be enabled (`logging.store.enabled: true`). These endpoints require admin authentication (rootDN).
 
+Each server of a cluster keeps its own logs. These endpoints ask all servers and combine the answers, whichever server gets the request. `node` names the server of an entry or an archive. When a server does not answer within 5 seconds, `missing_nodes` names it: the answer then does not hold its logs, or the change did not reach it.
+
 #### Query Logs
 
 Retrieve logs with filtering and pagination.
@@ -1977,6 +1979,7 @@ GET /api/v1/logs
   "entries": [
     {
       "id": 1708,
+      "node": 1,
       "timestamp": "2026-02-21T12:00:00Z",
       "level": "info",
       "message": "bind successful",
@@ -2042,6 +2045,8 @@ Returns logs in the requested format with appropriate Content-Type header:
 - `csv`: `text/csv`
 - `jsonl`: `application/x-ndjson`
 
+The header `X-Missing-Nodes` names the servers that did not answer.
+
 #### Examples
 
 ```bash
@@ -2065,7 +2070,8 @@ curl "http://localhost:8080/api/v1/logs/export?format=jsonl&level=error" \
 
 | Field       | Type   | Description                           |
 |-------------|--------|---------------------------------------|
-| `id`        | int    | Unique log entry identifier           |
+| `id`        | int    | Identifier, unique on its server      |
+| `node`      | int    | Server that wrote the entry           |
 | `timestamp` | string | Log timestamp (RFC3339)               |
 | `level`     | string | Log level: debug, info, warn, error   |
 | `message`   | string | Log message                           |
@@ -2089,6 +2095,7 @@ Returns list of all archive files.
 {
   "archives": [
     {
+      "node": 1,
       "name": "logs_20240115_100000_20240118_235959.json.gz",
       "path": "/var/lib/oba/log/archive/logs_20240115_100000_20240118_235959.json.gz",
       "size": 1048576,
@@ -2132,10 +2139,13 @@ Force immediate archiving of all current logs.
 ```json
 {
   "success": true,
-  "archive": {
-    "name": "logs_20240120_000000_20240120_153000.json.gz",
-    "count": 15234
-  }
+  "archives": [
+    {
+      "node": 1,
+      "name": "logs_20240120_000000_20240120_153000.json.gz",
+      "count": 15234
+    }
+  ]
 }
 ```
 

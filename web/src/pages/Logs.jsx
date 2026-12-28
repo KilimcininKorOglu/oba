@@ -39,6 +39,9 @@ export default function Logs() {
         return;
       }
 
+      if (data.missing_nodes?.length) {
+        showToast(`No logs from node ${data.missing_nodes.join(', ')}: it does not answer`, 'warning');
+      }
       setLogs(data.entries || []);
       setPagination({
         offset: data.offset || 0,
@@ -73,8 +76,12 @@ export default function Logs() {
 
   const handleClear = async () => {
     try {
-      await api.clearLogs();
-      showToast('Logs cleared', 'success');
+      const { missing_nodes: missing } = await api.clearLogs();
+      if (missing?.length) {
+        showToast(`Logs of node ${missing.join(', ')} not cleared: it does not answer`, 'warning');
+      } else {
+        showToast('Logs cleared', 'success');
+      }
       fetchLogs();
       fetchStats();
     } catch (err) {
@@ -136,7 +143,7 @@ export default function Logs() {
     {
       header: 'Node',
       render: (row) => {
-        const nodeId = row.fields?.nodeId;
+        const nodeId = row.node;
         if (!nodeId) return <span className="text-xs text-zinc-500">-</span>;
         return (
           <span className="text-xs px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400">

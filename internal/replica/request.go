@@ -219,6 +219,9 @@ func (s *Store) answer(ctx context.Context, _ uint64, data []byte) []byte {
 	if r.kind == helloKind {
 		return encodeAnswer(0, s.identity.Adopt(string(r.change)), nil)
 	}
+	if answerer, known := s.answerer(r.kind); known {
+		return encodeReply(answerer(ctx, r.change))
+	}
 	if !s.accepting.Load() || !s.Status().Ready {
 		return encodeAnswer(0, ErrUnavailable, nil)
 	}

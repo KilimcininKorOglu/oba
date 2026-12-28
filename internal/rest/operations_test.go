@@ -198,8 +198,8 @@ func TestArchiveMovesLogs(t *testing.T) {
 	testutil.Equal(t, "counts by level", ok && levels["error"] == 1.0 && levels["info"] == 1.0, true)
 	testutil.Equal(t, "archives before", root.decode(http.MethodGet, "/api/v1/logs/archives/stats", "")["archive_count"], any(0.0))
 
-	archive, ok := root.decode(http.MethodPost, "/api/v1/logs/archive", "")["archive"].(map[string]any)
-	testutil.Equal(t, "the answer names the archive", ok && archive["count"] == 2.0, true)
+	archives, ok := root.decode(http.MethodPost, "/api/v1/logs/archive", "")["archives"].([]any)
+	testutil.Equal(t, "the answer names the archive", ok && len(archives) == 1 && archives[0].(map[string]any)["count"] == 2.0, true)
 
 	found := func(query string) any {
 		return root.decode(http.MethodGet, "/api/v1/logs?search=plain"+query, "")["total_count"]

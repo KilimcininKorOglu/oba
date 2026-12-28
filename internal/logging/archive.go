@@ -74,6 +74,7 @@ func NewLogArchive(config ArchiveConfig) (*LogArchive, error) {
 
 // ArchiveFile represents a single archive file.
 type ArchiveFile struct {
+	Node       uint64    `json:"node,omitempty"` // The server that has the file, set by a Collector
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
 	Size       int64     `json:"size"`

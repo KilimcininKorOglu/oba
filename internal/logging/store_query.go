@@ -155,12 +155,7 @@ func (st *LogStoreStats) add(entry LogEntry) {
 }
 
 // Export exports logs in the specified format.
-func (s *LogStore) Export(format string, opts QueryOptions) ([]byte, error) {
-	entries, _, err := s.Query(opts)
-	if err != nil {
-		return nil, err
-	}
-
+func Export(format string, entries []LogEntry) ([]byte, error) {
 	switch format {
 	case "json":
 		return json.MarshalIndent(entries, "", "  ")
@@ -187,7 +182,7 @@ func encodeJSONLines(entries []LogEntry) ([]byte, error) {
 
 // encodeCSV encodes the entries as RFC 4180 CSV with a header line.
 func encodeCSV(entries []LogEntry) ([]byte, error) {
-	records := [][]string{{"id", "timestamp", "level", "message", "request_id"}}
+	records := [][]string{{"id", "timestamp", "level", "message", "request_id", "node"}}
 	for _, entry := range entries {
 		records = append(records, []string{
 			strconv.FormatUint(entry.ID, 10),
@@ -195,6 +190,7 @@ func encodeCSV(entries []LogEntry) ([]byte, error) {
 			entry.Level,
 			entry.Message,
 			entry.RequestID,
+			strconv.FormatUint(entry.Node, 10),
 		})
 	}
 

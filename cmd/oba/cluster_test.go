@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -92,8 +95,7 @@ func (c *serverCluster) leader() (leader uint64) {
 	c.t.Helper()
 	waitFor(c.t, "a leader with the base entries", func() bool {
 		for id, s := range c.servers {
-			base, err := s.backend.GetEntry(usersDN)
-			if s.store.Status().Ready && err == nil && base != nil {
+			if s.store.Status().Ready && s.hasBaseEntries() {
 				leader = id
 			}
 		}
@@ -116,9 +118,14 @@ func (c *serverCluster) checkEqual() {
 	want := content(c.servers[c.leader()])
 	for id, s := range c.servers {
 		waitFor(c.t, fmt.Sprintf("server %d has the content of the leader", id), func() bool {
-			return reflect.DeepEqual(content(s), want)
+			return s.hasBaseEntries() && reflect.DeepEqual(content(s), want)
 		})
 	}
+}
+
+func (l *liveServer) hasBaseEntries() bool {
+	entry, err := l.backend.GetEntry(usersDN)
+	return err == nil && entry != nil
 }
 
 func (l *liveServer) status(method, path, body string) int {
@@ -188,10 +195,7 @@ func TestEachWriteWorksOnEachServer(t *testing.T) {
 	c.start(1, 2, 3)
 	c.leader()
 	for id := range c.servers {
-		waitFor(t, "the base entries", func() bool {
-			entry, err := c.servers[id].backend.GetEntry(usersDN)
-			return err == nil && entry != nil
-		})
+		waitFor(t, "the base entries", c.servers[id].hasBaseEntries)
 		c.checkWrites(id)
 		c.checkEqual()
 	}
@@ -269,6 +273,57 @@ func TestServersJoinAndLeave(t *testing.T) {
 	c.checkWrites(3)
 	c.checkEqual()
 	connectAs(t, c.servers[3].LDAPServer, aliceDN, userSecret)
+}
+
+// checkMarkers asks a server for the test lines. Want holds their number by
+// server and the servers that did not answer.
+func (l *liveServer) checkMarkers(name, want string) {
+	l.t.Helper()
+	resp, body := l.send(http.MethodGet, "/logs?limit=1000&search=marker&source=test", "")
+	testutil.Equal(l.t, "status of the logs: "+body, resp.StatusCode, http.StatusOK)
+	var page struct {
+		Entries []struct {
+			Node uint64 `json:"node"`
+		} `json:"entries"`
+		Missing []uint64 `json:"missing_nodes"`
+	}
+	testutil.NoError(l.t, json.Unmarshal([]byte(body), &page))
+	nodes := map[uint64]int{}
+	for _, entry := range page.Entries {
+		nodes[entry.Node]++
+	}
+	testutil.Equal(l.t, name, fmt.Sprint(nodes, page.Missing), want)
+}
+
+// docs/cluster-design.md, promise 7 and Server Logs: each server keeps its own
+// logs, no line enters the replicated log, and every server shows all of them.
+func TestLogsOfAllServersAreVisibleOnEach(t *testing.T) {
+	c := newServerCluster(t, 3)
+	for _, cfg := range c.configs {
+		cfg.Logging.Store = config.LogStoreConfig{Enabled: true, DBPath: t.TempDir(), MaxEntries: 1000}
+	}
+	c.start(1, 2, 3)
+	c.checkEqual()
+	for id, s := range c.servers {
+		for range id {
+			testutil.NoError(t, s.logger.GetStore().Write("warn", "marker", "test", "", "", nil))
+		}
+	}
+	const all = "map[1:1 2:2 3:3] []"
+	for id, s := range c.servers {
+		s.checkMarkers(fmt.Sprintf("lines on server %d", id), all)
+	}
+	testutil.Equal(t, "add alice", c.root(1).add(aliceDN, userAttributes("alice")), ldap.ResultSuccess)
+	replicated := testutil.Must(os.ReadFile(filepath.Join(c.configs[1].Storage.DataDir, replica.LogFileName)))(t)
+	testutil.Equal(t, "the replicated log holds the entry", bytes.Contains(replicated, []byte("alice@example.com")), true)
+	testutil.Equal(t, "the replicated log holds a log line", bytes.Contains(replicated, []byte("marker")), false)
+
+	c.stop(3)
+	c.servers[1].checkMarkers("lines without server 3", "map[1:1 2:2] [3]")
+	c.start(3)
+	c.servers[1].checkMarkers("lines after the restart", all)
+	testutil.Equal(t, "clear", c.servers[2].status(http.MethodDelete, "/logs", ""), http.StatusOK)
+	c.servers[1].checkMarkers("lines after the clear", "map[] []")
 }
 
 func TestServerWithTheWrongCertificateDoesNotStart(t *testing.T) {

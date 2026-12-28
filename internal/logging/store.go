@@ -24,7 +24,8 @@ const (
 
 // LogEntry represents a single log entry stored in the database.
 type LogEntry struct {
-	ID        uint64         `json:"id"`
+	ID        uint64         `json:"id"`             // Unique on its server
+	Node      uint64         `json:"node,omitempty"` // Set by a Collector, not stored
 	Timestamp time.Time      `json:"timestamp"`
 	Level     string         `json:"level"`
 	Message   string         `json:"message"`

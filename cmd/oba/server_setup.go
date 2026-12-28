@@ -111,6 +111,9 @@ func (s *LDAPServer) setupStorage() error {
 	if s.store, err = s.openStore(db); err != nil {
 		return fmt.Errorf("failed to open the replicated log: %w", err)
 	}
+	s.store.Answer(logsKind, func(_ context.Context, question []byte) ([]byte, error) {
+		return logging.AnswerQuestion(s.logger.GetStore(), question)
+	})
 	return nil
 }
 
@@ -302,6 +305,7 @@ func (s *LDAPServer) setupREST() error {
 	s.restServer.SetConfigManager(s.configManager)
 	s.restServer.SetCluster(s.store)
 	s.restServer.SetLogger(s.logger)
+	s.restServer.SetLogCollector(s.logCollector())
 
 	s.logger.WithSource("system").Info("REST API enabled", "address", cfg.Address)
 	return nil

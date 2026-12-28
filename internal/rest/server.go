@@ -310,6 +310,11 @@ func (s *Server) SetCluster(members Cluster) {
 	s.handlers.SetCluster(members)
 }
 
+// SetLogCollector sets the source of the log endpoints. Call it after SetLogger.
+func (s *Server) SetLogCollector(logs *logging.Collector) {
+	s.handlers.SetLogCollector(logs)
+}
+
 // SetLogger sets the logger for log-related endpoints.
 func (s *Server) SetLogger(logger logging.Logger) {
 	s.handlers.SetLogger(logger)

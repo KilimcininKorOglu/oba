@@ -42,6 +42,7 @@ type Store struct {
 	accepting  atomic.Bool // see AcceptRequests
 	servicesMu sync.RWMutex
 	services   map[string]Service
+	answerers  map[string]Answerer
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -63,7 +64,7 @@ func start(db *engine.ObaDB, listener Listener, config consensus.Config, connect
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{Machine: machine, locks: newLocks(), logger: config.Logger}
+	s := &Store{Machine: machine, locks: newLocks(), logger: config.Logger, answerers: map[string]Answerer{}}
 	s.services = map[string]Service{membersKind: {Run: s.changeMembers, Errors: []error{ErrMemberRefused}}}
 	if s.identity, err = openIdentity(machine, filepath.Dir(config.LogPath), config.ID); err != nil {
 		return nil, err

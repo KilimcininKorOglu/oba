@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -46,6 +45,7 @@ type Handlers struct {
 	activeConns   atomic.Int64
 
 	members Cluster
+	logs    *logging.Collector
 
 	// Operation counters
 	bindCount    atomic.Int64
@@ -764,41 +764,6 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		Security:    securityStats,
 		System:      systemStats,
 		Operations:  operationStats,
-	})
-}
-
-// HandleActivities handles GET /api/v1/activities
-func (h *Handlers) HandleActivities(w http.ResponseWriter, r *http.Request) {
-	// Get limit from query params
-	limitStr := r.URL.Query().Get("limit")
-	limit := 10
-	if limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
-			limit = l
-		}
-	}
-
-	// Get activities from log store
-	activities := []ActivityEntry{}
-	store := h.getLogStore()
-	if store != nil {
-		logs, _, _ := store.Query(logging.QueryOptions{
-			Limit: limit,
-		})
-		for _, log := range logs {
-			activities = append(activities, ActivityEntry{
-				Timestamp: log.Timestamp,
-				Type:      log.Level,
-				User:      log.User,
-				Message:   log.Message,
-				Source:    log.Source,
-			})
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"activities": activities,
-		"count":      len(activities),
 	})
 }
 

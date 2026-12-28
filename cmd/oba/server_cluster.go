@@ -2,18 +2,25 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
+	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/peer"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
-// leaderCheckInterval is the time between two looks if this server leads.
-const leaderCheckInterval = 100 * time.Millisecond
+const (
+	// leaderCheckInterval is the time between two looks if this server leads.
+	leaderCheckInterval = 100 * time.Millisecond
+
+	// logsKind is the kind of the questions about the logs of a server.
+	logsKind = "logs"
+)
 
 // openStore opens the replicated log of the database. Only the configuration
 // decides if the server has a cluster port.
@@ -53,6 +60,17 @@ func replicaConfig(cfg *config.ClusterConfig) (replica.ClusterConfig, error) {
 		Members: members, Join: cfg.Join,
 		Heartbeat: replica.DefaultHeartbeat, SnapshotInterval: cfg.SnapshotInterval,
 	}, nil
+}
+
+// logCollector reads the logs of all servers. Each server keeps its own.
+func (s *LDAPServer) logCollector() *logging.Collector {
+	return logging.NewCollector(func(ctx context.Context, question []byte) []logging.Reply {
+		var replies []logging.Reply
+		for _, reply := range s.store.Ask(ctx, logsKind, question) {
+			replies = append(replies, logging.Reply(reply))
+		}
+		return replies
+	})
 }
 
 // followLeadership does the work of a leader each time this server becomes one.
