@@ -3,7 +3,10 @@
 package acl
 
 import (
+	"slices"
 	"strings"
+
+	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // Matcher provides DN and subject matching functionality for ACL evaluation.
@@ -16,28 +19,17 @@ func NewMatcher() *Matcher {
 
 // MatchesTarget checks if the target DN matches the ACL rule's target pattern.
 func (m *Matcher) MatchesTarget(rule *ACL, targetDN string) bool {
-	// Normalize DNs for comparison (case-insensitive)
-	ruleTarget := strings.ToLower(rule.Target)
-	target := strings.ToLower(targetDN)
-
-	// Wildcard matches everything
-	if ruleTarget == "*" {
+	if rule.Target == "*" {
 		return true
 	}
 
 	switch rule.Scope {
 	case ScopeBase:
-		// Exact match only
-		return target == ruleTarget
-
+		return m.MatchesPattern(rule.Target, targetDN)
 	case ScopeOne:
-		// Target must be an immediate child of the rule target
-		return m.isImmediateChild(ruleTarget, target)
-
+		return m.isImmediateChild(rule.Target, targetDN)
 	case ScopeSubtree:
-		// Target must be the rule target or a descendant
-		return m.isSubtreeMatch(ruleTarget, target)
-
+		return m.isSubtreeMatch(rule.Target, targetDN)
 	default:
 		return false
 	}
@@ -45,10 +37,7 @@ func (m *Matcher) MatchesTarget(rule *ACL, targetDN string) bool {
 
 // MatchesSubject checks if the bind DN matches the ACL rule's subject.
 func (m *Matcher) MatchesSubject(rule *ACL, bindDN, targetDN string) bool {
-	subject := strings.ToLower(rule.Subject)
-	bind := strings.ToLower(bindDN)
-
-	switch subject {
+	switch strings.ToLower(rule.Subject) {
 	case "anonymous":
 		// Matches only unauthenticated users
 		return bindDN == ""
@@ -59,121 +48,82 @@ func (m *Matcher) MatchesSubject(rule *ACL, bindDN, targetDN string) bool {
 
 	case "self":
 		// Matches when the bind DN equals the target DN
-		return bindDN != "" && strings.EqualFold(bindDN, targetDN)
+		return bindDN != "" && m.NormalizeDN(bindDN) == m.NormalizeDN(targetDN)
 
 	case "*":
 		// Matches everyone (anonymous and authenticated)
 		return true
 
 	default:
-		// Exact DN match
-		return bind == subject
+		return bindDN != "" && m.MatchesPattern(rule.Subject, bindDN)
 	}
 }
 
 // isImmediateChild checks if target is an immediate child of parent.
 // For example: "uid=alice,ou=users,dc=example,dc=com" is an immediate child of "ou=users,dc=example,dc=com"
 func (m *Matcher) isImmediateChild(parent, target string) bool {
-	if parent == "" || target == "" {
-		return false
-	}
-
-	// Target must end with the parent DN
-	if !strings.HasSuffix(target, parent) {
-		return false
-	}
-
-	// Get the prefix (the part before the parent)
-	prefix := strings.TrimSuffix(target, parent)
-	if prefix == "" {
-		// Target equals parent, not a child
-		return false
-	}
-
-	// Remove trailing comma from prefix
-	prefix = strings.TrimSuffix(prefix, ",")
-	if prefix == "" {
-		return false
-	}
-
-	// Prefix should be a single RDN (no commas)
-	// This means target is an immediate child
-	return !strings.Contains(prefix, ",")
+	depth, below := m.depthBelow(parent, target)
+	return parent != "" && below && depth == 1
 }
 
-// isSubtreeMatch checks if target is equal to or a descendant of base.
+// isSubtreeMatch checks if target is equal to or a descendant of base. An empty
+// base holds every entry.
 func (m *Matcher) isSubtreeMatch(base, target string) bool {
-	if base == "" {
-		return true // Empty base matches everything
-	}
+	_, below := m.depthBelow(base, target)
+	return below
+}
 
-	if target == "" {
-		return false
-	}
+// depthBelow returns how many levels dn is below the entry that pattern names.
+// It returns false when dn is not that entry or below it.
+func (m *Matcher) depthBelow(pattern, dn string) (int, bool) {
+	patternParts := m.ParseDN(strings.ToLower(pattern))
+	dnParts := m.ParseDN(strings.ToLower(dn))
 
-	// Exact match
-	if target == base {
+	depth := len(dnParts) - len(patternParts)
+	if len(dnParts) == 0 || depth < 0 {
+		return 0, false
+	}
+	return depth, slices.EqualFunc(patternParts, dnParts[depth:], matchesRDN)
+}
+
+// matchesRDN checks one RDN of a DN. The pattern "*" matches any RDN and
+// "uid=*" any value of uid.
+func matchesRDN(pattern, rdn string) bool {
+	if pattern == "*" || pattern == rdn {
 		return true
 	}
-
-	// Target must end with ",base" to be a descendant
-	suffix := "," + base
-	return strings.HasSuffix(target, suffix)
+	prefix, wildcard := strings.CutSuffix(pattern, "=*")
+	return wildcard && strings.HasPrefix(rdn, prefix+"=")
 }
 
-// ParseDN splits a DN into its RDN components.
-// For example: "uid=alice,ou=users,dc=example,dc=com" returns
+// ParseDN splits a DN into its RDN components and removes the spaces around
+// attribute types and values. An escaped comma belongs to its value.
+// For example: "uid=alice, ou=users,dc=example,dc=com" returns
 // ["uid=alice", "ou=users", "dc=example", "dc=com"]
 func (m *Matcher) ParseDN(dn string) []string {
-	if dn == "" {
-		return nil
-	}
-
-	// Simple split by comma - doesn't handle escaped commas
-	// For a production implementation, proper DN parsing would be needed
-	parts := strings.Split(dn, ",")
-	result := make([]string, 0, len(parts))
-
-	for _, part := range parts {
-		trimmed := strings.TrimSpace(part)
-		if trimmed != "" {
-			result = append(result, trimmed)
+	parts := radix.SplitDN(dn)
+	for i, part := range parts {
+		if attribute, value, found := strings.Cut(part, "="); found {
+			parts[i] = strings.TrimSpace(attribute) + "=" + strings.TrimSpace(value)
 		}
 	}
-
-	return result
+	return parts
 }
 
 // GetParentDN returns the parent DN of the given DN.
 // For example: "uid=alice,ou=users,dc=example,dc=com" returns "ou=users,dc=example,dc=com"
 func (m *Matcher) GetParentDN(dn string) string {
-	if dn == "" {
+	parts := m.ParseDN(dn)
+	if len(parts) == 0 {
 		return ""
 	}
-
-	_, after, ok := strings.Cut(dn, ",")
-	if !ok {
-		return "" // Root DN has no parent
-	}
-
-	return after
+	return strings.Join(parts[1:], ",")
 }
 
 // NormalizeDN normalizes a DN for comparison by converting to lowercase
 // and trimming whitespace around components.
 func (m *Matcher) NormalizeDN(dn string) string {
-	if dn == "" {
-		return ""
-	}
-
-	parts := m.ParseDN(dn)
-	normalized := make([]string, len(parts))
-
-	for i, part := range parts {
-		normalized[i] = strings.ToLower(strings.TrimSpace(part))
-	}
-
-	return strings.Join(normalized, ",")
+	return strings.Join(m.ParseDN(strings.ToLower(dn)), ",")
 }
 
 // MatchesPattern checks if a DN matches a pattern with wildcards.
@@ -183,33 +133,6 @@ func (m *Matcher) MatchesPattern(pattern, dn string) bool {
 	if pattern == "*" {
 		return true
 	}
-
-	patternParts := m.ParseDN(strings.ToLower(pattern))
-	dnParts := m.ParseDN(strings.ToLower(dn))
-
-	if len(patternParts) != len(dnParts) {
-		return false
-	}
-
-	for i, patternPart := range patternParts {
-		if patternPart == "*" {
-			continue // Wildcard matches any RDN
-		}
-
-		// Check for attribute=* pattern (e.g., "uid=*")
-		if before, ok := strings.CutSuffix(patternPart, "=*"); ok {
-			attrName := before
-			dnAttr := strings.SplitN(dnParts[i], "=", 2)
-			if len(dnAttr) < 2 || dnAttr[0] != attrName {
-				return false
-			}
-			continue
-		}
-
-		if patternPart != dnParts[i] {
-			return false
-		}
-	}
-
-	return true
+	depth, below := m.depthBelow(pattern, dn)
+	return below && depth == 0
 }

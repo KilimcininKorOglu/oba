@@ -35,7 +35,7 @@ func ParseDN(dn string) ([]string, error) {
 	}
 
 	// Split by comma, handling escaped commas
-	components := splitDN(dn)
+	components := SplitDN(dn)
 	if len(components) == 0 {
 		return nil, ErrInvalidDN
 	}
@@ -70,7 +70,7 @@ func ParseDNForward(dn string) ([]string, error) {
 		return nil, ErrEmptyDN
 	}
 
-	components := splitDN(dn)
+	components := SplitDN(dn)
 	if len(components) == 0 {
 		return nil, ErrInvalidDN
 	}
@@ -87,8 +87,9 @@ func ParseDNForward(dn string) ([]string, error) {
 	return result, nil
 }
 
-// splitDN splits a DN string by commas, handling escaped commas.
-func splitDN(dn string) []string {
+// SplitDN splits a DN string by commas, handling escaped commas. It removes the
+// spaces around the components and does not check them.
+func SplitDN(dn string) []string {
 	var components []string
 	var current strings.Builder
 	escaped := false
