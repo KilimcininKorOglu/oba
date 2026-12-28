@@ -67,13 +67,7 @@ func TestClusterBackendSingleNode(t *testing.T) {
 		t.Fatalf("Start failed: %v", err)
 	}
 
-	// Wait for leader election
-	time.Sleep(200 * time.Millisecond)
-
-	// Single node should become leader
-	if !cb.IsLeader() {
-		t.Error("Single node should become leader")
-	}
+	eventually(t, "a single node leads", cb.IsLeader)
 
 	// Test Put
 	entry := &storage.Entry{
@@ -86,10 +80,7 @@ func TestClusterBackendSingleNode(t *testing.T) {
 		t.Fatalf("Put failed: %v", err)
 	}
 
-	// Wait for apply (Raft needs time to replicate and apply)
-	time.Sleep(300 * time.Millisecond)
-
-	// Verify entry exists
+	// Put waits until the entry is applied.
 	if !engine.HasEntry("cn=test,dc=example,dc=com") {
 		t.Error("Entry should exist after Put")
 	}
@@ -249,21 +240,14 @@ func TestClusterBackendDelete(t *testing.T) {
 	defer cb.Stop()
 
 	testutil.NoError(t, cb.Start())
-	time.Sleep(200 * time.Millisecond) // Wait for leader
-
-	if !cb.IsLeader() {
-		t.Skip("Not leader, skipping delete test")
-	}
+	eventually(t, "a single node leads", cb.IsLeader)
 
 	// Delete
 	if err := cb.Delete("cn=todelete,dc=example,dc=com"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
 
-	// Wait for apply (Raft needs time to replicate and apply)
-	time.Sleep(300 * time.Millisecond)
-
-	// Verify deleted
+	// Delete waits until the change is applied.
 	if engine.HasEntry("cn=todelete,dc=example,dc=com") {
 		t.Error("Entry should be deleted")
 	}

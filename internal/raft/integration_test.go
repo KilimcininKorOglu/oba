@@ -3,6 +3,7 @@ package raft
 import (
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -10,7 +11,9 @@ import (
 
 // Integration tests for the complete Raft implementation.
 
-func TestClusterLeaderElection(t *testing.T) {
+func TestClusterLeaderElection(t *testing.T) { synctest.Test(t, clusterLeaderElection) }
+
+func clusterLeaderElection(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -41,7 +44,9 @@ func TestClusterLeaderElection(t *testing.T) {
 	}
 }
 
-func TestClusterLogReplication(t *testing.T) {
+func TestClusterLogReplication(t *testing.T) { synctest.Test(t, clusterLogReplication) }
+
+func clusterLogReplication(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -74,7 +79,9 @@ func TestClusterLogReplication(t *testing.T) {
 	}
 }
 
-func TestClusterCommitIndex(t *testing.T) {
+func TestClusterCommitIndex(t *testing.T) { synctest.Test(t, clusterCommitIndex) }
+
+func clusterCommitIndex(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -104,7 +111,9 @@ func TestClusterCommitIndex(t *testing.T) {
 	}
 }
 
-func TestClusterFollowerRedirect(t *testing.T) {
+func TestClusterFollowerRedirect(t *testing.T) { synctest.Test(t, clusterFollowerRedirect) }
+
+func clusterFollowerRedirect(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -135,7 +144,9 @@ func TestClusterFollowerRedirect(t *testing.T) {
 	}
 }
 
-func TestClusterTermConsistency(t *testing.T) {
+func TestClusterTermConsistency(t *testing.T) { synctest.Test(t, clusterTermConsistency) }
+
+func clusterTermConsistency(t *testing.T) {
 	cluster := NewTestCluster(5)
 	cluster.Start()
 	defer cluster.Stop()
@@ -155,7 +166,9 @@ func TestClusterTermConsistency(t *testing.T) {
 	}
 }
 
-func TestClusterLeaderKnown(t *testing.T) {
+func TestClusterLeaderKnown(t *testing.T) { synctest.Test(t, clusterLeaderKnown) }
+
+func clusterLeaderKnown(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -179,7 +192,9 @@ func TestClusterLeaderKnown(t *testing.T) {
 	}
 }
 
-func TestFiveNodeCluster(t *testing.T) {
+func TestFiveNodeCluster(t *testing.T) { synctest.Test(t, fiveNodeCluster) }
+
+func fiveNodeCluster(t *testing.T) {
 	cluster := NewTestCluster(5)
 	cluster.Start()
 	defer cluster.Stop()

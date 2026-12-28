@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -123,11 +124,15 @@ func (c *TestCluster) Leader() *Node {
 	return nil
 }
 
+// WaitForLeader waits until a leader has sent heartbeats to all nodes. It returns
+// nil after the timeout. In a synctest bubble the speed of the machine has no
+// effect on it.
 func (c *TestCluster) WaitForLeader(timeout time.Duration) *Node {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if leader := c.Leader(); leader != nil {
-			return leader
+		if c.Leader() != nil {
+			time.Sleep(100 * time.Millisecond)
+			return c.Leader()
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -179,7 +184,9 @@ func TestNewNodeInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestSingleNodeLeaderElection(t *testing.T) {
+func TestSingleNodeLeaderElection(t *testing.T) { synctest.Test(t, singleNodeLeaderElection) }
+
+func singleNodeLeaderElection(t *testing.T) {
 	cfg := &NodeConfig{
 		ID:               1,
 		Addr:             "localhost:4445",
@@ -204,7 +211,9 @@ func TestSingleNodeLeaderElection(t *testing.T) {
 	}
 }
 
-func TestThreeNodeLeaderElection(t *testing.T) {
+func TestThreeNodeLeaderElection(t *testing.T) { synctest.Test(t, threeNodeLeaderElection) }
+
+func threeNodeLeaderElection(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -228,7 +237,9 @@ func TestThreeNodeLeaderElection(t *testing.T) {
 	}
 }
 
-func TestPropose(t *testing.T) {
+func TestPropose(t *testing.T) { synctest.Test(t, propose) }
+
+func propose(t *testing.T) {
 	cluster := NewTestCluster(3)
 	cluster.Start()
 	defer cluster.Stop()
@@ -279,7 +290,9 @@ func TestProposeNotLeader(t *testing.T) {
 	}
 }
 
-func TestProposeReturnsApplyError(t *testing.T) {
+func TestProposeReturnsApplyError(t *testing.T) { synctest.Test(t, proposeReturnsApplyError) }
+
+func proposeReturnsApplyError(t *testing.T) {
 	cfg := &NodeConfig{
 		ID:               1,
 		Addr:             "localhost:4445",
@@ -490,7 +503,9 @@ func TestGetPeers(t *testing.T) {
 	}
 }
 
-func TestApplyLoopFatalStopsNode(t *testing.T) {
+func TestApplyLoopFatalStopsNode(t *testing.T) { synctest.Test(t, applyLoopFatalStopsNode) }
+
+func applyLoopFatalStopsNode(t *testing.T) {
 	cfg := &NodeConfig{
 		ID:               1,
 		Addr:             "localhost:4445",
@@ -513,7 +528,9 @@ func TestApplyLoopFatalStopsNode(t *testing.T) {
 	}
 
 	cmd := &Command{Type: CmdPut, DN: "cn=fatal,dc=example,dc=com"}
-	_ = node.Propose(cmd)
+	if err := node.Propose(cmd); err == nil {
+		t.Error("Propose() = nil, want an error")
+	}
 
 	// Wait for Stop() goroutine to complete
 	time.Sleep(100 * time.Millisecond)

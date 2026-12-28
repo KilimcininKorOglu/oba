@@ -3,11 +3,12 @@ package acl
 import (
 	"os"
 	"testing"
+	"testing/synctest" // Its clock keeps a slow disk from changing the result.
 	"time"
 )
 
 func TestFileWatcher(t *testing.T) {
-	t.Run("detects file change and reloads", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		// Create initial ACL file
 		content := `
 version: 1
@@ -81,7 +82,7 @@ rules:
 }
 
 func TestFileWatcherDebounce(t *testing.T) {
-	t.Run("debounce prevents multiple reloads", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		content := `
 version: 1
 defaultPolicy: deny
@@ -141,7 +142,7 @@ rules:
 }
 
 func TestFileWatcherStop(t *testing.T) {
-	t.Run("stop prevents further reloads", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		content := `
 version: 1
 defaultPolicy: deny
