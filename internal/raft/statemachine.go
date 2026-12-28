@@ -233,7 +233,17 @@ func (sm *ObaDBStateMachine) applyConfigCommand(cmd *Command) error {
 		return fmt.Errorf("failed to deserialize config command: %w", err)
 	}
 
-	return sm.configApplier.ApplyFromRaft(configCmd.Section, configCmd.Data)
+	return rejectInvalidChange(sm.configApplier.ApplyFromRaft(configCmd.Section, configCmd.Data))
+}
+
+// rejectInvalidChange marks the error of a config or ACL change as a rejection.
+// The error comes from the content of the command, so every node refuses the same
+// command. As a fatal error it would stop every node again at each replay.
+func rejectInvalidChange(err error) error {
+	if err == nil {
+		return nil
+	}
+	return NewApplyResultError(ApplyResultRejectConflict, err)
 }
 
 // applyACLCommand applies ACL update commands.
@@ -247,7 +257,11 @@ func (sm *ObaDBStateMachine) applyACLCommand(cmd *Command) error {
 		return fmt.Errorf("failed to deserialize ACL command: %w", err)
 	}
 
-	switch cmd.Type {
+	return rejectInvalidChange(sm.applyACLChange(cmd.Type, aclCmd))
+}
+
+func (sm *ObaDBStateMachine) applyACLChange(cmdType uint8, aclCmd *ACLCommand) error {
+	switch cmdType {
 	case CmdACLFullUpdate:
 		return sm.aclApplier.ApplyFullConfigFromRaft(aclCmd.Rules, aclCmd.DefaultPolicy)
 	case CmdACLAddRule:
