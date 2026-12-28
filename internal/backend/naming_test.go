@@ -98,6 +98,7 @@ func TestRenameChangesTheNamingValues(t *testing.T) {
 	}{
 		"delete the old value in any case": {"cn=Box", "cn=Crate", "cn=crate", true, []string{"Crate"}, nil},
 		"keep the old value":               {"cn=Box", "cn=Crate", "cn=crate", false, []string{"Box", "Crate"}, nil},
+		"only the case changes":            {"cn=Box", "cn=BOX", "cn=box", true, []string{"BOX"}, nil},
 		"one of two values stays":          {"cn=Box+serialNumber=A1", "cn=Box", "cn=box", true, []string{"Box"}, nil},
 		"a second value joins":             {"cn=Box", "cn=Box+serialNumber=A1", "cn=box+serialnumber=a1", true, []string{"Box"}, []string{"A1"}},
 		"an escaped comma":                 {"cn=Box", `cn=Big\, Box`, `cn=big\, box`, true, []string{"Big, Box"}, nil},

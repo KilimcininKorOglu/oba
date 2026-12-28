@@ -29,6 +29,16 @@ func TestEnableEntry(t *testing.T) {
 	testutil.Equal(t, "the missing entry", status, http.StatusNotFound)
 }
 
+func TestMoveBelowAMissingParent(t *testing.T) {
+	root := requestsOf(t, newAccessTestServer(t), cookieTestRootDN)
+	status, body := root.send(http.MethodPost, entryPath(accessTestBob)+"/move",
+		`{"newRDN":"uid=bob","deleteOldRDN":true,"newSuperior":"ou=none,ou=users,dc=example,dc=com"}`)
+	testutil.Equal(t, "status", status, http.StatusNotFound)
+	testutil.Equal(t, body+" names the parent", strings.Contains(body, `"new_superior_not_found"`), true)
+	status, _ = root.send(http.MethodGet, entryPath(accessTestBob), "")
+	testutil.Equal(t, "the entry stays", status, http.StatusOK)
+}
+
 // docs/REST_API.md: the equality of the type counts, and an entry without the
 // attribute gives false.
 func TestCompareAnswers(t *testing.T) {
