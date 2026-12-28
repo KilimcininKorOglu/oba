@@ -18,7 +18,7 @@ Oba is a zero-dependency LDAP server written in pure Go. It uses only the Go sta
 
 ### Software Requirements
 
-- Go 1.22+ (for building from source)
+- Go 1.27.5+ (for building from source)
 - Linux, macOS (including Apple Silicon), or Windows
 - Docker (optional, for containerized deployment)
 
@@ -158,7 +158,7 @@ oba reload acl
 1. Create a `Dockerfile`:
 
 ```dockerfile
-FROM golang:1.22-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /app
 COPY . .

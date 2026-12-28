@@ -4,7 +4,7 @@ Oba is a lightweight, zero-dependency LDAP server implementation written in pure
 
 ## Prerequisites
 
-- Go 1.22 or later (for building from source)
+- Go 1.27.5 or later (for building from source)
 - A Unix-like operating system (Linux, macOS) or Windows
 - Docker (optional, for containerized deployment)
 
