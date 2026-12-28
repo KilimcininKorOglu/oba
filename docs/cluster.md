@@ -1,444 +1,191 @@
 # Cluster Mode (High Availability)
 
-Oba supports high availability clustering using the Raft consensus algorithm. This enables automatic leader election, data replication, and failover without external dependencies.
+Several Oba servers can hold the same directory. When one of them stops, the others continue. Every server takes logins, searches and changes.
 
-## Overview
+This guide tells how to set up and operate a cluster. [Cluster Design](cluster-design.md) tells how it works inside.
 
-The cluster mode provides:
+## What a Cluster Guarantees
 
-- Automatic leader election
-- Strong consistency (linearizable reads/writes)
-- Automatic failover when leader fails
-- Data replication across all nodes
-- Log database replication for audit trails
-- Configuration synchronization across nodes
-- ACL rule synchronization across nodes
+- With three servers, one can stop. With five servers, two can stop. A change needs the majority of the servers.
+- A change that got a success answer is on the disks of the majority. It is not lost when a server fails.
+- A change works on every server. The server sends it to the leader and answers when it has the change itself.
+- Without a majority, each server still answers searches and logins, but refuses changes with `unavailable` (LDAP 52, HTTP 503).
+- The other servers show a change after about one heartbeat (100 ms). A client that must read its own change at once stays on one server.
 
-## Architecture
-
-```
-                    ┌─────────────┐
-                    │   HAProxy   │
-                    │ (Optional)  │
-                    └──────┬──────┘
-                           │
-         ┌─────────────────┼─────────────────┐
-         │                 │                 │
-         ▼                 ▼                 ▼
-   ┌───────────┐    ┌───────────┐    ┌───────────┐
-   │   Node 1  │◄──►│   Node 2  │◄──►│   Node 3  │
-   │  (Leader) │    │ (Follower)│    │ (Follower)│
-   └───────────┘    └───────────┘    └───────────┘
-         │                 │                 │
-         ▼                 ▼                 ▼
-   ┌───────────┐    ┌───────────┐    ┌───────────┐
-   │  ObaDB    │    │  ObaDB    │    │  ObaDB    │
-   │ (Primary) │    │ (Replica) │    │ (Replica) │
-   └───────────┘    └───────────┘    └───────────┘
-```
+| Data                                           | Same on all servers                                                         |
+|------------------------------------------------|-----------------------------------------------------------------------------|
+| Entries and passwords                          | Yes                                                                         |
+| Failed logins and account locks                | Yes                                                                         |
+| Settings that the API can change, access rules | Yes                                                                         |
+| Key of the REST tokens                         | Yes, unless `rest.jwtSecret` is set. Then set the same value on all servers |
+| Server logs                                    | No. Each server keeps its own, and the API shows all of them                |
+| Addresses, certificates, root password         | No. They come from the configuration file of each server                    |
 
 ## Quick Start with Docker
 
-The easiest way to run a cluster is using Docker Compose:
+```bash
+make up-cluster          # Build and start three servers, HAProxy and the web panel
+make verify-cluster      # Check the cluster, also with killed servers and a cut network
+make logs-cluster        # Follow the output
+make down-cluster        # Stop everything
+make clean-cluster-data  # Delete the data and logs of the stopped cluster
+```
+
+The service `certs` creates the certificate authority at the first start and new server certificates at each start. The files are in `docker-cluster/ca` and `docker-cluster/node*/certs`. Git ignores them.
+
+| Service              | URL                                       |
+|----------------------|-------------------------------------------|
+| LDAP (load balanced) | `ldap://localhost:389`                    |
+| REST (load balanced) | `http://localhost:8080`                   |
+| Web panel            | `http://localhost:3000`                   |
+| HAProxy statistics   | `http://localhost:8404/stats`             |
+| LDAP of each server  | `ldap://localhost:1389`, `:2389`, `:3389` |
+| REST of each server  | `http://localhost:8081`, `:8082`, `:8083` |
+
+## Set Up a Cluster
+
+### 1. Create the certificates
+
+The servers accept only each other. Each server proves with a certificate that it belongs to the cluster, and the certificate names its ID.
 
 ```bash
-# Start 3-node cluster with HAProxy
-make up-cluster
+# Once, on a computer that you trust
+oba cluster init-ca -out ./ca
 
-# Check cluster status
-curl http://localhost:8080/api/v1/cluster/status
-
-# View logs
-make logs-cluster
-
-# Stop cluster
-make down-cluster
-
-# Clean cluster data files
-make clean-cluster-data
-
-# Run cluster verification
-make verify-cluster
+# Once for each server
+oba cluster issue-cert -ca ./ca -node 1 -out ./node1
+oba cluster issue-cert -ca ./ca -node 2 -out ./node2
+oba cluster issue-cert -ca ./ca -node 3 -out ./node3
 ```
 
-Access points:
-| Service              | Port | URL                   |
-|----------------------|------|-----------------------|
-| LDAP (load balanced) | 389  | ldap://localhost:389  |
-| REST (load balanced) | 8080 | http://localhost:8080 |
-| HAProxy Stats        | 8404 | http://localhost:8404 |
-| Web Admin            | 3000 | http://localhost:3000 |
-| Node 1 REST          | 8081 | http://localhost:8081 |
-| Node 2 REST          | 8082 | http://localhost:8082 |
-| Node 3 REST          | 8083 | http://localhost:8083 |
+Copy `ca.crt`, `node-N.crt` and `node-N.key` to server N. Keep `ca.key` away from the servers: whoever has it can add a server to the cluster.
 
-## Configuration
-
-### Cluster Settings
+### 2. Configure each server
 
 ```yaml
 cluster:
   enabled: true
-  nodeID: 1                    # Unique node ID (1, 2, 3, ...)
-  raftAddr: "0.0.0.0:4445"     # Raft RPC listen address
-  peers:                       # All cluster members
-    - id: 1
-      addr: "node1:4445"
-    - id: 2
-      addr: "node2:4445"
-    - id: 3
-      addr: "node3:4445"
-  electionTimeout: 150ms       # Leader election timeout
-  heartbeatTimeout: 50ms       # Heartbeat interval
-  snapshotInterval: 10000      # Log entries between two snapshots (default 10000, 0 = never)
-  dataDir: "/var/lib/oba/raft" # Raft data directory
-```
-
-### Node Configuration Example
-
-Each node needs its own config file with unique `nodeID`:
-
-Node 1 (`docker-cluster/node1/config.yaml`):
-```yaml
-cluster:
-  enabled: true
-  nodeID: 1
-  raftAddr: "0.0.0.0:4445"
+  listen: ":4445"
+  caCert: "/etc/oba/certs/ca.crt"
+  cert: "/etc/oba/certs/node-1.crt"
+  key: "/etc/oba/certs/node-1.key"
   peers:
     - id: 1
-      addr: "oba-node1:4445"
+      addr: "node1.example.com:4445"
     - id: 2
-      addr: "oba-node2:4445"
+      addr: "node2.example.com:4445"
     - id: 3
-      addr: "oba-node3:4445"
+      addr: "node3.example.com:4445"
 ```
 
-Node 2 (`docker-cluster/node2/config.yaml`):
-```yaml
-cluster:
-  enabled: true
-  nodeID: 2
-  # ... same peers list
-```
+Only `cert` and `key` differ between the servers. `peers` names the first members and counts only at the very first start. See the [Configuration Reference](configuration.md#cluster-configuration) for all parameters.
 
-## REST API Endpoints
+### 3. Start the servers
 
-### Cluster Status
+Start all three with empty data directories. They elect a leader within a few seconds. Each server then answers with `"ready": true`:
 
 ```bash
-GET /api/v1/cluster/status
-
-# Response
-{
-  "enabled": true,
-  "mode": "cluster",
-  "nodeId": 1,
-  "state": "leader",
-  "term": 5,
-  "leaderId": 1,
-  "leaderAddr": "node1:4445",
-  "commitIndex": 1234,
-  "lastApplied": 1234,
-  "peers": [
-    {"id": 1, "addr": "node1:4445"},
-    {"id": 2, "addr": "node2:4445"},
-    {"id": 3, "addr": "node3:4445"}
-  ]
-}
+curl http://node1.example.com:8080/api/v1/cluster/ready
 ```
 
-### Health Check (HAProxy Compatible)
+### 4. Put a load balancer in front
+
+Send traffic to every server that answers `GET /api/v1/cluster/ready` with 200. A server answers 503 while it has no contact with the majority or does not have the present data. `docker-cluster/haproxy.cfg` is a complete example.
+
+## Members
+
+Send these requests as the administrator to any member. They need a token:
 
 ```bash
-GET /api/v1/cluster/health
-
-# Leader returns 200 OK
-# Followers return 503 Service Unavailable
+TOKEN=$(curl -s http://node1.example.com:8080/api/v1/auth/bind \
+  -H "Content-Type: application/json" \
+  -d '{"dn":"cn=admin,dc=example,dc=com","password":"admin"}' | jq -r .token)
 ```
 
-### Get Current Leader
+### Add a server
+
+1. Issue a certificate with a new ID.
+2. Configure the new server with `join: true`, its own `address` and no `peers`, and start it with an empty data directory. It waits.
+3. Add it:
 
 ```bash
-GET /api/v1/cluster/leader
-
-# Response
-{
-  "leaderId": 1,
-  "leaderAddr": "node1:4445"
-}
+curl -X PUT http://node1.example.com:8080/api/v1/cluster/members/4 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"address": "node4.example.com:4445"}'
 ```
 
-## HAProxy Configuration
+The server gets the data first. It gets its vote when it has caught up. Use an odd number of servers, because a fourth server does not let one more server fail.
 
-The included HAProxy config routes writes to the leader and reads to any node:
-
-```
-frontend ldap_front
-    bind *:389
-    default_backend ldap_back
-
-backend ldap_back
-    balance roundrobin
-    server node1 oba-node1:1389 check
-    server node2 oba-node2:1389 check
-    server node3 oba-node3:1389 check
-
-frontend rest_front
-    bind *:8080
-    default_backend rest_back
-
-backend rest_back
-    balance roundrobin
-    option httpchk GET /api/v1/cluster/health
-    http-check expect status 200
-    server node1 oba-node1:8080 check
-    server node2 oba-node2:8080 check backup
-    server node3 oba-node3:8080 check backup
-```
-
-## Operations
-
-### Checking Cluster Health
+### Remove a server
 
 ```bash
-# Check all nodes
-for port in 8081 8082 8083; do
-  echo "Node on port $port:"
-  curl -s http://localhost:$port/api/v1/cluster/status | jq '{nodeId, state, term}'
-done
+curl -X DELETE http://node1.example.com:8080/api/v1/cluster/members/4 -H "Authorization: Bearer $TOKEN"
 ```
 
-### Failover Testing
+Then stop the server. The others refuse it from now on.
+
+### Replace a server that lost its data
+
+A server that comes back with an empty disk has lost what it confirmed, so the others refuse it. Remove it, configure it with `join: true` and an empty data directory, start it and add it again. The ID can stay the same.
+
+### Change an address
+
+Change `cluster.address` in the configuration of the server and restart it. It tells the others its new address.
+
+### Make a cluster from a single server
+
+Give the server a certificate, set `cluster.enabled` and `cluster.address`, leave `peers` empty and restart it. It keeps its data. Then add the other servers as described above.
+
+## Certificates
+
+| Certificate | Valid for | Renew                                                               |
+|-------------|-----------|---------------------------------------------------------------------|
+| Server      | 825 days  | `oba cluster issue-cert` into the same directory. No restart        |
+| Authority   | 3650 days | A new authority needs new certificates on all servers and a restart |
+
+The option `-days` sets another validity. A server with an expired certificate loses its contact to the others, so watch the date:
 
 ```bash
-# Stop the leader
-docker compose -f docker-compose.cluster.yml stop oba-node1
-
-# Watch new leader election (within ~300ms)
-curl http://localhost:8082/api/v1/cluster/status
-
-# Restart the node (rejoins as follower)
-docker compose -f docker-compose.cluster.yml start oba-node1
+openssl x509 -enddate -noout -in /etc/oba/certs/node-1.crt
 ```
 
-### Adding Data
+If a server key was stolen, remove the server from the cluster and add it again with another ID.
 
-All write operations are automatically forwarded to the leader:
+## Settings and Access Rules
 
-```bash
-# Add entry via any node (HAProxy routes to leader)
-ldapadd -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -w admin <<EOF
-dn: cn=testuser,dc=example,dc=com
-objectClass: inetOrgPerson
-cn: testuser
-sn: User
-mail: testuser@example.com
-EOF
+A change through the REST API or the web panel applies to all servers and survives restarts. The configuration files give only the first values: after the first change through the API, an edit of `config.yaml` or `acl.yaml` has no effect on that setting or on the rules while the cluster has more than one member.
 
-# Verify replication on all nodes
-for port in 1389 2389 3389; do
-  echo "Node on port $port:"
-  ldapsearch -x -H ldap://localhost:$port -b "dc=example,dc=com" "(cn=testuser)" cn
-done
-```
+## Server Logs
 
-## Raft Consensus Details
+Each server writes to its own log database, with its own `maxEntries` and `archiveDir`. The log API and the web panel ask all servers and show the lines in the order of their time. Each line names its server. When a server does not answer, the result names it, and its lines are back as soon as the server is.
 
-### Leader Election
+## Monitoring
 
-1. Nodes start as followers with random election timeout (150-300ms)
-2. If no heartbeat received, follower becomes candidate
-3. Candidate requests votes from peers
-4. Node with majority votes becomes leader
-5. Leader sends heartbeats to maintain authority
+| Endpoint                     | Meaning                                                               |
+|------------------------------|-----------------------------------------------------------------------|
+| `GET /api/v1/cluster/health` | 200 while the process runs. Use it to decide on a restart             |
+| `GET /api/v1/cluster/ready`  | 200 while the server can take traffic. Use it in the load balancer    |
+| `GET /api/v1/cluster/status` | Role, leader, members, and how far the server has applied the changes |
 
-### Log Replication
+Set an alert on a server that is not ready for longer than a minute, and on the free disk space. A server that cannot write its disk ends its process, because it must not stay in service with old answers.
 
-1. Client sends write request to leader
-2. Leader appends to local log
-3. Leader replicates to followers via AppendEntries RPC
-4. Once majority acknowledges, entry is committed
-5. Leader applies to state machine and responds to client
+## Backup and Disaster
 
-### Snapshots and Log Compaction
+Back up one server with `oba backup`. A cluster does not replace a backup, because it repeats a wrong deletion on all servers.
 
-Each node writes every change to `raft.log` in its `dataDir`. To keep this file short, a node saves its complete state in `snapshot.dat` after each `snapshotInterval` entries and then removes the older entries from the log. The last tenth of the interval stays in the log for followers that are only a little behind.
+If the majority of the servers is lost for good, or to go back to a backup:
 
-- At start, a node loads the snapshot and applies the log entries after it
-- A new node, or a node that was away for a long time, gets the snapshot from the leader over the Raft address and then the entries after it
-- `snapshot.dat` and `raft.log` belong together. If the snapshot is missing or damaged, the node does not start. To repair the node, stop it, move its `dataDir` away and start it again, so that it gets the state from the leader. Do this for one node at a time, while the majority of the cluster runs
-- With `snapshotInterval: 0` the log grows without limit
-- During an upgrade from a version without snapshots, a node of the older version that is far behind stays behind until you upgrade it. Upgrade all nodes, and do not go back to the older version after the first snapshot, because it cannot read the shorter log
-
-### Consistency Guarantees
-
-- All writes go through the leader
-- Reads from leader are linearizable
-- Reads from followers may be slightly stale
-- Committed entries are never lost (as long as majority survives)
+1. Stop all servers.
+2. Restore the backup on one server with `oba restore` and start it. It is now a single server.
+3. Empty the data directories of the others, set `join: true`, start them and add them one by one.
 
 ## Troubleshooting
 
-### Node Won't Join Cluster
-
-```bash
-# Check network connectivity
-docker exec oba-oba-node1-1 ping oba-node2
-
-# Verify Raft port is open
-docker exec oba-oba-node1-1 nc -zv oba-node2 4445
-
-# Check logs for errors
-docker compose -f docker-compose.cluster.yml logs oba-node1
-```
-
-### Split Brain Prevention
-
-Raft requires majority (N/2 + 1) for leader election:
-- 3 nodes: needs 2 for quorum
-- 5 nodes: needs 3 for quorum
-
-If network partitions, only the partition with majority can elect a leader.
-
-### Data Not Replicating
-
-```bash
-# Check commit index on all nodes
-for port in 8081 8082 8083; do
-  curl -s http://localhost:$port/api/v1/cluster/status | jq '{nodeId, commitIndex, lastApplied}'
-done
-
-# Verify leader is receiving writes
-docker compose -f docker-compose.cluster.yml logs oba-node1 | grep "entry committed"
-```
-
-## Production Recommendations
-
-1. Use odd number of nodes (3, 5, 7) for clear majority
-2. Deploy nodes in different availability zones
-3. Use dedicated network for Raft traffic
-4. Monitor cluster health with `/api/v1/cluster/health`
-5. Set up alerting for leader changes
-6. Back up the directory with `oba backup`. The snapshots of Raft are not a backup, because each one replaces the one before
-7. Use TLS for Raft RPC in production (configure `raftTLSCert`, `raftTLSKey`)
-
-## Configuration and ACL Synchronization
-
-In cluster mode, configuration and ACL changes are automatically synchronized across all nodes via Raft consensus.
-
-### What Gets Synchronized
-
-| Data Type      | Synchronized | Method               |
-|----------------|--------------|----------------------|
-| LDAP entries   | Yes          | Raft log replication |
-| Log database   | Yes          | Raft log replication |
-| Config changes | Yes          | Raft config commands |
-| ACL rules      | Yes          | Raft ACL commands    |
-| Local files    | No           | Manual sync required |
-
-### Log Replication
-
-All logs from any node are replicated to all nodes in the cluster:
-
-- Follower nodes send their logs to the leader over the Raft address (`cluster.raftAddr`), so the REST port of a node can have any value
-- During an upgrade, a follower keeps its logs in memory until the leader has the new version. The endpoint `/api/v1/internal/log` stays for followers of an older version
-- Leader writes logs through Raft consensus for cluster-wide replication
-- Each log entry includes `nodeId` in fields to identify which node generated the log
-- Failed forwards are buffered and retried automatically (no log loss)
-- `logging.store.maxEntries` limits the log database of each node. Each node moves older entries to its own `archiveDir`. Without an `archiveDir` it deletes them
-- The nodes move old entries in groups of a tenth of `maxEntries`, but at least 100, or `maxEntries` when that is less than 100. The database can hold that many entries more than the limit
-- Web UI shows "Node" column to identify log source
-
-Example log entry with nodeId:
-```json
-{
-  "id": 42,
-  "timestamp": "2024-01-15T10:30:00Z",
-  "level": "info",
-  "message": "login successful",
-  "source": "rest",
-  "user": "admin",
-  "fields": {
-    "nodeId": 2,
-    "remoteAddr": "192.168.1.100:54321"
-  }
-}
-```
-
-### Configuration Sync
-
-When you update configuration via REST API on the leader, changes are automatically replicated to all followers:
-
-```bash
-# Get auth token
-TOKEN=$(curl -s -X POST http://localhost:8081/api/v1/auth/bind \
-  -H "Content-Type: application/json" \
-  -d '{"dn":"cn=admin,dc=example,dc=com","password":"admin"}' \
-  | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
-
-# Update logging level on leader (port 8081)
-curl -X PATCH http://localhost:8081/api/v1/config/logging \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"level": "debug"}'
-
-# Verify on all nodes
-for port in 8081 8082 8083; do
-  echo "Node $port:"
-  curl -s -H "Authorization: Bearer $TOKEN" http://localhost:$port/api/v1/config/logging
-done
-```
-
-Response from leader includes replication status:
-
-```json
-{
-  "message": "config section updated and replicated",
-  "replicated": true,
-  "section": "logging"
-}
-```
-
-### ACL Sync
-
-ACL rule changes made via REST API are also synchronized:
-
-```bash
-# Add ACL rule on leader
-curl -X POST http://localhost:8081/api/v1/acl/rules \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "rule": {
-      "target": "ou=users,dc=example,dc=com",
-      "subject": "cn=readonly,dc=example,dc=com",
-      "scope": "subtree",
-      "rights": ["read", "search"]
-    },
-    "index": -1
-  }'
-
-# Verify on all nodes
-for port in 8081 8082 8083; do
-  echo "Node $port:"
-  curl -s -H "Authorization: Bearer $TOKEN" http://localhost:$port/api/v1/acl/rules | grep -o '"count":[0-9]*'
-done
-```
-
-### Synchronized ACL Operations
-
-| Operation          | Endpoint                         | Replicated |
-|--------------------|----------------------------------|------------|
-| Add rule           | POST /api/v1/acl/rules           | Yes        |
-| Update rule        | PUT /api/v1/acl/rules/{index}    | Yes        |
-| Delete rule        | DELETE /api/v1/acl/rules/{index} | Yes        |
-| Set default policy | PUT /api/v1/acl/default          | Yes        |
-| Reload from file   | POST /api/v1/acl/reload          | No (local) |
-| Save to file       | POST /api/v1/acl/save            | No (local) |
-
-### Important Notes
-
-1. Changes must be made on the leader node. Followers will reject write operations.
-2. File-based operations (reload, save) only affect the local node.
-3. The local `aclFile` of each node applies until the first ACL change through the REST API. Ensure all nodes have identical `acl.yaml` files.
-4. Each change through the REST API stores the complete rules and the default policy in the Raft log. From then on the cluster uses these after every restart, and the content of `aclFile` has no effect on them. An edit of the file is ignored, and `POST /api/v1/acl/reload` answers 409.
+| Symptom                                             | Cause and solution                                                                                                |
+|-----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
+| Changes answer `unavailable`                        | Fewer than the majority of the servers run or reach each other. Check `/cluster/status` on each one               |
+| A change answers that the result is not known       | The leader failed while it worked on it. Read the entry to see if the change is there, and repeat it if it is not |
+| A server is never ready                             | It cannot reach the others on the cluster port, or they refuse it. Its log names the reason                       |
+| The log names a certificate error                   | The certificate is expired, comes from another authority, or names another ID than the member list                |
+| The server does not start and names `cluster.peers` | The ID in its certificate is not in `peers`                                                                       |
+| A new server waits forever                          | Nobody has added it yet, or its data directory was not empty                                                      |

@@ -193,10 +193,9 @@ Oba refuses a value with any other scheme, such as `{SSHA}`, because nobody coul
 
 #### Upgrade from a version that stored plain text
 
-Earlier versions stored `userPassword` in plain text. After the start the server hashes these passwords in the background. Users keep their passwords. In a cluster the leader does this through Raft.
+Earlier versions stored `userPassword` in plain text. After the start the server hashes these passwords in the background. Users keep their passwords.
 
-- Upgrade all nodes of a cluster together. Nodes with an earlier version cannot check the new hashes, so logins fail there.
-- Backups, the Raft log and unused pages of `data.oba` from before the upgrade can still hold plain text passwords. Protect or delete old backups, and let users change their passwords if somebody else could read these files.
+- Backups and unused pages of `data.oba` from before the upgrade can still hold plain text passwords. Protect or delete old backups, and let users change their passwords if somebody else could read these files.
 
 ## Rate Limiting and Account Lockout
 

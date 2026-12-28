@@ -218,7 +218,7 @@ docker compose up -d
 #### Cluster Mode (High Availability)
 
 ```bash
-# Start 3-node Raft cluster with HAProxy
+# Start three servers with HAProxy. The first start creates their certificates.
 make up-cluster
 
 # View cluster logs
@@ -227,10 +227,10 @@ make logs-cluster
 # Stop cluster
 make down-cluster
 
-# Clean cluster data files
+# Delete the data and logs of the stopped cluster
 make clean-cluster-data
 
-# Run cluster verification
+# Check the running cluster, also with killed servers and a cut network
 make verify-cluster
 
 # Access points:

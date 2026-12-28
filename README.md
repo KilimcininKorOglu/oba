@@ -9,8 +9,8 @@ Current Version: 1.1.0
 - Pure Go implementation using only the standard library
 - Custom embedded database engine (ObaDB) optimized for LDAP workloads
 - Full LDAP v3 protocol support
-- High availability clustering with Raft consensus
-- Automatic config, ACL, and log synchronization across cluster nodes
+- High availability clustering with Raft consensus and mutual TLS between the servers
+- Every server of a cluster takes reads and writes; members join and leave while it runs
 - TLS/LDAPS and StartTLS support
 - REST API with JWT authentication
 - Access Control Lists (ACL) with hot reload
@@ -37,7 +37,7 @@ cd oba
 docker compose up -d
 
 # Cluster mode (3-node HA)
-docker compose -f docker-compose.cluster.yml up -d
+make up-cluster
 
 # Test the connection
 ldapsearch -x -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -w admin -b "dc=example,dc=com" "(objectClass=*)"
@@ -66,6 +66,7 @@ oba backup      Create database backup (auto-timestamped)
 oba restore     Restore from backup
 oba user        User management (add, delete, passwd, list, lock, unlock)
 oba config      Configuration management (validate, init, show)
+oba cluster     Certificates of a cluster (init-ca, issue-cert)
 oba reload      Reload configuration without restart (acl)
 oba version     Show version information
 ```
@@ -98,7 +99,6 @@ aclFile: "/etc/oba/acl.yaml"
 rest:
   enabled: true
   address: ":8080"
-  jwtSecret: "your-secret-key"
 ```
 
 See `acl.example.yaml` for ACL configuration format.
@@ -162,13 +162,14 @@ oba/
 │   ├── ldap/          # LDAP protocol messages
 │   ├── logging/       # Structured logging with archiving
 │   ├── password/      # Password policy
-│   ├── raft/          # Raft consensus for HA clustering
+│   ├── consensus/     # Raft: the order of all changes
+│   ├── peer/          # Mutual TLS between the servers of a cluster
+│   ├── replica/       # The only writer of the database
 │   ├── rest/          # REST API server
 │   ├── schema/        # LDAP schema validation
 │   ├── server/        # Connection handling
 │   └── storage/       # ObaDB storage engine
 │       ├── btree/     # B+ tree indexing
-│       ├── cache/     # LRU cache
 │       ├── engine/    # Storage engine interface
 │       ├── index/     # Index management
 │       ├── mvcc/      # Multi-version concurrency
