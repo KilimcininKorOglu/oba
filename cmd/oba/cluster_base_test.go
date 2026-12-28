@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,18 +24,28 @@ const clusterUsers = "ou=users,dc=example,dc=com"
 
 var clusterBaseDNs = []string{"dc=example,dc=com", clusterUsers, "ou=groups,dc=example,dc=com"}
 
-// freeAddr returns a local address that no one listens on.
+var lastPort atomic.Uint32
+
+// freeAddr returns a local address that no one listens on, each time another
+// one. The ports are below the range from which the system takes the ports of
+// outgoing connections. Otherwise a connection could take the port before the
+// server starts, or while it restarts.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+	const first, count = 20000, 12000
+	for range count {
+		port := first + (uint32(os.Getpid())+lastPort.Add(1))%count
+		addr := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(port), 10))
+		listener, err := net.Listen("tcp", addr)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		testutil.NoError(t, err)
+		testutil.NoError(t, listener.Close())
+		return addr
 	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
-	}
-	return addr
+	t.Fatal("no free port")
+	return ""
 }
 
 const clusterACL = `defaultPolicy: deny
