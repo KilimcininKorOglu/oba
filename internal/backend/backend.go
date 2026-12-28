@@ -307,15 +307,17 @@ func (b *ObaBackend) isAccountDisabled(entry *Entry) bool {
 	return val == "true" || val == "1" || val == "yes"
 }
 
-// Search searches for entries matching the given criteria.
+// Search returns the entries in the scope that match the filter. Without a filter
+// it returns all entries in the scope.
 func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entry, error) {
 	normalizedBaseDN := normalizeDN(baseDN)
+	matcher := &filterMatcherWrapper{filter: f, evaluator: filter.NewEvaluator(b.schema)}
 
 	var results []*Entry
 	err := b.view(func(txn any) error {
+		// The engine search by filter covers only the whole subtree.
 		var iter storage.Iterator
-		if f != nil {
-			matcher := &filterMatcherWrapper{filter: f, evaluator: filter.NewEvaluator(b.schema)}
+		if f != nil && storage.Scope(scope) == storage.ScopeSubtree {
 			iter = b.engine.SearchByFilter(txn, normalizedBaseDN, matcher)
 		} else {
 			iter = b.engine.SearchByDN(txn, normalizedBaseDN, storage.Scope(scope))
@@ -323,7 +325,7 @@ func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entr
 		defer iter.Close()
 
 		for iter.Next() {
-			if storageEntry := iter.Entry(); storageEntry != nil {
+			if storageEntry := iter.Entry(); storageEntry != nil && matcher.Match(storageEntry) {
 				results = append(results, convertFromStorageEntry(storageEntry))
 			}
 		}
