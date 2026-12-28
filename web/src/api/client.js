@@ -8,7 +8,9 @@ class ObaAPI {
     this.token = token;
   }
 
-  async request(method, path, body = null) {
+  // send is the one way to the server for a signed-in user. After a page reload
+  // there is no token in memory, and the cookie alone identifies the user.
+  async send(method, path, body = null) {
     const headers = { 'Content-Type': 'application/json' };
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
@@ -26,6 +28,11 @@ class ObaAPI {
       window.location.href = '/login';
       throw new Error('Unauthorized');
     }
+    return response;
+  }
+
+  async request(method, path, body = null) {
+    const response = await this.send(method, path, body);
 
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
@@ -187,10 +194,8 @@ class ObaAPI {
 
   async getLogs(params = {}) {
     const query = new URLSearchParams(params).toString();
-    const headers = { 'Authorization': `Bearer ${this.token}` };
-    
-    const response = await fetch(`${this.baseURL}/logs?${query}`, { headers });
-    
+    const response = await this.send('GET', `/logs?${query}`);
+
     if (response.status === 503) {
       return { entries: [], total_count: 0, disabled: true };
     }
@@ -203,8 +208,7 @@ class ObaAPI {
   }
 
   async getLogStats() {
-    const headers = { 'Authorization': `Bearer ${this.token}` };
-    const response = await fetch(`${this.baseURL}/logs/stats`, { headers });
+    const response = await this.send('GET', '/logs/stats');
     if (!response.ok) return null;
     return response.json();
   }
@@ -215,21 +219,14 @@ class ObaAPI {
 
   async exportLogs(params = {}) {
     const query = new URLSearchParams(params).toString();
-    const headers = { 'Authorization': `Bearer ${this.token}` };
-    
-    const response = await fetch(`${this.baseURL}/logs/export?${query}`, { headers });
+    const response = await this.send('GET', `/logs/export?${query}`);
     if (!response.ok) throw new Error('Export failed');
     return response.blob();
   }
 
   async streamSearch(params, onEntry) {
     const query = new URLSearchParams(params).toString();
-    const headers = {};
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-
-    const response = await fetch(`${this.baseURL}/search/stream?${query}`, { headers });
+    const response = await this.send('GET', `/search/stream?${query}`);
 
     if (!response.ok) {
       throw new Error('Stream search failed');
