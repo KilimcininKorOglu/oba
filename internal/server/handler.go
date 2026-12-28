@@ -133,10 +133,8 @@ func (h *Handler) HandleBind(conn *Connection, req *ldap.BindRequest) *Operation
 func (h *Handler) HandleSearch(conn *Connection, req *ldap.SearchRequest) *SearchResult {
 	if h.searchHandler == nil {
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode:        ldap.ResultUnwillingToPerform,
-				DiagnosticMessage: "search handler not configured",
-			},
+			ResultCode:        ldap.ResultUnwillingToPerform,
+			DiagnosticMessage: "search handler not configured",
 		}
 	}
 	return h.searchHandler(conn, req)
@@ -214,10 +212,8 @@ func defaultBindHandler(_ *Connection, req *ldap.BindRequest) *OperationResult {
 
 func defaultSearchHandler(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
 	return &SearchResult{
-		OperationResult: OperationResult{
-			ResultCode:        ldap.ResultUnwillingToPerform,
-			DiagnosticMessage: "search not implemented",
-		},
+		ResultCode:        ldap.ResultUnwillingToPerform,
+		DiagnosticMessage: "search not implemented",
 	}
 }
 

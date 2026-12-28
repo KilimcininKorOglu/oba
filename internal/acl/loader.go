@@ -71,9 +71,9 @@ func substituteEnvVars(data []byte) []byte {
 	return re.ReplaceAllFunc(data, func(match []byte) []byte {
 		content := string(match[2 : len(match)-1])
 
-		if idx := strings.Index(content, ":-"); idx != -1 {
-			varName := content[:idx]
-			defaultVal := content[idx+2:]
+		if before, after, ok := strings.Cut(content, ":-"); ok {
+			varName := before
+			defaultVal := after
 			if val := os.Getenv(varName); val != "" {
 				return []byte(val)
 			}

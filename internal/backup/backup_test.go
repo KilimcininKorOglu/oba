@@ -193,7 +193,7 @@ func TestCompression(t *testing.T) {
 			original[i] = byte(i % 256)
 		}
 		// Add some repetitive patterns
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			copy(original[i*10:], []byte("AAAAAAAAAA"))
 		}
 
@@ -380,7 +380,7 @@ func TestVerifyBackup(t *testing.T) {
 	}
 
 	// Allocate some pages
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		testutil.Must(pm.AllocatePage(storage.PageTypeData))(t)
 	}
 

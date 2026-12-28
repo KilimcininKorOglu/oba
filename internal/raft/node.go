@@ -10,19 +10,19 @@ import (
 
 // Logger interface for Raft logging
 type Logger interface {
-	Debug(msg string, args ...interface{})
-	Info(msg string, args ...interface{})
-	Warn(msg string, args ...interface{})
-	Error(msg string, args ...interface{})
+	Debug(msg string, args ...any)
+	Info(msg string, args ...any)
+	Warn(msg string, args ...any)
+	Error(msg string, args ...any)
 }
 
 // defaultLogger is a no-op logger
 type defaultLogger struct{}
 
-func (l *defaultLogger) Debug(msg string, args ...interface{}) {}
-func (l *defaultLogger) Info(msg string, args ...interface{})  {}
-func (l *defaultLogger) Warn(msg string, args ...interface{})  {}
-func (l *defaultLogger) Error(msg string, args ...interface{}) {}
+func (l *defaultLogger) Debug(msg string, args ...any) {}
+func (l *defaultLogger) Info(msg string, args ...any)  {}
+func (l *defaultLogger) Warn(msg string, args ...any)  {}
+func (l *defaultLogger) Error(msg string, args ...any) {}
 
 // StateMachine defines the interface for applying Raft commands.
 type StateMachine interface {
@@ -67,7 +67,7 @@ type Node struct {
 	heartbeatTimer *time.Timer
 
 	// Status
-	running int32
+	running atomic.Int32
 
 	// onLeading runs in its own goroutine when the first entry of this node's
 	// term as the leader is applied. It is set before Start.
@@ -169,14 +169,14 @@ func (n *Node) LastApplied() uint64 {
 
 // Start starts the Raft node.
 func (n *Node) Start() error {
-	if !atomic.CompareAndSwapInt32(&n.running, 0, 1) {
+	if !n.running.CompareAndSwap(0, 1) {
 		return nil // Already running
 	}
 
 	// Start transport listener
 	if n.transport != nil {
 		if err := n.transport.Listen(n.handleRPC); err != nil {
-			atomic.StoreInt32(&n.running, 0)
+			n.running.Store(0)
 			return err
 		}
 	}
@@ -199,7 +199,7 @@ func (n *Node) Stop() {
 
 // shutdown tells the goroutines of the node to end.
 func (n *Node) shutdown() {
-	if !atomic.CompareAndSwapInt32(&n.running, 1, 0) {
+	if !n.running.CompareAndSwap(1, 0) {
 		return // Not running
 	}
 
@@ -871,7 +871,7 @@ func (n *Node) applyLoop() {
 }
 
 func (n *Node) isRunning() bool {
-	return atomic.LoadInt32(&n.running) == 1
+	return n.running.Load() == 1
 }
 
 // applyCommitted applies the entries that are committed but not applied. It

@@ -106,7 +106,7 @@ func TestMmapManagerGetPage(t *testing.T) {
 	defer testutil.Close(t, mm)
 
 	// Test getting valid pages
-	for i := PageID(0); i < 4; i++ {
+	for i := range PageID(4) {
 		page, err := mm.GetPage(i)
 		if err != nil {
 			t.Errorf("failed to get page %d: %v", i, err)
@@ -703,7 +703,7 @@ func BenchmarkMmapSequentialRead(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		for j := 0; j < numPages; j++ {
+		for j := range numPages {
 			_, err := mm.GetPage(PageID(j))
 			if err != nil {
 				b.Fatalf("failed to get page: %v", err)

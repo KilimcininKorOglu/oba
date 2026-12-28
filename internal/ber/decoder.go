@@ -133,7 +133,7 @@ func (d *BERDecoder) ReadLength() (int, error) {
 
 	// Read the length value
 	length := 0
-	for i := 0; i < numBytes; i++ {
+	for range numBytes {
 		// Check for overflow
 		if length > (1 << 24) {
 			return 0, NewDecodeError(startOffset, "length value overflow", ErrInvalidLength)

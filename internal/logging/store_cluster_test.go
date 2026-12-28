@@ -23,7 +23,7 @@ func TestWriteBuffersWhenClusterModeEnabledAndWriterNotSet(t *testing.T) {
 
 	store.EnableClusterMode()
 
-	if err := store.Write("info", "startup event", "system", "", "", map[string]interface{}{"k": "v"}); err != nil {
+	if err := store.Write("info", "startup event", "system", "", "", map[string]any{"k": "v"}); err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
 

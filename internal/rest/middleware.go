@@ -109,13 +109,7 @@ func CORSMiddleware(allowedOrigins []string) Middleware {
 			}
 
 			if allowed && origin != "" {
-				isWildcard := false
-				for _, o := range allowedOrigins {
-					if o == "*" {
-						isWildcard = true
-						break
-					}
-				}
+				isWildcard := slices.Contains(allowedOrigins, "*")
 
 				if isWildcard {
 					w.Header().Set("Access-Control-Allow-Origin", "*")

@@ -246,7 +246,7 @@ func TestExpirationGraceLogins(t *testing.T) {
 	}
 
 	// Use grace logins
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !e.CanUseGraceLogin() {
 			t.Errorf("should be able to use grace login %d", i+1)
 		}
@@ -694,10 +694,10 @@ func TestExpirationManagerConcurrency(t *testing.T) {
 	done := make(chan bool)
 
 	// Concurrent writers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				m.RecordPasswordChange(dn, time.Now())
 			}
 			done <- true
@@ -705,10 +705,10 @@ func TestExpirationManagerConcurrency(t *testing.T) {
 	}
 
 	// Concurrent readers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				_ = m.IsExpired(dn)
 				_ = m.HasExpiration(dn)
 				_ = m.ListUsers()
@@ -719,7 +719,7 @@ func TestExpirationManagerConcurrency(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		<-done
 	}
 }

@@ -301,7 +301,7 @@ func (db *ObaDB) closeFiles() error {
 }
 
 // Begin starts a new transaction.
-func (db *ObaDB) Begin() (interface{}, error) {
+func (db *ObaDB) Begin() (any, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -378,7 +378,7 @@ func (db *ObaDB) Rollback(txnIface any) error {
 }
 
 // Get retrieves an entry by its DN.
-func (db *ObaDB) Get(txnIface interface{}, dn string) (*storage.Entry, error) {
+func (db *ObaDB) Get(txnIface any, dn string) (*storage.Entry, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -527,7 +527,7 @@ func (db *ObaDB) Delete(txnIface any, dn string) error {
 }
 
 // HasChildren returns true if the entry at the given DN has child entries.
-func (db *ObaDB) HasChildren(txnIface interface{}, dn string) (bool, error) {
+func (db *ObaDB) HasChildren(txnIface any, dn string) (bool, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -547,7 +547,7 @@ func (db *ObaDB) HasChildren(txnIface interface{}, dn string) (bool, error) {
 }
 
 // SearchByDN searches for entries by DN with the given scope.
-func (db *ObaDB) SearchByDN(txnIface interface{}, baseDN string, scope storage.Scope) storage.Iterator {
+func (db *ObaDB) SearchByDN(txnIface any, baseDN string, scope storage.Scope) storage.Iterator {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -591,7 +591,7 @@ func (db *ObaDB) SearchByDN(txnIface interface{}, baseDN string, scope storage.S
 }
 
 // SearchByFilter searches for entries matching the given filter.
-func (db *ObaDB) SearchByFilter(txnIface interface{}, baseDN string, f interface{}) storage.Iterator {
+func (db *ObaDB) SearchByFilter(txnIface any, baseDN string, f any) storage.Iterator {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 

@@ -540,7 +540,7 @@ func TestGCConcurrentCollect(t *testing.T) {
 	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Create some versions
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		txn, _ := txMgr.Begin()
 		dn := "uid=user" + string(rune('0'+i)) + ",ou=users,dc=example,dc=com"
 		mustCreate(t, vs, txn, dn, []byte("data"))
@@ -554,10 +554,10 @@ func TestGCConcurrentCollect(t *testing.T) {
 	numGoroutines := 5
 
 	wg.Add(numGoroutines)
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 10; j++ {
+			for range 10 {
 				if _, err := gc.Collect(); err != nil {
 					t.Errorf("Collect: %v", err)
 				}
@@ -583,10 +583,10 @@ func TestGCConcurrentStartStop(t *testing.T) {
 	numGoroutines := 10
 
 	wg.Add(numGoroutines)
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 5; j++ {
+			for range 5 {
 				// Ignore errors since concurrent operations may conflict
 				_ = gc.Start()
 				time.Sleep(1 * time.Millisecond)

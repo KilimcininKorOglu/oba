@@ -476,7 +476,7 @@ func TestTxIDsAreUniqueAndMonotonic(t *testing.T) {
 	var prevID uint64 = 0
 	ids := make(map[uint64]bool)
 
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tx, err := tm.Begin()
 		if err != nil {
 			t.Fatalf("Begin() failed: %v", err)
@@ -513,11 +513,9 @@ func TestConcurrentTransactions(t *testing.T) {
 	ids := make(chan uint64, numGoroutines*txPerGoroutine)
 	errors := make(chan error, numGoroutines*txPerGoroutine)
 
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < txPerGoroutine; j++ {
+	for range numGoroutines {
+		wg.Go(func() {
+			for range txPerGoroutine {
 				tx, err := tm.Begin()
 				if err != nil {
 					errors <- err
@@ -537,7 +535,7 @@ func TestConcurrentTransactions(t *testing.T) {
 					errors <- err
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

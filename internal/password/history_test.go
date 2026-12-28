@@ -427,10 +427,10 @@ func TestHistoryManagerConcurrency(t *testing.T) {
 	done := make(chan bool)
 
 	// Concurrent writers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				m.AddPassword(dn, "hash"+string(rune('0'+j)))
 			}
 			done <- true
@@ -438,10 +438,10 @@ func TestHistoryManagerConcurrency(t *testing.T) {
 	}
 
 	// Concurrent readers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				_ = m.ContainsPassword(dn, "hash"+string(rune('0'+j)))
 				_ = m.HasHistory(dn)
 				_ = m.ListUsers()
@@ -451,7 +451,7 @@ func TestHistoryManagerConcurrency(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		<-done
 	}
 }

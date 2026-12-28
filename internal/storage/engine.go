@@ -179,44 +179,44 @@ type StorageEngine interface {
 
 	// Begin starts a new transaction and returns it.
 	// Returns a *tx.Transaction from the tx package.
-	Begin() (interface{}, error)
+	Begin() (any, error)
 
 	// Commit commits the transaction, making all changes durable.
 	// The tx parameter should be a *tx.Transaction.
-	Commit(tx interface{}) error
+	Commit(tx any) error
 
 	// Rollback aborts the transaction and undoes all changes.
 	// The tx parameter should be a *tx.Transaction.
-	Rollback(tx interface{}) error
+	Rollback(tx any) error
 
 	// Entry operations
 
 	// Get retrieves an entry by its DN within the given transaction.
 	// The tx parameter should be a *tx.Transaction.
-	Get(tx interface{}, dn string) (*Entry, error)
+	Get(tx any, dn string) (*Entry, error)
 
 	// Put stores an entry within the given transaction.
 	// The tx parameter should be a *tx.Transaction.
-	Put(tx interface{}, entry *Entry) error
+	Put(tx any, entry *Entry) error
 
 	// Delete removes an entry by its DN within the given transaction.
 	// The tx parameter should be a *tx.Transaction.
-	Delete(tx interface{}, dn string) error
+	Delete(tx any, dn string) error
 
 	// HasChildren returns true if the entry at the given DN has child entries.
 	// The tx parameter should be a *tx.Transaction.
-	HasChildren(tx interface{}, dn string) (bool, error)
+	HasChildren(tx any, dn string) (bool, error)
 
 	// Search operations
 
 	// SearchByDN searches for entries by DN with the given scope.
 	// The tx parameter should be a *tx.Transaction.
-	SearchByDN(tx interface{}, baseDN string, scope Scope) Iterator
+	SearchByDN(tx any, baseDN string, scope Scope) Iterator
 
 	// SearchByFilter searches for entries matching the given filter.
 	// The tx parameter should be a *tx.Transaction.
 	// The filter parameter should be a *filter.Filter from the filter package.
-	SearchByFilter(tx interface{}, baseDN string, f interface{}) Iterator
+	SearchByFilter(tx any, baseDN string, f any) Iterator
 
 	// Index management
 

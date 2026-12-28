@@ -3,14 +3,13 @@ package rest
 import (
 	"net/http"
 	"strconv"
-	"sync/atomic"
 )
 
 // HandleRepairUIDUniqueness handles POST /api/v1/cluster/repair/uid
 // Query params:
 // - dryRun=true|false (default false)
 func (h *Handlers) HandleRepairUIDUniqueness(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dryRun := false
 	if raw := r.URL.Query().Get("dryRun"); raw != "" {

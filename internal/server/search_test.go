@@ -590,7 +590,7 @@ func TestSearchHandlerImpl_Handle_SizeLimit(t *testing.T) {
 	backend := newMockSearchBackend()
 
 	// Create multiple entries
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		entry := storage.NewEntry("uid=user" + string(rune('0'+i)) + ",ou=users,dc=example,dc=com")
 		entry.SetStringAttribute("uid", "user"+string(rune('0'+i)))
 		entry.SetStringAttribute("objectClass", "inetOrgPerson")

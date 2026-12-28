@@ -29,7 +29,7 @@ func TestGenerateUUID(t *testing.T) {
 
 // TestGenerateUUIDVersion tests that generated UUIDs are version 4.
 func TestGenerateUUIDVersion(t *testing.T) {
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		uuid := GenerateUUID()
 		parts := strings.Split(uuid, "-")
 		if len(parts) != 5 {
@@ -342,7 +342,7 @@ func TestUUIDUniqueness(t *testing.T) {
 	uuids := make(map[string]bool)
 	count := 1000
 
-	for i := 0; i < count; i++ {
+	for range count {
 		uuid := GenerateUUID()
 		if uuids[uuid] {
 			t.Errorf("Duplicate UUID generated: %s", uuid)

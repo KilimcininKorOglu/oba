@@ -280,13 +280,13 @@ func processDNLine(entry *storage.Entry, line string) error {
 // processLine processes an attribute line and adds it to the entry.
 func processLine(entry *storage.Entry, line string) error {
 	// Find the separator (: or ::)
-	colonIdx := strings.Index(line, ":")
-	if colonIdx == -1 {
+	before, after, ok := strings.Cut(line, ":")
+	if !ok {
 		return fmt.Errorf("%w: missing colon in line: %s", ErrInvalidLDIF, line)
 	}
 
-	attr := strings.ToLower(line[:colonIdx])
-	rest := line[colonIdx+1:]
+	attr := strings.ToLower(before)
+	rest := after
 
 	var value []byte
 

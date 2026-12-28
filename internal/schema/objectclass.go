@@ -1,5 +1,7 @@
 package schema
 
+import "slices"
+
 // ObjectClassKind represents the type of an LDAP object class.
 // LDAP defines three kinds of object classes: abstract, structural, and auxiliary.
 type ObjectClassKind int
@@ -80,22 +82,12 @@ func (oc *ObjectClass) IsAuxiliary() bool {
 
 // HasMustAttribute checks if the given attribute is required by this object class.
 func (oc *ObjectClass) HasMustAttribute(attr string) bool {
-	for _, must := range oc.Must {
-		if must == attr {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(oc.Must, attr)
 }
 
 // HasMayAttribute checks if the given attribute is optional for this object class.
 func (oc *ObjectClass) HasMayAttribute(attr string) bool {
-	for _, may := range oc.May {
-		if may == attr {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(oc.May, attr)
 }
 
 // AllowsAttribute checks if the given attribute is allowed (either MUST or MAY)
@@ -120,10 +112,8 @@ func (oc *ObjectClass) AddMayAttribute(attr string) {
 
 // AddName adds an alias name to this object class.
 func (oc *ObjectClass) AddName(name string) {
-	for _, n := range oc.Names {
-		if n == name {
-			return
-		}
+	if slices.Contains(oc.Names, name) {
+		return
 	}
 	oc.Names = append(oc.Names, name)
 }

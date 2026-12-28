@@ -201,7 +201,7 @@ func (h *Handlers) HandleGetLogArchives(w http.ResponseWriter, r *http.Request) 
 		archives = []logging.ArchiveFile{}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"archives": archives,
 		"count":    len(archives),
 	})
@@ -221,13 +221,13 @@ func (h *Handlers) HandleGetLogArchiveStats(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if stats == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false,
 		})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":        true,
 		"archive_count":  stats.ArchiveCount,
 		"total_size":     stats.TotalSize,
@@ -254,14 +254,14 @@ func (h *Handlers) HandleArchiveLogsNow(w http.ResponseWriter, r *http.Request) 
 	h.auditLog(r, "logs archived manually")
 
 	if archiveFile == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"success": true,
 			"message": "no logs to archive",
 		})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 		"archive": archiveFile,
 	})
@@ -283,7 +283,7 @@ func (h *Handlers) HandleCleanupArchives(w http.ResponseWriter, r *http.Request)
 
 	h.auditLog(r, "old archives cleaned up", "deleted", deleted)
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 		"deleted": deleted,
 	})
@@ -296,13 +296,13 @@ func (h *Handlers) SetLogger(logger logging.Logger) {
 
 // InternalLogRequest represents a log entry forwarded from another node.
 type InternalLogRequest struct {
-	Timestamp time.Time              `json:"timestamp"`
-	Level     string                 `json:"level"`
-	Message   string                 `json:"message"`
-	Source    string                 `json:"source,omitempty"`
-	User      string                 `json:"user,omitempty"`
-	RequestID string                 `json:"request_id,omitempty"`
-	Fields    map[string]interface{} `json:"fields,omitempty"`
+	Timestamp time.Time      `json:"timestamp"`
+	Level     string         `json:"level"`
+	Message   string         `json:"message"`
+	Source    string         `json:"source,omitempty"`
+	User      string         `json:"user,omitempty"`
+	RequestID string         `json:"request_id,omitempty"`
+	Fields    map[string]any `json:"fields,omitempty"`
 }
 
 // HandleInternalLog handles POST /api/v1/internal/log
@@ -338,7 +338,7 @@ func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
 		req.writeTo(h.logger)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 	})
 }

@@ -113,7 +113,7 @@ rules:
 		time.Sleep(30 * time.Millisecond)
 
 		// Rapid file updates (simulating partial writes)
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			newContent := `
 version: 1
 defaultPolicy: deny

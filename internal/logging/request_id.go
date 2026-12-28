@@ -10,7 +10,7 @@ import (
 )
 
 // requestIDCounter is used for generating sequential request IDs.
-var requestIDCounter uint64
+var requestIDCounter atomic.Uint64
 
 // GenerateRequestID generates a unique request ID.
 // The format is: timestamp-counter-random (e.g., "1708425600-1-a1b2c3d4")
@@ -19,7 +19,7 @@ func GenerateRequestID() string {
 	ts := time.Now().Unix()
 
 	// Increment counter
-	counter := atomic.AddUint64(&requestIDCounter, 1)
+	counter := requestIDCounter.Add(1)
 
 	// Generate random suffix
 	randomBytes := make([]byte, 4)

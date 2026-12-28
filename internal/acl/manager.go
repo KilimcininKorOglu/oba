@@ -22,13 +22,13 @@ type Manager struct {
 	logger    logging.Logger
 
 	// Metrics
-	reloadCount   uint64
+	reloadCount   atomic.Uint64
 	lastReload    time.Time
 	lastError     error
 	lastErrorTime time.Time
 
 	// Version for Raft sync
-	version uint64
+	version atomic.Uint64
 }
 
 // ManagerConfig holds configuration for ACLManager.
@@ -126,7 +126,7 @@ func (m *Manager) Reload() error {
 	m.lastError = nil
 	m.mu.Unlock()
 
-	atomic.AddUint64(&m.reloadCount, 1)
+	m.reloadCount.Add(1)
 
 	m.logInfo("ACL configuration reloaded",
 		"oldRules", oldRuleCount,
@@ -233,7 +233,7 @@ func (m *Manager) Stats() ManagerStats {
 		FilePath:      m.filePath,
 		RuleCount:     len(m.config.Rules),
 		DefaultPolicy: m.config.DefaultPolicy,
-		ReloadCount:   atomic.LoadUint64(&m.reloadCount),
+		ReloadCount:   m.reloadCount.Load(),
 		LastReload:    m.lastReload,
 		LastError:     m.lastError,
 		LastErrorTime: m.lastErrorTime,
@@ -262,21 +262,21 @@ func (m *Manager) FilePath() string {
 }
 
 // logInfo logs an info message if logger is available.
-func (m *Manager) logInfo(msg string, keysAndValues ...interface{}) {
+func (m *Manager) logInfo(msg string, keysAndValues ...any) {
 	if m.logger != nil {
 		m.logger.Info(msg, keysAndValues...)
 	}
 }
 
 // logInfoFromRaft logs Raft-applied events without feeding them back into log replication.
-func (m *Manager) logInfoFromRaft(msg string, keysAndValues ...interface{}) {
+func (m *Manager) logInfoFromRaft(msg string, keysAndValues ...any) {
 	if m.logger != nil {
 		m.logger.WithSource("raft").Info(msg, keysAndValues...)
 	}
 }
 
 // logError logs an error message if logger is available.
-func (m *Manager) logError(msg string, keysAndValues ...interface{}) {
+func (m *Manager) logError(msg string, keysAndValues ...any) {
 	if m.logger != nil {
 		m.logger.Error(msg, keysAndValues...)
 	}
@@ -499,12 +499,12 @@ func ValidateRule(rule *ACL) error {
 
 // GetVersion returns the current ACL version for Raft sync.
 func (m *Manager) GetVersion() uint64 {
-	return atomic.LoadUint64(&m.version)
+	return m.version.Load()
 }
 
 // IncrementVersion increments and returns the new ACL version.
 func (m *Manager) IncrementVersion() uint64 {
-	return atomic.AddUint64(&m.version, 1)
+	return m.version.Add(1)
 }
 
 // ApplyFullConfigFromRaft applies a full ACL config from Raft replication.
@@ -526,8 +526,8 @@ func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolic
 	m.config.DefaultPolicy = defaultPolicy
 	m.evaluator = NewEvaluator(m.config)
 	m.lastReload = time.Now()
-	atomic.AddUint64(&m.reloadCount, 1)
-	atomic.AddUint64(&m.version, 1)
+	m.reloadCount.Add(1)
+	m.version.Add(1)
 
 	m.logInfoFromRaft("ACL config applied from Raft",
 		"rules", len(rules),
@@ -555,7 +555,7 @@ func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
 	}
 
 	m.evaluator = NewEvaluator(m.config)
-	atomic.AddUint64(&m.version, 1)
+	m.version.Add(1)
 
 	m.logInfoFromRaft("ACL rule added from Raft", "index", index, "target", rule.Target)
 
@@ -578,7 +578,7 @@ func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) erro
 
 	m.config.Rules[index] = rule
 	m.evaluator = NewEvaluator(m.config)
-	atomic.AddUint64(&m.version, 1)
+	m.version.Add(1)
 
 	m.logInfoFromRaft("ACL rule updated from Raft", "index", index, "target", rule.Target)
 
@@ -596,7 +596,7 @@ func (m *Manager) DeleteRuleFromRaft(index int) error {
 
 	m.config.Rules = append(m.config.Rules[:index], m.config.Rules[index+1:]...)
 	m.evaluator = NewEvaluator(m.config)
-	atomic.AddUint64(&m.version, 1)
+	m.version.Add(1)
 
 	m.logInfoFromRaft("ACL rule deleted from Raft", "index", index)
 
@@ -615,7 +615,7 @@ func (m *Manager) SetDefaultPolicyFromRaft(policy string) error {
 
 	m.config.DefaultPolicy = policy
 	m.evaluator = NewEvaluator(m.config)
-	atomic.AddUint64(&m.version, 1)
+	m.version.Add(1)
 
 	m.logInfoFromRaft("ACL default policy set from Raft", "policy", policy)
 
@@ -635,7 +635,7 @@ func (m *Manager) GetACLSnapshot() ([]byte, error) {
 	defer m.mu.RUnlock()
 
 	snapshot := &ACLSnapshot{
-		Version:       atomic.LoadUint64(&m.version),
+		Version:       m.version.Load(),
 		DefaultPolicy: m.config.DefaultPolicy,
 		Rules:         make([]raft.ACLRuleData, len(m.config.Rules)),
 	}
@@ -670,7 +670,7 @@ func (m *Manager) RestoreACLSnapshot(data []byte) error {
 	m.config.Rules = rules
 	m.config.DefaultPolicy = snapshot.DefaultPolicy
 	m.evaluator = NewEvaluator(m.config)
-	atomic.StoreUint64(&m.version, snapshot.Version)
+	m.version.Store(snapshot.Version)
 
 	m.logInfoFromRaft("ACL restored from Raft snapshot",
 		"rules", len(rules),

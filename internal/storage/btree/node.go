@@ -273,12 +273,9 @@ func (n *BPlusNode) GetLastKey() []byte {
 // compareKeys compares two byte slice keys lexicographically.
 // Returns -1 if a < b, 0 if a == b, 1 if a > b.
 func compareKeys(a, b []byte) int {
-	minLen := len(a)
-	if len(b) < minLen {
-		minLen = len(b)
-	}
+	minLen := min(len(b), len(a))
 
-	for i := 0; i < minLen; i++ {
+	for i := range minLen {
 		if a[i] < b[i] {
 			return -1
 		}

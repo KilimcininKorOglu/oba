@@ -305,10 +305,7 @@ func (pm *PageManager) saveFreeListLocked() error {
 		// Calculate which entries go on this page
 		entriesPerPage := MaxFreeListEntriesPerPage
 		pageStartIdx := i * entriesPerPage
-		pageEndIdx := pageStartIdx + entriesPerPage
-		if pageEndIdx > len(freePages) {
-			pageEndIdx = len(freePages)
-		}
+		pageEndIdx := min(pageStartIdx+entriesPerPage, len(freePages))
 
 		// Write entries
 		entriesWritten := 0

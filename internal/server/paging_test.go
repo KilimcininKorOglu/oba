@@ -340,7 +340,7 @@ func TestPagedSearchManager_UpdatePosition(t *testing.T) {
 	mgr := NewPagedSearchManager(nil)
 
 	results := make([]*SearchEntry, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		results[i] = &SearchEntry{DN: "uid=user" + string(rune('0'+i%10)) + ",dc=example,dc=com"}
 	}
 
@@ -420,7 +420,7 @@ func TestPagedSearchManager_MaxStates(t *testing.T) {
 	results := []*SearchEntry{{DN: "uid=test,dc=example,dc=com"}}
 
 	// Create max states
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		_, err := mgr.CreateState("dc=example,dc=com", ldap.ScopeBaseObject, "(cn=*)", nil, false, results)
 		if err != nil {
 			t.Fatalf("CreateState %d failed: %v", i, err)
@@ -510,7 +510,7 @@ func TestPagedSearchState_ValidateSearchParameters(t *testing.T) {
 func TestPagedSearchState_GetPage(t *testing.T) {
 	// Create 25 test entries
 	results := make([]*SearchEntry, 25)
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		results[i] = &SearchEntry{DN: "uid=user" + string(rune('a'+i)) + ",dc=example,dc=com"}
 	}
 
@@ -788,7 +788,7 @@ func TestPagedSearchRoundTrip(t *testing.T) {
 
 	// Create 100 test entries
 	results := make([]*SearchEntry, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		results[i] = &SearchEntry{DN: "uid=user" + string(rune('0'+i/10)) + string(rune('0'+i%10)) + ",dc=example,dc=com"}
 	}
 

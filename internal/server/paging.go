@@ -284,10 +284,7 @@ func (s *PagedSearchState) GetPage(pageSize int) ([]*SearchEntry, bool) {
 		return nil, false
 	}
 
-	end := s.Position + pageSize
-	if end > len(s.Results) {
-		end = len(s.Results)
-	}
+	end := min(s.Position+pageSize, len(s.Results))
 
 	entries := s.Results[s.Position:end]
 	hasMore := end < len(s.Results)

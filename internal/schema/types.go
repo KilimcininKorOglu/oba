@@ -2,6 +2,8 @@
 // attribute types, syntaxes, and matching rules.
 package schema
 
+import "slices"
+
 // Schema represents the complete LDAP schema containing all definitions
 // for object classes, attribute types, syntaxes, and matching rules.
 type Schema struct {
@@ -49,10 +51,8 @@ func (s *Schema) GetObjectClass(nameOrOID string) *ObjectClass {
 	}
 	// Search by alias
 	for _, oc := range s.ObjectClasses {
-		for _, alias := range oc.Names {
-			if alias == nameOrOID {
-				return oc
-			}
+		if slices.Contains(oc.Names, nameOrOID) {
+			return oc
 		}
 	}
 	return nil
@@ -66,10 +66,8 @@ func (s *Schema) GetAttributeType(nameOrOID string) *AttributeType {
 	}
 	// Search by alias
 	for _, at := range s.AttributeTypes {
-		for _, alias := range at.Names {
-			if alias == nameOrOID {
-				return at
-			}
+		if slices.Contains(at.Names, nameOrOID) {
+			return at
 		}
 	}
 	return nil
@@ -89,10 +87,8 @@ func (s *Schema) GetMatchingRule(nameOrOID string) *MatchingRule {
 	}
 	// Search by alias
 	for _, mr := range s.MatchingRules {
-		for _, alias := range mr.Names {
-			if alias == nameOrOID {
-				return mr
-			}
+		if slices.Contains(mr.Names, nameOrOID) {
+			return mr
 		}
 	}
 	return nil

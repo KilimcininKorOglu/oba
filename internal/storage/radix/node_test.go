@@ -846,7 +846,7 @@ func TestSerializationFitsWithinPageSize(t *testing.T) {
 
 	// Add multiple users with different first bytes
 	// Note: In a radix tree keyed by first byte, children with same first byte overwrite
-	for i := 0; i < 26; i++ {
+	for i := range 26 {
 		// Use different first characters to avoid overwriting
 		user := NewEntryNode(string(rune('a'+i))+"id=user", storage.PageID(uint64(100+i)), uint16(i))
 		ou.AddChild(user)

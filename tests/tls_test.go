@@ -344,12 +344,10 @@ func testConcurrentBinds(t *testing.T, srv *TestServer) {
 	var wg sync.WaitGroup
 	errors := make(chan error, numGoroutines*numBindsPerGoroutine)
 
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range numGoroutines {
+		wg.Go(func() {
 
-			for j := 0; j < numBindsPerGoroutine; j++ {
+			for range numBindsPerGoroutine {
 				conn, err := net.Dial("tcp", srv.Address())
 				if err != nil {
 					errors <- err
@@ -378,7 +376,7 @@ func testConcurrentBinds(t *testing.T, srv *TestServer) {
 
 				testutil.Close(t, conn)
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -405,7 +403,7 @@ func testConcurrentConnections(t *testing.T, srv *TestServer) {
 	errors := make(chan error, numConnections)
 
 	// Open all connections
-	for i := 0; i < numConnections; i++ {
+	for i := range numConnections {
 		conn, err := net.Dial("tcp", srv.Address())
 		if err != nil {
 			errors <- err

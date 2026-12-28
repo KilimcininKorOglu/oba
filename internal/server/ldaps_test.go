@@ -529,7 +529,7 @@ func TestLDAPSListener_MultipleConnections(t *testing.T) {
 		InsecureSkipVerify: true,
 	}
 
-	for i := 0; i < numClients; i++ {
+	for i := range numClients {
 		conn, err := tls.Dial("tcp", listener.Address(), clientConfig)
 		if err != nil {
 			t.Fatalf("client %d failed to connect: %v", i, err)

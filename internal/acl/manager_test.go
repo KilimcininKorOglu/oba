@@ -243,10 +243,8 @@ rules:
 	done := make(chan struct{})
 
 	// Readers
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			for {
 				select {
 				case <-done:
@@ -258,14 +256,12 @@ rules:
 					m.Stats()
 				}
 			}
-		}()
+		})
 	}
 
 	// Reloader
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 5; i++ {
+	wg.Go(func() {
+		for range 5 {
 			select {
 			case <-done:
 				return
@@ -276,7 +272,7 @@ rules:
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
-	}()
+	})
 
 	// Let it run for a bit
 	time.Sleep(100 * time.Millisecond)

@@ -443,10 +443,10 @@ func TestSnapshotManagerConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(numGoroutines)
 
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < snapshotsPerGoroutine; j++ {
+			for range snapshotsPerGoroutine {
 				txn, err := txMgr.Begin()
 				if err != nil {
 					t.Errorf("Begin failed: %v", err)

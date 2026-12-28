@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
@@ -39,7 +38,7 @@ type ACLStatsJSON struct {
 
 // HandleGetACL handles GET /api/v1/acl
 func (h *Handlers) HandleGetACL(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -65,7 +64,7 @@ func (h *Handlers) HandleGetACL(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetACLRules handles GET /api/v1/acl/rules
 func (h *Handlers) HandleGetACLRules(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -73,7 +72,7 @@ func (h *Handlers) HandleGetACLRules(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rules := h.aclManager.GetRules()
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"rules": aclRulesToJSON(rules),
 		"count": len(rules),
 	})
@@ -81,7 +80,7 @@ func (h *Handlers) HandleGetACLRules(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetACLRule handles GET /api/v1/acl/rules/{index}
 func (h *Handlers) HandleGetACLRule(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -106,7 +105,7 @@ func (h *Handlers) HandleGetACLRule(w http.ResponseWriter, r *http.Request) {
 
 // HandleAddACLRule handles POST /api/v1/acl/rules
 func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -147,7 +146,7 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.auditLog(r, "ACL rule added via Raft", "target", rule.Target, "subject", rule.Subject)
-		writeJSON(w, http.StatusCreated, map[string]interface{}{
+		writeJSON(w, http.StatusCreated, map[string]any{
 			"message":    "rule added and replicated",
 			"rule":       aclRuleToJSON(rule),
 			"replicated": true,
@@ -162,7 +161,7 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "ACL rule added", "target", rule.Target, "subject", rule.Subject)
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"message": "rule added",
 		"rule":    aclRuleToJSON(rule),
 	})
@@ -170,7 +169,7 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 
 // HandleUpdateACLRule handles PUT /api/v1/acl/rules/{index}
 func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -213,7 +212,7 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.auditLog(r, "ACL rule updated via Raft", "index", index, "target", rule.Target)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"message":    "rule updated and replicated",
 			"rule":       aclRuleToJSON(rule),
 			"replicated": true,
@@ -228,7 +227,7 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "rule updated",
 		"rule":    aclRuleToJSON(rule),
 	})
@@ -236,7 +235,7 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 
 // HandleDeleteACLRule handles DELETE /api/v1/acl/rules/{index}
 func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -266,7 +265,7 @@ func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.auditLog(r, "ACL rule deleted via Raft", "index", index)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"message":    "rule deleted and replicated",
 			"replicated": true,
 		})
@@ -287,7 +286,7 @@ func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
 
 // HandleSetDefaultPolicy handles PUT /api/v1/acl/default
 func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -318,7 +317,7 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 		}
 
 		h.auditLog(r, "ACL default policy changed via Raft", "policy", req.Policy)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"message":    "default policy updated and replicated",
 			"policy":     req.Policy,
 			"replicated": true,
@@ -341,7 +340,7 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 
 // HandleReloadACL handles POST /api/v1/acl/reload
 func (h *Handlers) HandleReloadACL(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -360,7 +359,7 @@ func (h *Handlers) HandleReloadACL(w http.ResponseWriter, r *http.Request) {
 
 	stats := h.aclManager.Stats()
 	h.auditLog(r, "ACL reloaded", "ruleCount", stats.RuleCount)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"message":     "ACL reloaded",
 		"ruleCount":   stats.RuleCount,
 		"reloadCount": stats.ReloadCount,
@@ -369,7 +368,7 @@ func (h *Handlers) HandleReloadACL(w http.ResponseWriter, r *http.Request) {
 
 // HandleSaveACL handles POST /api/v1/acl/save
 func (h *Handlers) HandleSaveACL(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.aclManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "acl_not_configured", "ACL manager not configured")
@@ -395,7 +394,7 @@ func (h *Handlers) HandleSaveACL(w http.ResponseWriter, r *http.Request) {
 
 // HandleValidateACL handles POST /api/v1/acl/validate
 func (h *Handlers) HandleValidateACL(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	var req ACLConfigJSON
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -426,14 +425,14 @@ func (h *Handlers) HandleValidateACL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(errors) > 0 {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"valid":  false,
 			"errors": errors,
 		})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"valid":   true,
 		"message": "ACL configuration is valid",
 	})
@@ -516,8 +515,8 @@ func rightsToStrings(r acl.Right) []string {
 
 // extractPathParam extracts a path parameter after the given prefix.
 func extractPathParam(path, prefix string) string {
-	if strings.HasPrefix(path, prefix) {
-		return strings.TrimPrefix(path, prefix)
+	if after, ok := strings.CutPrefix(path, prefix); ok {
+		return after
 	}
 	return ""
 }

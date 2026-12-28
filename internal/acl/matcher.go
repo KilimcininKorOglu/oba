@@ -151,12 +151,12 @@ func (m *Matcher) GetParentDN(dn string) string {
 		return ""
 	}
 
-	idx := strings.Index(dn, ",")
-	if idx == -1 {
+	_, after, ok := strings.Cut(dn, ",")
+	if !ok {
 		return "" // Root DN has no parent
 	}
 
-	return dn[idx+1:]
+	return after
 }
 
 // NormalizeDN normalizes a DN for comparison by converting to lowercase
@@ -197,8 +197,8 @@ func (m *Matcher) MatchesPattern(pattern, dn string) bool {
 		}
 
 		// Check for attribute=* pattern (e.g., "uid=*")
-		if strings.HasSuffix(patternPart, "=*") {
-			attrName := strings.TrimSuffix(patternPart, "=*")
+		if before, ok := strings.CutSuffix(patternPart, "=*"); ok {
+			attrName := before
 			dnAttr := strings.SplitN(dnParts[i], "=", 2)
 			if len(dnAttr) < 2 || dnAttr[0] != attrName {
 				return false

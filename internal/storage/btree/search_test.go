@@ -90,7 +90,7 @@ func TestIteratorClose(t *testing.T) {
 	}
 
 	// Insert some keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		err = tree.Insert([]byte(fmt.Sprintf("key%02d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -127,7 +127,7 @@ func TestIteratorPeek(t *testing.T) {
 	}
 
 	// Insert some keys
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		err = tree.Insert([]byte(fmt.Sprintf("key%02d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -165,7 +165,7 @@ func TestIteratorCollect(t *testing.T) {
 	}
 
 	numKeys := 50
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		err = tree.Insert([]byte(fmt.Sprintf("key%03d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -200,7 +200,7 @@ func TestIteratorCollectRefs(t *testing.T) {
 	}
 
 	numKeys := 30
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		err = tree.Insert([]byte(fmt.Sprintf("key%03d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: uint16(i)})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -225,7 +225,7 @@ func TestIteratorCount(t *testing.T) {
 	}
 
 	numKeys := 25
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		err = tree.Insert([]byte(fmt.Sprintf("key%03d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -250,7 +250,7 @@ func TestIteratorSkip(t *testing.T) {
 	}
 
 	numKeys := 20
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		err = tree.Insert([]byte(fmt.Sprintf("key%03d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -287,7 +287,7 @@ func TestIteratorTake(t *testing.T) {
 	}
 
 	numKeys := 20
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		err = tree.Insert([]byte(fmt.Sprintf("key%03d", i)), EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -333,7 +333,7 @@ func TestRangeIterator(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -374,7 +374,7 @@ func TestRangeIteratorOpenStart(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -403,7 +403,7 @@ func TestRangeIteratorOpenEnd(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -438,7 +438,7 @@ func TestPrefixIterator(t *testing.T) {
 	// Insert keys with different prefixes
 	prefixes := []string{"admin", "user", "guest"}
 	for _, prefix := range prefixes {
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			key := []byte(fmt.Sprintf("%s%02d", prefix, i))
 			err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 			if err != nil {
@@ -479,7 +479,7 @@ func TestPrefixIteratorNoMatch(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -509,7 +509,7 @@ func TestPrefixIteratorEmptyPrefix(t *testing.T) {
 
 	// Insert keys
 	numKeys := 20
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -571,7 +571,7 @@ func TestGreaterThan(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -611,7 +611,7 @@ func TestGreaterThanOrEqual(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -651,7 +651,7 @@ func TestLessThan(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -691,7 +691,7 @@ func TestLessThanOrEqual(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -735,7 +735,7 @@ func TestSearchGreaterThan(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -763,7 +763,7 @@ func TestSearchLessThan(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -791,7 +791,7 @@ func TestSearchGreaterThanOrEqual(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -819,7 +819,7 @@ func TestSearchLessThanOrEqual(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -882,7 +882,7 @@ func TestContains(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1065,7 +1065,7 @@ func TestReverseIteratorWithBounds(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1116,7 +1116,7 @@ func TestIteratorLargeDataset(t *testing.T) {
 
 	// Insert many keys to cause multiple leaf splits
 	numKeys := 1000
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1160,7 +1160,7 @@ func TestIteratorAcrossMultipleLeaves(t *testing.T) {
 
 	// Insert enough keys to span multiple leaves
 	numKeys := BPlusLeafCapacity * 3
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1240,7 +1240,7 @@ func TestIteratorDuplicateKeys(t *testing.T) {
 
 	// Insert duplicate keys
 	key := []byte("duplicate")
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: uint16(i)})
 		if err != nil {
 			t.Fatalf("failed to insert: %v", err)
@@ -1266,7 +1266,7 @@ func TestRangeNoResults(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1293,7 +1293,7 @@ func TestIteratorValid(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		key := []byte(fmt.Sprintf("key%02d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {

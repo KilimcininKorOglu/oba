@@ -791,11 +791,11 @@ func TestBufferPoolConcurrentAccess(t *testing.T) {
 	numOperations := 100
 
 	// Concurrent Put operations
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(goroutineID int) {
 			defer wg.Done()
-			for j := 0; j < numOperations; j++ {
+			for j := range numOperations {
 				pageID := PageID(goroutineID*numOperations + j)
 				data := make([]byte, PageSize)
 				data[0] = byte(goroutineID)
@@ -818,7 +818,7 @@ func TestBufferPoolConcurrentGetPut(t *testing.T) {
 	bp := NewBufferPool(50, PageSize)
 
 	// Pre-populate
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		putEmpty(t, bp, PageID(i))
 	}
 
@@ -826,11 +826,11 @@ func TestBufferPoolConcurrentGetPut(t *testing.T) {
 	numGoroutines := 10
 
 	// Concurrent Get and Put
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(goroutineID int) {
 			defer wg.Done()
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				pageID := PageID(j % 50)
 				if j%2 == 0 {
 					bp.Get(pageID)
@@ -855,17 +855,15 @@ func TestBufferPoolConcurrentPinUnpin(t *testing.T) {
 	var wg sync.WaitGroup
 	numGoroutines := 5
 
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
+	for range numGoroutines {
+		wg.Go(func() {
+			for j := range 100 {
 				pageID := PageID((j % 10) + 1)
 				if err := errors.Join(bp.Pin(pageID), bp.Unpin(pageID)); err != nil {
 					t.Errorf("page %d: %v", pageID, err)
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -882,20 +880,20 @@ func TestBufferPoolConcurrentPinUnpin(t *testing.T) {
 func TestBufferPoolConcurrentEviction(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	var flushCount int64
+	var flushCount atomic.Int64
 	bp.SetFlushCallback(func(pageID PageID, data []byte) error {
-		atomic.AddInt64(&flushCount, 1)
+		flushCount.Add(1)
 		return nil
 	})
 
 	var wg sync.WaitGroup
 	numGoroutines := 5
 
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(goroutineID int) {
 			defer wg.Done()
-			for j := 0; j < 50; j++ {
+			for j := range 50 {
 				pageID := PageID(goroutineID*100 + j)
 				if _, err := bp.Put(pageID, nil); err != nil {
 					t.Errorf("Put(%d): %v", pageID, err)
@@ -1026,7 +1024,7 @@ func TestBufferPoolDataIntegrity(t *testing.T) {
 		t.Fatal("Page should exist")
 	}
 
-	for i := 0; i < PageSize; i++ {
+	for i := range PageSize {
 		if page.Data()[i] != byte(i%256) {
 			t.Errorf("Data mismatch at index %d: got %d, want %d", i, page.Data()[i], byte(i%256))
 			break

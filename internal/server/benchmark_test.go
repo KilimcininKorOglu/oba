@@ -17,9 +17,7 @@ func BenchmarkSearchBase(b *testing.B) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(_ *Connection, req *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			},
+			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
 				{
 					DN: req.BaseObject,
@@ -51,9 +49,7 @@ func BenchmarkSearchOneLevel(b *testing.B) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			},
+			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
 				{DN: "ou=users,dc=test,dc=com", Attributes: []ldap.Attribute{{Type: "ou", Values: [][]byte{[]byte("users")}}}},
 				{DN: "ou=groups,dc=test,dc=com", Attributes: []ldap.Attribute{{Type: "ou", Values: [][]byte{[]byte("groups")}}}},
@@ -77,7 +73,7 @@ func BenchmarkSearchSubtree(b *testing.B) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		entries := make([]*SearchEntry, 10)
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			entries[i] = &SearchEntry{
 				DN: "uid=user" + string(rune('0'+i)) + ",ou=users,dc=test,dc=com",
 				Attributes: []ldap.Attribute{
@@ -87,10 +83,8 @@ func BenchmarkSearchSubtree(b *testing.B) {
 			}
 		}
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			},
-			Entries: entries,
+			ResultCode: ldap.ResultSuccess,
+			Entries:    entries,
 		}
 	})
 
@@ -349,9 +343,7 @@ func BenchmarkDispatchMessage(b *testing.B) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			},
+			ResultCode: ldap.ResultSuccess,
 		}
 	})
 
@@ -650,9 +642,7 @@ func BenchmarkConcurrentSearches(b *testing.B) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
-			OperationResult: OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			},
+			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
 				{DN: "dc=test,dc=com", Attributes: []ldap.Attribute{}},
 			},

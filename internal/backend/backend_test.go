@@ -23,20 +23,20 @@ func newMockStorageEngine() *mockStorageEngine {
 	}
 }
 
-func (m *mockStorageEngine) Begin() (interface{}, error) {
+func (m *mockStorageEngine) Begin() (any, error) {
 	m.txID++
 	return m.txID, nil
 }
 
-func (m *mockStorageEngine) Commit(tx interface{}) error {
+func (m *mockStorageEngine) Commit(tx any) error {
 	return nil
 }
 
-func (m *mockStorageEngine) Rollback(tx interface{}) error {
+func (m *mockStorageEngine) Rollback(tx any) error {
 	return nil
 }
 
-func (m *mockStorageEngine) Get(tx interface{}, dn string) (*storage.Entry, error) {
+func (m *mockStorageEngine) Get(tx any, dn string) (*storage.Entry, error) {
 	entry, ok := m.entries[dn]
 	if !ok {
 		return nil, errors.New("entry not found")
@@ -44,12 +44,12 @@ func (m *mockStorageEngine) Get(tx interface{}, dn string) (*storage.Entry, erro
 	return entry.Clone(), nil
 }
 
-func (m *mockStorageEngine) Put(tx interface{}, entry *storage.Entry) error {
+func (m *mockStorageEngine) Put(tx any, entry *storage.Entry) error {
 	m.entries[entry.DN] = entry.Clone()
 	return nil
 }
 
-func (m *mockStorageEngine) Delete(tx interface{}, dn string) error {
+func (m *mockStorageEngine) Delete(tx any, dn string) error {
 	if _, ok := m.entries[dn]; !ok {
 		return errors.New("entry not found")
 	}
@@ -57,7 +57,7 @@ func (m *mockStorageEngine) Delete(tx interface{}, dn string) error {
 	return nil
 }
 
-func (m *mockStorageEngine) HasChildren(tx interface{}, dn string) (bool, error) {
+func (m *mockStorageEngine) HasChildren(tx any, dn string) (bool, error) {
 	// Check if any entry has this DN as a parent
 	for entryDN := range m.entries {
 		if entryDN != dn && len(entryDN) > len(dn) {
@@ -71,7 +71,7 @@ func (m *mockStorageEngine) HasChildren(tx interface{}, dn string) (bool, error)
 	return false, nil
 }
 
-func (m *mockStorageEngine) SearchByDN(tx interface{}, baseDN string, scope storage.Scope) storage.Iterator {
+func (m *mockStorageEngine) SearchByDN(tx any, baseDN string, scope storage.Scope) storage.Iterator {
 	var results []*storage.Entry
 	for dn, entry := range m.entries {
 		if matchesDNScope(dn, baseDN, scope) {
@@ -81,7 +81,7 @@ func (m *mockStorageEngine) SearchByDN(tx interface{}, baseDN string, scope stor
 	return &mockIterator{entries: results, index: -1}
 }
 
-func (m *mockStorageEngine) SearchByFilter(tx interface{}, baseDN string, f interface{}) storage.Iterator {
+func (m *mockStorageEngine) SearchByFilter(tx any, baseDN string, f any) storage.Iterator {
 	var results []*storage.Entry
 	matcher, _ := f.(storage.FilterMatcher)
 	for dn, entry := range m.entries {

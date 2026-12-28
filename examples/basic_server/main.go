@@ -78,10 +78,8 @@ func main() {
 		entries, err := be.Search(req.BaseObject, int(req.Scope), f)
 		if err != nil {
 			return &server.SearchResult{
-				OperationResult: server.OperationResult{
-					ResultCode:        ldap.ResultOperationsError,
-					DiagnosticMessage: err.Error(),
-				},
+				ResultCode:        ldap.ResultOperationsError,
+				DiagnosticMessage: err.Error(),
 			}
 		}
 
@@ -95,8 +93,8 @@ func main() {
 		}
 
 		return &server.SearchResult{
-			OperationResult: server.OperationResult{ResultCode: ldap.ResultSuccess},
-			Entries:         searchEntries,
+			ResultCode: ldap.ResultSuccess,
+			Entries:    searchEntries,
 		}
 	})
 

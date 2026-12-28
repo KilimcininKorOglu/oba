@@ -581,7 +581,7 @@ func TestVersionStoreStats(t *testing.T) {
 	vs := NewVersionStore(nil)
 
 	// Create some entries
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		txn, _ := txMgr.Begin()
 		dn := "cn=user" + string(rune('a'+i)) + ",dc=example,dc=com"
 		mustCreate(t, vs, txn, dn, []byte("data"))

@@ -176,7 +176,7 @@ func (b *ObaBackend) calculateNewDN(oldDN, newRDN, newSuperior string) (string, 
 }
 
 // hasChildren checks if an entry has any children.
-func (b *ObaBackend) hasChildren(txn interface{}, dn string) (bool, error) {
+func (b *ObaBackend) hasChildren(txn any, dn string) (bool, error) {
 	// Search for immediate children using one-level scope
 	iter := b.engine.SearchByDN(txn, dn, storage.ScopeOneLevel)
 	defer iter.Close()
@@ -190,7 +190,7 @@ func (b *ObaBackend) hasChildren(txn interface{}, dn string) (bool, error) {
 }
 
 // updateChildrenDNs updates the DNs of all children when moving a subtree.
-func (b *ObaBackend) updateChildrenDNs(txn interface{}, oldParentDN, newParentDN string) error {
+func (b *ObaBackend) updateChildrenDNs(txn any, oldParentDN, newParentDN string) error {
 	// Get all descendants using subtree scope
 	iter := b.engine.SearchByDN(txn, oldParentDN, storage.ScopeSubtree)
 	defer iter.Close()
@@ -291,13 +291,13 @@ func (b *ObaBackend) addRDNAttribute(entry *Entry, rdn string) {
 // parseRDNComponent parses an RDN component into attribute type and value.
 // Example: "uid=alice" -> ("uid", "alice")
 func parseRDNComponent(rdn string) (string, string) {
-	idx := strings.Index(rdn, "=")
-	if idx == -1 {
+	before, after, ok := strings.Cut(rdn, "=")
+	if !ok {
 		return "", ""
 	}
 
-	attrType := strings.TrimSpace(rdn[:idx])
-	attrValue := strings.TrimSpace(rdn[idx+1:])
+	attrType := strings.TrimSpace(before)
+	attrValue := strings.TrimSpace(after)
 
 	return strings.ToLower(attrType), attrValue
 }

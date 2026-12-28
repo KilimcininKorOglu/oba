@@ -102,7 +102,7 @@ func (cd *CheckpointData) Deserialize(buf []byte) error {
 		return ErrInvalidCheckpoint
 	}
 	cd.ActiveTxIDs = make([]uint64, txCount)
-	for i := uint32(0); i < txCount; i++ {
+	for i := range txCount {
 		cd.ActiveTxIDs[i] = binary.LittleEndian.Uint64(buf[offset:])
 		offset += 8
 	}
@@ -118,7 +118,7 @@ func (cd *CheckpointData) Deserialize(buf []byte) error {
 		return ErrInvalidCheckpoint
 	}
 	cd.DirtyPageIDs = make([]PageID, pageCount)
-	for i := uint32(0); i < pageCount; i++ {
+	for i := range pageCount {
 		cd.DirtyPageIDs[i] = PageID(binary.LittleEndian.Uint64(buf[offset:]))
 		offset += 8
 	}

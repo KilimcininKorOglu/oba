@@ -94,8 +94,8 @@ func (e *BEREncoder) writeBase128(value int) {
 	}
 
 	// Write bytes in reverse order with continuation bits
-	for i := len(bytes) - 1; i >= 0; i-- {
-		b := bytes[i]
+	for i, b := range slices.Backward(bytes) {
+
 		if i > 0 {
 			b |= 0x80 // Set continuation bit for all but last byte
 		}

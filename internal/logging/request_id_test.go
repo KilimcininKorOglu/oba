@@ -34,7 +34,7 @@ func TestGenerateRequestIDUniqueness(t *testing.T) {
 	ids := make(map[string]bool)
 	count := 1000
 
-	for i := 0; i < count; i++ {
+	for range count {
 		id := GenerateRequestID()
 		if ids[id] {
 			t.Errorf("Duplicate request ID generated: %s", id)

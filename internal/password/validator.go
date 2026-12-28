@@ -41,12 +41,9 @@ func (v *Validator) ValidateWithHistory(password string, history []string, hashF
 		hashedPassword := hashFunc(password)
 
 		// Only check up to HistoryCount entries
-		checkCount := len(history)
-		if checkCount > v.policy.HistoryCount {
-			checkCount = v.policy.HistoryCount
-		}
+		checkCount := min(len(history), v.policy.HistoryCount)
 
-		for i := 0; i < checkCount; i++ {
+		for i := range checkCount {
 			if history[i] == hashedPassword {
 				return &ValidationError{
 					Code:    ErrInHistory,

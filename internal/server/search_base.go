@@ -31,7 +31,7 @@ func (s *BaseSearcher) Search(req *ldap.SearchRequest) *SearchResult {
 		return searchError(ldap.ResultNoSuchObject, "")
 	}
 
-	result := &SearchResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}}
+	result := &SearchResult{ResultCode: ldap.ResultSuccess}
 	if matchesFilter(s.evaluator, toFilter(req.Filter), entry) {
 		result.Entries = []*SearchEntry{buildSearchEntry(entry, req.Attributes, req.TypesOnly)}
 	}

@@ -374,8 +374,8 @@ func validateDN(dn string) error {
 	}
 
 	// Basic DN validation: should contain at least one RDN
-	parts := strings.Split(dn, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(dn, ",")
+	for part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -404,8 +404,8 @@ func parseSize(s string) (int64, error) {
 	}
 
 	for suffix, mult := range multipliers {
-		if strings.HasSuffix(s, suffix) {
-			numStr := strings.TrimSuffix(s, suffix)
+		if before, ok := strings.CutSuffix(s, suffix); ok {
+			numStr := before
 			var num int64
 			if _, err := fmt.Sscanf(numStr, "%d", &num); err != nil {
 				return 0, fmt.Errorf("invalid size format: %s", s)

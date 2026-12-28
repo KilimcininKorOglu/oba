@@ -3,6 +3,7 @@ package rest
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -91,8 +92,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		req = req.WithContext(ctx)
 
 		var handler http.Handler = route.Handler
-		for i := len(r.middleware) - 1; i >= 0; i-- {
-			handler = r.middleware[i](handler)
+		for _, v := range slices.Backward(r.middleware) {
+			handler = v(handler)
 		}
 
 		handler.ServeHTTP(w, req)

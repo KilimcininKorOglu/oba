@@ -40,7 +40,7 @@ func TestRecordFailure(t *testing.T) {
 	lockout := NewAccountLockout(5, 15*time.Minute, 0)
 
 	// Record some failures
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -78,7 +78,7 @@ func TestAccountLocksAfterMaxFailures(t *testing.T) {
 	lockout := NewAccountLockout(3, 15*time.Minute, 0)
 
 	// Record failures up to max
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -98,7 +98,7 @@ func TestAutoUnlockAfterDuration(t *testing.T) {
 	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailureAt(baseTime)
 	}
 
@@ -125,7 +125,7 @@ func TestPermanentLockout(t *testing.T) {
 	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailureAt(baseTime)
 	}
 
@@ -140,7 +140,7 @@ func TestManualUnlock(t *testing.T) {
 	lockout := NewAccountLockout(3, 0, 0) // Permanent lock
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -169,7 +169,7 @@ func TestRecordSuccessClearsFailures(t *testing.T) {
 	lockout := NewAccountLockout(5, 15*time.Minute, 0)
 
 	// Record some failures
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -229,7 +229,7 @@ func TestNoLockoutWhenMaxFailuresZero(t *testing.T) {
 	lockout := NewAccountLockout(0, 15*time.Minute, 0)
 
 	// Record many failures
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		lockout.RecordFailure()
 	}
 
@@ -245,7 +245,7 @@ func TestRemainingLockoutTime(t *testing.T) {
 	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailureAt(baseTime)
 	}
 
@@ -272,7 +272,7 @@ func TestRemainingLockoutTimePermanent(t *testing.T) {
 	lockout := NewAccountLockout(3, 0, 0) // Permanent
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -331,7 +331,7 @@ func TestReset(t *testing.T) {
 	lockout := NewAccountLockout(3, 15*time.Minute, 0)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -412,28 +412,24 @@ func TestConcurrency(t *testing.T) {
 	done := make(chan bool)
 
 	// Concurrent writers
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 50; j++ {
+	for range 10 {
+		wg.Go(func() {
+			for range 50 {
 				lockout.RecordFailure()
 			}
-		}()
+		})
 	}
 
 	// Concurrent readers
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 50; j++ {
+	for range 10 {
+		wg.Go(func() {
+			for range 50 {
 				_ = lockout.IsLocked()
 				_ = lockout.FailureCount()
 				_ = lockout.FailureTimes()
 				_ = lockout.RemainingLockoutTime()
 			}
-		}()
+		})
 	}
 
 	// Wait in a goroutine
@@ -474,7 +470,7 @@ func TestLockoutAboveThreshold(t *testing.T) {
 	lockout := NewAccountLockout(3, 15*time.Minute, 0)
 
 	// Record more than max failures
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		lockout.RecordFailure()
 	}
 
@@ -492,7 +488,7 @@ func TestUnlockDoesNotAffectConfiguration(t *testing.T) {
 	lockout := NewAccountLockout(5, 15*time.Minute, 10*time.Minute)
 
 	// Lock and unlock
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		lockout.RecordFailure()
 	}
 	lockout.Unlock()
@@ -516,7 +512,7 @@ func TestRecordSuccessDoesNotAffectLockStatus(t *testing.T) {
 	lockout := NewAccountLockout(3, 15*time.Minute, 0)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 
@@ -573,7 +569,7 @@ func TestLockedTimeIsSetCorrectly(t *testing.T) {
 func TestMultipleLockCycles(t *testing.T) {
 	lockout := NewAccountLockout(2, 15*time.Minute, 0)
 
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		// Lock
 		lockout.RecordFailure()
 		lockout.RecordFailure()
@@ -600,7 +596,7 @@ func TestClonePreservesLockedState(t *testing.T) {
 	lockout := NewAccountLockout(3, 15*time.Minute, 0)
 
 	// Lock the account
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lockout.RecordFailure()
 	}
 

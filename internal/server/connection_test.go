@@ -639,14 +639,12 @@ func TestConnectionConcurrentAccess(t *testing.T) {
 
 	// Test concurrent access to connection state
 	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			_ = conn.BindDN()
 			_ = conn.IsAuthenticated()
 			_ = conn.isClosed()
-		}()
+		})
 	}
 	wg.Wait()
 }

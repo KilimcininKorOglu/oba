@@ -1,6 +1,7 @@
 package server
 
 import (
+	"maps"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
@@ -36,7 +37,7 @@ func (s *scopeSearcher) Search(req *ldap.SearchRequest, config *SearchConfig) *S
 }
 
 func (s *scopeSearcher) scan(req *ldap.SearchRequest, limits searchLimits, iter storage.Iterator) *SearchResult {
-	result := &SearchResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}}
+	result := &SearchResult{ResultCode: ldap.ResultSuccess}
 	wanted := toFilter(req.Filter)
 
 	for iter.Next() {
@@ -101,7 +102,7 @@ func (l searchLimits) exceeded(found int) ldap.ResultCode {
 }
 
 func searchError(code ldap.ResultCode, message string) *SearchResult {
-	return &SearchResult{OperationResult: OperationResult{ResultCode: code, DiagnosticMessage: message}}
+	return &SearchResult{ResultCode: code, DiagnosticMessage: message}
 }
 
 // matchesFilter tells if the entry matches. A nil filter matches every entry.
@@ -110,9 +111,7 @@ func matchesFilter(evaluator *filter.Evaluator, wanted *filter.Filter, entry *st
 		return true
 	}
 	candidate := filter.NewEntry(entry.DN)
-	for name, values := range entry.Attributes {
-		candidate.Attributes[name] = values
-	}
+	maps.Copy(candidate.Attributes, entry.Attributes)
 	return evaluator.Evaluate(wanted, candidate)
 }
 

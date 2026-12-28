@@ -219,19 +219,19 @@ func NewMockStorageEngine() *MockStorageEngine {
 	}
 }
 
-func (m *MockStorageEngine) Begin() (interface{}, error) {
+func (m *MockStorageEngine) Begin() (any, error) {
 	return "tx", nil
 }
 
-func (m *MockStorageEngine) Commit(tx interface{}) error {
+func (m *MockStorageEngine) Commit(tx any) error {
 	return nil
 }
 
-func (m *MockStorageEngine) Rollback(tx interface{}) error {
+func (m *MockStorageEngine) Rollback(tx any) error {
 	return nil
 }
 
-func (m *MockStorageEngine) Get(tx interface{}, dn string) (*storage.Entry, error) {
+func (m *MockStorageEngine) Get(tx any, dn string) (*storage.Entry, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if entry, ok := m.entries[dn]; ok {
@@ -240,29 +240,29 @@ func (m *MockStorageEngine) Get(tx interface{}, dn string) (*storage.Entry, erro
 	return nil, nil
 }
 
-func (m *MockStorageEngine) Put(tx interface{}, entry *storage.Entry) error {
+func (m *MockStorageEngine) Put(tx any, entry *storage.Entry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.entries[entry.DN] = entry.Clone()
 	return nil
 }
 
-func (m *MockStorageEngine) Delete(tx interface{}, dn string) error {
+func (m *MockStorageEngine) Delete(tx any, dn string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.entries, dn)
 	return nil
 }
 
-func (m *MockStorageEngine) HasChildren(tx interface{}, dn string) (bool, error) {
+func (m *MockStorageEngine) HasChildren(tx any, dn string) (bool, error) {
 	return false, nil
 }
 
-func (m *MockStorageEngine) SearchByDN(tx interface{}, baseDN string, scope storage.Scope) storage.Iterator {
+func (m *MockStorageEngine) SearchByDN(tx any, baseDN string, scope storage.Scope) storage.Iterator {
 	return &mockIterator{entries: m.getAllEntries()}
 }
 
-func (m *MockStorageEngine) SearchByFilter(tx interface{}, baseDN string, f interface{}) storage.Iterator {
+func (m *MockStorageEngine) SearchByFilter(tx any, baseDN string, f any) storage.Iterator {
 	return &mockIterator{entries: m.getAllEntries()}
 }
 

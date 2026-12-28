@@ -4,6 +4,7 @@ package tx
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -201,10 +202,8 @@ func (tm *TxManager) validateWriteSet(tx *Transaction) error {
 
 		otherWriteSet := otherTx.GetWriteSet()
 		for _, pageID := range writeSet {
-			for _, otherPageID := range otherWriteSet {
-				if pageID == otherPageID {
-					return ErrWriteConflict
-				}
+			if slices.Contains(otherWriteSet, pageID) {
+				return ErrWriteConflict
 			}
 		}
 	}

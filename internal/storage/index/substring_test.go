@@ -692,7 +692,7 @@ func TestSubstringIndexStats(t *testing.T) {
 	}
 
 	// Index some values
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		ref := btree.EntryRef{PageID: storage.PageID(i), SlotID: 0}
 		if err := si.Index("value"+string(rune('a'+i)), ref); err != nil {
 			t.Fatalf("Index failed: %v", err)
@@ -767,7 +767,7 @@ func BenchmarkSubstringIndexSearch(b *testing.B) {
 	}
 
 	// Index 1000 values
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		ref := btree.EntryRef{PageID: storage.PageID(i), SlotID: 0}
 		value := "user" + string(rune('a'+i%26)) + "admin" + string(rune('0'+i%10))
 		if err := si.Index(value, ref); err != nil {

@@ -80,7 +80,7 @@ func TestTCPTransportConnectionReuse(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// Send multiple messages
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		_, err := transport1.Send(2, RPCAppendEntries, []byte("msg"))
 		if err != nil {
 			t.Fatalf("Send %d failed: %v", i, err)

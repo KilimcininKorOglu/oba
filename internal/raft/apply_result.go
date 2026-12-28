@@ -61,8 +61,7 @@ func ApplyResultFromError(err error) ApplyResult {
 	if err == nil {
 		return ApplyResultApplied
 	}
-	var typed *ApplyResultError
-	if errors.As(err, &typed) {
+	if typed, ok := errors.AsType[*ApplyResultError](err); ok {
 		return typed.Result
 	}
 	return ApplyResultFatal

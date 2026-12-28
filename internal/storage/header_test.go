@@ -501,7 +501,7 @@ func TestFileHeaderConcurrentSerialize(t *testing.T) {
 
 	done := make(chan bool, 10)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		go func() {
 			buf, err := header.Serialize()
 			if err != nil {
@@ -514,7 +514,7 @@ func TestFileHeaderConcurrentSerialize(t *testing.T) {
 		}()
 	}
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		<-done
 	}
 }

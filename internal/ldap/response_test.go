@@ -335,11 +335,9 @@ func TestSearchResultDone_Encode(t *testing.T) {
 
 func TestModifyResponse_Encode(t *testing.T) {
 	response := ModifyResponse{
-		LDAPResult: LDAPResult{
-			ResultCode:        ResultSuccess,
-			MatchedDN:         "",
-			DiagnosticMessage: "",
-		},
+		ResultCode:        ResultSuccess,
+		MatchedDN:         "",
+		DiagnosticMessage: "",
 	}
 
 	encoded, err := response.Encode()
@@ -355,11 +353,9 @@ func TestModifyResponse_Encode(t *testing.T) {
 
 func TestAddResponse_Encode(t *testing.T) {
 	response := AddResponse{
-		LDAPResult: LDAPResult{
-			ResultCode:        ResultEntryAlreadyExists,
-			MatchedDN:         "",
-			DiagnosticMessage: "Entry cn=user,dc=example,dc=com already exists",
-		},
+		ResultCode:        ResultEntryAlreadyExists,
+		MatchedDN:         "",
+		DiagnosticMessage: "Entry cn=user,dc=example,dc=com already exists",
 	}
 
 	encoded, err := response.Encode()
@@ -375,11 +371,9 @@ func TestAddResponse_Encode(t *testing.T) {
 
 func TestDeleteResponse_Encode(t *testing.T) {
 	response := DeleteResponse{
-		LDAPResult: LDAPResult{
-			ResultCode:        ResultNotAllowedOnNonLeaf,
-			MatchedDN:         "",
-			DiagnosticMessage: "Cannot delete non-leaf entry",
-		},
+		ResultCode:        ResultNotAllowedOnNonLeaf,
+		MatchedDN:         "",
+		DiagnosticMessage: "Cannot delete non-leaf entry",
 	}
 
 	encoded, err := response.Encode()
@@ -395,11 +389,9 @@ func TestDeleteResponse_Encode(t *testing.T) {
 
 func TestModifyDNResponse_Encode(t *testing.T) {
 	response := ModifyDNResponse{
-		LDAPResult: LDAPResult{
-			ResultCode:        ResultSuccess,
-			MatchedDN:         "",
-			DiagnosticMessage: "",
-		},
+		ResultCode:        ResultSuccess,
+		MatchedDN:         "",
+		DiagnosticMessage: "",
 	}
 
 	encoded, err := response.Encode()
@@ -532,12 +524,10 @@ func TestLDAPResult_EncodeWithReferral(t *testing.T) {
 
 func TestBindResponse_EncodeWithSASLCreds(t *testing.T) {
 	response := BindResponse{
-		LDAPResult: LDAPResult{
-			ResultCode:        ResultSASLBindInProgress,
-			MatchedDN:         "",
-			DiagnosticMessage: "",
-		},
-		ServerSASLCreds: []byte("server-challenge"),
+		ResultCode:        ResultSASLBindInProgress,
+		MatchedDN:         "",
+		DiagnosticMessage: "",
+		ServerSASLCreds:   []byte("server-challenge"),
 	}
 
 	encoded, err := response.Encode()
@@ -676,7 +666,7 @@ func TestAllResponseTypes_CanBeWrappedInLDAPMessage(t *testing.T) {
 		{
 			name: "CompareResponse",
 			encode: func() ([]byte, error) {
-				return (&CompareResponse{LDAPResult: LDAPResult{ResultCode: ResultCompareTrue}}).Encode()
+				return (&CompareResponse{ResultCode: ResultCompareTrue}).Encode()
 			},
 			appTag: ApplicationCompareResponse,
 		},
@@ -804,7 +794,7 @@ func TestSearchResultEntry_LargeEntry(t *testing.T) {
 		Attributes: make([]PartialAttribute, 100),
 	}
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		entry.Attributes[i] = PartialAttribute{
 			Type:   "attr" + string(rune('A'+i%26)),
 			Values: [][]byte{bytes.Repeat([]byte("value"), 10)},

@@ -84,7 +84,7 @@ func TestClusterCommitIndex(t *testing.T) {
 	}
 
 	// Propose multiple commands
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		cmd := &Command{
 			Type: CmdPut,
 			DN:   "cn=test" + itoa(uint64(i)) + ",dc=example,dc=com",
@@ -189,7 +189,7 @@ func TestFiveNodeCluster(t *testing.T) {
 	}
 
 	// Propose commands
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		cmd := &Command{
 			Type: CmdPut,
 			DN:   "cn=user" + itoa(uint64(i)) + ",dc=example,dc=com",

@@ -147,7 +147,7 @@ func TestFreeListConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Concurrent pushes
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		wg.Add(1)
 		go func(id PageID) {
 			defer wg.Done()
@@ -162,14 +162,12 @@ func TestFreeListConcurrency(t *testing.T) {
 
 	// Concurrent pops
 	popped := make(chan PageID, 100)
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 100 {
+		wg.Go(func() {
 			if id, ok := fl.Pop(); ok {
 				popped <- id
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(popped)
@@ -639,10 +637,8 @@ func TestPageManagerConcurrentAccess(t *testing.T) {
 	errors := make(chan error, 100)
 
 	// Concurrent allocations
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 20 {
+		wg.Go(func() {
 			id, err := pm.AllocatePage(PageTypeData)
 			if err != nil {
 				errors <- err
@@ -659,18 +655,16 @@ func TestPageManagerConcurrentAccess(t *testing.T) {
 			if err := pm.WritePage(page); err != nil {
 				errors <- err
 			}
-		}()
+		})
 	}
 
 	// Concurrent reads
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 20 {
+		wg.Go(func() {
 			_ = pm.Stats()
 			_ = pm.TotalPages()
 			_ = pm.FreePageCount()
-		}()
+		})
 	}
 
 	wg.Wait()

@@ -3,6 +3,7 @@ package mvcc
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -54,9 +55,7 @@ func NewSnapshot(timestamp uint64, activeTxIDs []uint64, txID uint64) *Snapshot 
 	copy(activeIDs, activeTxIDs)
 
 	// Sort for efficient binary search
-	sort.Slice(activeIDs, func(i, j int) bool {
-		return activeIDs[i] < activeIDs[j]
-	})
+	slices.Sort(activeIDs)
 
 	return &Snapshot{
 		Timestamp:   timestamp,

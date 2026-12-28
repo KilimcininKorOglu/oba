@@ -702,7 +702,7 @@ func TestManagerValidatePassword(t *testing.T) {
 func TestManagerClearUserPolicies(t *testing.T) {
 	m := NewManager(nil)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		m.SetUserPolicy("uid=user"+string(rune('0'+i))+",dc=example,dc=com", &Policy{Enabled: true})
 	}
 
@@ -752,10 +752,10 @@ func TestManagerConcurrency(t *testing.T) {
 	done := make(chan bool)
 
 	// Concurrent writers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				m.SetUserPolicy(dn, &Policy{Enabled: true, MinLength: j})
 			}
 			done <- true
@@ -763,10 +763,10 @@ func TestManagerConcurrency(t *testing.T) {
 	}
 
 	// Concurrent readers
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(id int) {
 			dn := "uid=user" + string(rune('0'+id)) + ",dc=example,dc=com"
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				_ = m.GetPolicy(dn)
 				_ = m.HasUserPolicy(dn)
 				_ = m.ListUserPolicies()
@@ -776,7 +776,7 @@ func TestManagerConcurrency(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		<-done
 	}
 }

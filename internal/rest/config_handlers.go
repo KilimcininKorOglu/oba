@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync/atomic"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 )
 
 // HandleGetPublicConfig handles GET /api/v1/config/public (no auth required)
 func (h *Handlers) HandleGetPublicConfig(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -19,7 +18,7 @@ func (h *Handlers) HandleGetPublicConfig(w http.ResponseWriter, r *http.Request)
 	}
 
 	cfg := h.configManager.GetConfig()
-	publicConfig := map[string]interface{}{
+	publicConfig := map[string]any{
 		"baseDN": cfg.Directory.BaseDN,
 	}
 
@@ -28,7 +27,7 @@ func (h *Handlers) HandleGetPublicConfig(w http.ResponseWriter, r *http.Request)
 
 // HandleGetConfig handles GET /api/v1/config
 func (h *Handlers) HandleGetConfig(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -41,7 +40,7 @@ func (h *Handlers) HandleGetConfig(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetConfigSection handles GET /api/v1/config/{section}
 func (h *Handlers) HandleGetConfigSection(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -65,7 +64,7 @@ func (h *Handlers) HandleGetConfigSection(w http.ResponseWriter, r *http.Request
 
 // HandleUpdateConfigSection handles PATCH /api/v1/config/{section}
 func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -78,7 +77,7 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	var data map[string]interface{}
+	var data map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
@@ -99,7 +98,7 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 	updated, _ := h.configManager.GetSection(section)
 
 	h.auditLog(r, "config updated", "section", section)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "config section updated",
 		"section": section,
 		"config":  updated,
@@ -107,7 +106,7 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 }
 
 // replicateConfigSection writes a valid config change to the Raft log.
-func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request, section string, data map[string]interface{}) {
+func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request, section string, data map[string]any) {
 	if !h.clusterBackend.IsLeader() {
 		writeError(w, http.StatusServiceUnavailable, "not_leader",
 			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
@@ -130,7 +129,7 @@ func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request
 	}
 
 	h.auditLog(r, "config updated via Raft", "section", section)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"message":    "config section updated and replicated",
 		"section":    section,
 		"replicated": true,
@@ -139,7 +138,7 @@ func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request
 
 // HandleReloadConfig handles POST /api/v1/config/reload
 func (h *Handlers) HandleReloadConfig(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -164,7 +163,7 @@ func (h *Handlers) HandleReloadConfig(w http.ResponseWriter, r *http.Request) {
 
 // HandleSaveConfig handles POST /api/v1/config/save
 func (h *Handlers) HandleSaveConfig(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.configManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
@@ -190,7 +189,7 @@ func (h *Handlers) HandleSaveConfig(w http.ResponseWriter, r *http.Request) {
 
 // HandleValidateConfig handles POST /api/v1/config/validate
 func (h *Handlers) HandleValidateConfig(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	var req config.ConfigJSON
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -200,7 +199,7 @@ func (h *Handlers) HandleValidateConfig(w http.ResponseWriter, r *http.Request) 
 
 	// For validation, we just check if the structure is valid
 	// Full validation would require converting JSON back to Config
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"valid":   true,
 		"message": "config structure is valid",
 	})
@@ -209,8 +208,8 @@ func (h *Handlers) HandleValidateConfig(w http.ResponseWriter, r *http.Request) 
 // extractConfigSection extracts section name from path.
 func extractConfigSection(path string) string {
 	prefix := "/api/v1/config/"
-	if strings.HasPrefix(path, prefix) {
-		section := strings.TrimPrefix(path, prefix)
+	if after, ok := strings.CutPrefix(path, prefix); ok {
+		section := after
 		// Remove trailing slash if any
 		section = strings.TrimSuffix(section, "/")
 		return section

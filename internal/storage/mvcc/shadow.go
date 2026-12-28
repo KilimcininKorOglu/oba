@@ -3,6 +3,8 @@ package mvcc
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -74,10 +76,8 @@ func (sm *ShadowManager) CreateShadow(txID uint64, originalID storage.PageID) (s
 	// Check if shadow already exists for this original in this transaction
 	if existingShadow, exists := sm.shadowPages[originalID]; exists {
 		// Return existing shadow if it belongs to the same transaction
-		for _, shadowID := range sm.txShadows[txID] {
-			if shadowID == existingShadow {
-				return existingShadow, nil
-			}
+		if slices.Contains(sm.txShadows[txID], existingShadow) {
+			return existingShadow, nil
 		}
 		// Shadow exists but belongs to different transaction
 		return 0, ErrShadowPageExists
@@ -195,9 +195,7 @@ func (sm *ShadowManager) GetAllMappings() map[storage.PageID]storage.PageID {
 	}
 
 	result := make(map[storage.PageID]storage.PageID, len(sm.shadowPages))
-	for k, v := range sm.shadowPages {
-		result[k] = v
-	}
+	maps.Copy(result, sm.shadowPages)
 	return result
 }
 

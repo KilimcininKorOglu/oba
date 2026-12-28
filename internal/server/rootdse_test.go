@@ -2,6 +2,7 @@ package server
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -150,13 +151,7 @@ func TestRootDSEProvider_GetRootDSE_WithExtendedDispatcher(t *testing.T) {
 		t.Errorf("SupportedExtension length = %d, want 1", len(dse.SupportedExtension))
 	}
 
-	found := false
-	for _, oid := range dse.SupportedExtension {
-		if oid == WhoAmIOID {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(dse.SupportedExtension, WhoAmIOID)
 	if !found {
 		t.Errorf("WhoAmIOID not found in SupportedExtension")
 	}

@@ -170,7 +170,7 @@ func (it *BPlusIterator) Count() int {
 // Returns the number of entries actually skipped.
 func (it *BPlusIterator) Skip(n int) int {
 	skipped := 0
-	for i := 0; i < n; i++ {
+	for range n {
 		_, _, ok := it.Next()
 		if !ok {
 			break
@@ -182,7 +182,7 @@ func (it *BPlusIterator) Skip(n int) int {
 
 // Take returns up to n entries from the iterator.
 func (it *BPlusIterator) Take(n int) (keys [][]byte, refs []EntryRef) {
-	for i := 0; i < n; i++ {
+	for range n {
 		key, ref, ok := it.Next()
 		if !ok {
 			break

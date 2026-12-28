@@ -113,7 +113,7 @@ func (b *Broker) Publish(event ChangeEvent) {
 	b.replayBuffer.Push(event)
 
 	// Broadcast to matching subscribers
-	b.subscribers.Range(func(key, value interface{}) bool {
+	b.subscribers.Range(func(key, value any) bool {
 		sub := value.(*Subscriber)
 		if sub.Filter.Matches(&event) {
 			sub.Send(event)
@@ -153,7 +153,7 @@ func (b *Broker) Close() {
 		return
 	}
 
-	b.subscribers.Range(func(key, value interface{}) bool {
+	b.subscribers.Range(func(key, value any) bool {
 		sub := value.(*Subscriber)
 		sub.Close()
 		b.subscribers.Delete(key)

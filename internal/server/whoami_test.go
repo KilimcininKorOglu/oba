@@ -2,6 +2,7 @@ package server
 
 import (
 	"net"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -196,13 +197,7 @@ func TestWhoAmIHandler_RegisterWithDispatcher(t *testing.T) {
 
 	// Verify the OID is in supported list
 	oids := dispatcher.SupportedOIDs()
-	found := false
-	for _, oid := range oids {
-		if oid == WhoAmIOID {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(oids, WhoAmIOID)
 	if !found {
 		t.Error("WhoAmIOID not found in SupportedOIDs")
 	}

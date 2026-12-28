@@ -32,22 +32,22 @@ type Handlers struct {
 	configManager *config.ConfigManager
 	logger        logging.Logger
 	startTime     time.Time
-	requestCount  int64
-	activeConns   int64
+	requestCount  atomic.Int64
+	activeConns   atomic.Int64
 
 	// Cluster backend (nil if not in cluster mode)
 	clusterBackend *raft.ClusterBackend
 
 	// Operation counters
-	bindCount    int64
-	searchCount  int64
-	addCount     int64
-	modifyCount  int64
-	deleteCount  int64
-	compareCount int64
+	bindCount    atomic.Int64
+	searchCount  atomic.Int64
+	addCount     atomic.Int64
+	modifyCount  atomic.Int64
+	deleteCount  atomic.Int64
+	compareCount atomic.Int64
 
 	// Failed login counter (last 24h tracking)
-	failedLogins24h int64
+	failedLogins24h atomic.Int64
 
 	// Shared secret for internal cluster endpoints
 	internalSecret string
@@ -60,7 +60,7 @@ type Handlers struct {
 type auditEntry struct {
 	logger logging.Logger
 	msg    string
-	fields []interface{}
+	fields []any
 }
 
 // NewHandlers creates new handlers.
@@ -94,12 +94,12 @@ func (h *Handlers) SetClusterBackend(cb *raft.ClusterBackend) {
 
 // IncrementConnections increments active connection count.
 func (h *Handlers) IncrementConnections() {
-	atomic.AddInt64(&h.activeConns, 1)
+	h.activeConns.Add(1)
 }
 
 // DecrementConnections decrements active connection count.
 func (h *Handlers) DecrementConnections() {
-	atomic.AddInt64(&h.activeConns, -1)
+	h.activeConns.Add(-1)
 }
 
 func (h *Handlers) auditWorker() {
@@ -116,12 +116,12 @@ func (h *Handlers) StopAudit() {
 }
 
 // auditLog logs an audit message with user context and client IP
-func (h *Handlers) auditLog(r *http.Request, msg string, keyvals ...interface{}) {
+func (h *Handlers) auditLog(r *http.Request, msg string, keyvals ...any) {
 	h.auditLogWithUser(r, "", msg, keyvals...)
 }
 
 // auditLogWithUser logs an audit message with explicit user (for login)
-func (h *Handlers) auditLogWithUser(r *http.Request, user string, msg string, keyvals ...interface{}) {
+func (h *Handlers) auditLogWithUser(r *http.Request, user string, msg string, keyvals ...any) {
 	if h.logger == nil {
 		return
 	}
@@ -136,7 +136,7 @@ func (h *Handlers) auditLogWithUser(r *http.Request, user string, msg string, ke
 	// Add client IP
 	keyvals = append(keyvals, "remoteAddr", getClientIPFromRequest(r))
 
-	fields := append([]interface{}(nil), keyvals...)
+	fields := append([]any(nil), keyvals...)
 	select {
 	case h.auditCh <- auditEntry{logger: logger, msg: msg, fields: fields}:
 	default:
@@ -157,8 +157,8 @@ func getClientIPFromRequest(r *http.Request) string {
 
 // HandleBind handles POST /api/v1/auth/bind
 func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.bindCount, 1)
+	h.requestCount.Add(1)
+	h.bindCount.Add(1)
 
 	var req BindRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -168,7 +168,7 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.auth.Authenticate(req.DN, req.Password)
 	if err != nil {
-		atomic.AddInt64(&h.failedLogins24h, 1)
+		h.failedLogins24h.Add(1)
 		if errors.Is(err, backend.ErrInvalidCredentials) {
 			h.auditLogWithUser(r, req.DN, "login failed: invalid credentials")
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid DN or password")
@@ -218,7 +218,7 @@ func (h *Handlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetEntry handles GET /api/v1/entries/{dn}
 func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -250,8 +250,8 @@ func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
 
 // HandleSearch handles GET /api/v1/search
 func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.searchCount, 1)
+	h.requestCount.Add(1)
+	h.searchCount.Add(1)
 
 	query := newQueryReader(r)
 	target := query.searchTarget()
@@ -389,8 +389,8 @@ func newContainer(dn string) *backend.Entry {
 
 // HandleAddEntry handles POST /api/v1/entries
 func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.addCount, 1)
+	h.requestCount.Add(1)
+	h.addCount.Add(1)
 
 	var req AddRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -443,8 +443,8 @@ func modifications(changes []ModifyChange) ([]backend.Modification, error) {
 
 // HandleModifyEntry handles PUT/PATCH /api/v1/entries/{dn}
 func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.modifyCount, 1)
+	h.requestCount.Add(1)
+	h.modifyCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -490,8 +490,8 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 
 // HandleDeleteEntry handles DELETE /api/v1/entries/{dn}
 func (h *Handlers) HandleDeleteEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.deleteCount, 1)
+	h.requestCount.Add(1)
+	h.deleteCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -518,7 +518,7 @@ func (h *Handlers) HandleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 
 // HandleDisableEntry handles POST /api/v1/entries/{dn}/disable
 func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -545,12 +545,12 @@ func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "user disabled", "dn", decodedDN)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "disabled": true})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true, "disabled": true})
 }
 
 // HandleEnableEntry handles POST /api/v1/entries/{dn}/enable
 func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -580,12 +580,12 @@ func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "user enabled", "dn", decodedDN)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "disabled": false})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true, "disabled": false})
 }
 
 // HandleUnlockEntry handles POST /api/v1/entries/{dn}/unlock
 func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -603,12 +603,12 @@ func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
 	h.backend.UnlockAccount(decodedDN)
 
 	h.auditLog(r, "account unlocked", "dn", decodedDN)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "locked": false})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true, "locked": false})
 }
 
 // HandleGetLockStatus handles GET /api/v1/entries/{dn}/lock-status
 func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -624,12 +624,12 @@ func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
 
 	locked := h.backend.IsAccountLocked(decodedDN)
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"dn": decodedDN, "locked": locked})
+	writeJSON(w, http.StatusOK, map[string]any{"dn": decodedDN, "locked": locked})
 }
 
 // HandleModifyDN handles POST /api/v1/entries/{dn}/move
 func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	dn := Param(r, "dn")
 	if dn == "" {
@@ -686,8 +686,8 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 
 // HandleCompare handles POST /api/v1/compare
 func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
-	atomic.AddInt64(&h.compareCount, 1)
+	h.requestCount.Add(1)
+	h.compareCount.Add(1)
 
 	var req CompareRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -703,13 +703,7 @@ func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
 
 	entry := entries[0]
 	values := entry.GetAttribute(req.Attribute)
-	match := false
-	for _, v := range values {
-		if v == req.Value {
-			match = true
-			break
-		}
-	}
+	match := slices.Contains(values, req.Value)
 
 	h.auditLog(r, "compare", "dn", req.DN, "attribute", req.Attribute, "match", match)
 	writeJSON(w, http.StatusOK, CompareResponse{Match: match})
@@ -725,8 +719,8 @@ func (h *Handlers) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		Uptime:      uptime.String(),
 		UptimeSecs:  int64(uptime.Seconds()),
 		StartTime:   h.startTime,
-		Connections: int(atomic.LoadInt64(&h.activeConns)),
-		Requests:    atomic.LoadInt64(&h.requestCount),
+		Connections: int(h.activeConns.Load()),
+		Requests:    h.requestCount.Load(),
 	})
 }
 
@@ -755,7 +749,7 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 	securityStats := SecurityStats{
 		LockedAccounts:   h.backend.GetLockedAccountCount(),
 		DisabledAccounts: h.backend.GetDisabledAccountCount(),
-		FailedLogins24h:  int(atomic.LoadInt64(&h.failedLogins24h)),
+		FailedLogins24h:  int(h.failedLogins24h.Load()),
 	}
 
 	// Get system stats
@@ -772,12 +766,12 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 
 	// Get operation stats
 	operationStats := OperationStats{
-		Binds:    atomic.LoadInt64(&h.bindCount),
-		Searches: atomic.LoadInt64(&h.searchCount),
-		Adds:     atomic.LoadInt64(&h.addCount),
-		Modifies: atomic.LoadInt64(&h.modifyCount),
-		Deletes:  atomic.LoadInt64(&h.deleteCount),
-		Compares: atomic.LoadInt64(&h.compareCount),
+		Binds:    h.bindCount.Load(),
+		Searches: h.searchCount.Load(),
+		Adds:     h.addCount.Load(),
+		Modifies: h.modifyCount.Load(),
+		Deletes:  h.deleteCount.Load(),
+		Compares: h.compareCount.Load(),
 	}
 
 	// Get timezone
@@ -789,8 +783,8 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		Uptime:      uptime.String(),
 		UptimeSecs:  int64(uptime.Seconds()),
 		StartTime:   h.startTime,
-		Connections: int(atomic.LoadInt64(&h.activeConns)),
-		Requests:    atomic.LoadInt64(&h.requestCount),
+		Connections: int(h.activeConns.Load()),
+		Requests:    h.requestCount.Load(),
 		Timezone:    zone,
 		Storage:     storageStats,
 		Security:    securityStats,
@@ -828,7 +822,7 @@ func (h *Handlers) HandleActivities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"activities": activities,
 		"count":      len(activities),
 	})
@@ -836,7 +830,7 @@ func (h *Handlers) HandleActivities(w http.ResponseWriter, r *http.Request) {
 
 // HandleBulk handles POST /api/v1/bulk
 func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	var req BulkRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -913,7 +907,7 @@ func (h *Handlers) runBulkOperation(op BulkOperation, bindDN string) error {
 
 // HandleStreamSearch handles GET /api/v1/search/stream
 func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	query := newQueryReader(r)
 	target := query.searchTarget()
@@ -1004,10 +998,10 @@ func calculateNewDN(oldDN, newRDN, newSuperior string) string {
 
 // HandleClusterStatus handles GET /api/v1/cluster/status
 func (h *Handlers) HandleClusterStatus(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.clusterBackend == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false,
 			"mode":    "standalone",
 		})
@@ -1015,7 +1009,7 @@ func (h *Handlers) HandleClusterStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status := h.clusterBackend.Status()
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":     true,
 		"mode":        "cluster",
 		"nodeId":      status.NodeID,
@@ -1034,7 +1028,7 @@ func (h *Handlers) HandleClusterStatus(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleClusterHealth(w http.ResponseWriter, r *http.Request) {
 	if h.clusterBackend == nil {
 		// Standalone mode - always healthy
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "ok",
 			"mode":   "standalone",
 		})
@@ -1042,7 +1036,7 @@ func (h *Handlers) HandleClusterHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isLeader := h.clusterBackend.IsLeader()
-	status := map[string]interface{}{
+	status := map[string]any{
 		"status":   "ok",
 		"mode":     "cluster",
 		"nodeId":   h.clusterBackend.NodeID(),
@@ -1063,7 +1057,7 @@ func (h *Handlers) HandleClusterHealth(w http.ResponseWriter, r *http.Request) {
 // Returns 200 only when this node is leader and fully caught up (lastApplied == commitIndex).
 func (h *Handlers) HandleClusterReady(w http.ResponseWriter, r *http.Request) {
 	if h.clusterBackend == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "ok",
 			"mode":   "standalone",
 			"ready":  true,
@@ -1076,7 +1070,7 @@ func (h *Handlers) HandleClusterReady(w http.ResponseWriter, r *http.Request) {
 	caughtUp := st.LastApplied >= st.CommitIndex
 	ready := isLeader && caughtUp
 
-	status := map[string]interface{}{
+	status := map[string]any{
 		"status":      "ok",
 		"mode":        "cluster",
 		"nodeId":      st.NodeID,
@@ -1099,7 +1093,7 @@ func (h *Handlers) HandleClusterReady(w http.ResponseWriter, r *http.Request) {
 
 // HandleClusterLeader handles GET /api/v1/cluster/leader
 func (h *Handlers) HandleClusterLeader(w http.ResponseWriter, r *http.Request) {
-	atomic.AddInt64(&h.requestCount, 1)
+	h.requestCount.Add(1)
 
 	if h.clusterBackend == nil {
 		writeError(w, http.StatusBadRequest, "not_cluster_mode", "server is not in cluster mode")
@@ -1114,7 +1108,7 @@ func (h *Handlers) HandleClusterLeader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"leaderId":   leaderID,
 		"leaderAddr": leaderAddr,
 		"isLeader":   h.clusterBackend.IsLeader(),

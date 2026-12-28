@@ -75,10 +75,7 @@ func (cw *CompressWriter) Write(p []byte) (n int, err error) {
 		}
 
 		// Copy to buffer
-		toCopy := len(p)
-		if toCopy > space {
-			toCopy = space
-		}
+		toCopy := min(len(p), space)
 		copy(cw.buffer[cw.bufferPos:], p[:toCopy])
 		cw.bufferPos += toCopy
 		cw.totalInput += int64(toCopy)
@@ -211,10 +208,7 @@ func (cw *CompressWriter) hash4(data []byte) int {
 
 // findMatchLength finds the length of a match.
 func (cw *CompressWriter) findMatchLength(src []byte, matchPos, srcPos int) int {
-	maxLen := len(src) - srcPos
-	if maxLen > MaxMatchLength {
-		maxLen = MaxMatchLength
-	}
+	maxLen := min(len(src)-srcPos, MaxMatchLength)
 
 	length := 0
 	for length < maxLen && src[matchPos+length] == src[srcPos+length] {
@@ -306,10 +300,7 @@ func (dr *DecompressReader) Read(p []byte) (n int, err error) {
 
 		// Copy from buffer
 		available := dr.bufferLen - dr.bufferPos
-		toCopy := len(p)
-		if toCopy > available {
-			toCopy = available
-		}
+		toCopy := min(len(p), available)
 		copy(p, dr.buffer[dr.bufferPos:dr.bufferPos+toCopy])
 		dr.bufferPos += toCopy
 		p = p[toCopy:]

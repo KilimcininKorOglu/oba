@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -619,7 +620,7 @@ func TestSearchRange(t *testing.T) {
 	defer testutil.Close(t, im)
 
 	// Insert multiple entries
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		entry := NewEntry("uid=user" + string(rune('0'+i)) + ",dc=example,dc=com")
 		entry.SetAttribute("uid", [][]byte{[]byte("user" + string(rune('0'+i)))})
 		entry.PageID = storage.PageID(i + 1)
@@ -798,7 +799,7 @@ func TestMultipleEntriesSameAttribute(t *testing.T) {
 	defer testutil.Close(t, im)
 
 	// Insert multiple entries with the same objectclass
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		entry := NewEntry("uid=user" + string(rune('0'+i)) + ",dc=example,dc=com")
 		entry.SetAttribute("objectclass", [][]byte{[]byte("person")})
 		entry.PageID = storage.PageID(i + 1)
@@ -841,9 +842,9 @@ func TestConcurrentIndexOperations(t *testing.T) {
 	done := make(chan bool, numGoroutines)
 	errors := make(chan error, numGoroutines*entriesPerGoroutine)
 
-	for g := 0; g < numGoroutines; g++ {
+	for g := range numGoroutines {
 		go func(goroutineID int) {
-			for i := 0; i < entriesPerGoroutine; i++ {
+			for i := range entriesPerGoroutine {
 				entry := NewEntry("uid=g" + string(rune('0'+goroutineID)) + "_user" + string(rune('0'+i)) + ",dc=example,dc=com")
 				entry.SetAttribute("uid", [][]byte{[]byte("g" + string(rune('0'+goroutineID)) + "_user" + string(rune('0'+i)))})
 				entry.PageID = storage.PageID(goroutineID*1000 + i)
@@ -859,7 +860,7 @@ func TestConcurrentIndexOperations(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		<-done
 	}
 
@@ -883,13 +884,7 @@ func TestDefaultIndexedAttributes(t *testing.T) {
 	// Verify expected attributes are in the list
 	expected := []string{"objectclass", "uid", "cn"}
 	for _, e := range expected {
-		found := false
-		for _, a := range attrs {
-			if a == e {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(attrs, e)
 		if !found {
 			t.Errorf("expected '%s' in default indexed attributes", e)
 		}

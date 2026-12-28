@@ -206,7 +206,7 @@ func TestInsertDuplicateKeys(t *testing.T) {
 	key := []byte("duplicate")
 
 	// Insert the same key multiple times with different refs
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: uint16(i)})
 		if err != nil {
 			t.Fatalf("failed to insert duplicate %d: %v", i, err)
@@ -280,7 +280,7 @@ func TestInsertCausesLeafSplit(t *testing.T) {
 	// Insert enough keys to cause a leaf split
 	numKeys := BPlusLeafCapacity + 10
 
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: uint16(i % 100)})
 		if err != nil {
@@ -289,7 +289,7 @@ func TestInsertCausesLeafSplit(t *testing.T) {
 	}
 
 	// Verify all keys are still accessible
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		refs, err := tree.Search(key)
 		if err != nil {
@@ -328,7 +328,7 @@ func TestInsertCausesMultipleSplits(t *testing.T) {
 	// Insert many keys to cause multiple splits
 	numKeys := BPlusLeafCapacity * 5
 
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -337,7 +337,7 @@ func TestInsertCausesMultipleSplits(t *testing.T) {
 	}
 
 	// Verify all keys are accessible
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		refs, err := tree.Search(key)
 		if err != nil {
@@ -380,7 +380,7 @@ func TestInsertReverseOrder(t *testing.T) {
 	}
 
 	// Verify all keys are accessible
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		refs, err := tree.Search(key)
 		if err != nil {
@@ -565,7 +565,7 @@ func TestDeleteCausesLeafUnderflow(t *testing.T) {
 	// Page size 4096 - header 21 = 4075 usable, so ~170 entries max per leaf
 	numKeys := 150
 
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -608,7 +608,7 @@ func TestDeleteAllKeys(t *testing.T) {
 	numKeys := 100
 
 	// Insert keys
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -617,7 +617,7 @@ func TestDeleteAllKeys(t *testing.T) {
 	}
 
 	// Delete all keys
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Delete(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -645,7 +645,7 @@ func TestSearchNonExistentKey(t *testing.T) {
 	}
 
 	// Insert some keys
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := []byte(fmt.Sprintf("key%d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -689,7 +689,7 @@ func TestSearchRange(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -718,7 +718,7 @@ func TestSearchRangeOpenStart(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -747,7 +747,7 @@ func TestSearchRangeOpenEnd(t *testing.T) {
 	}
 
 	// Insert keys
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		key := []byte(fmt.Sprintf("key%03d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -791,7 +791,7 @@ func TestTreeStats(t *testing.T) {
 
 	// Insert keys
 	numKeys := 500
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -872,7 +872,7 @@ func TestInsertAndDeleteSameKey(t *testing.T) {
 	ref := EntryRef{PageID: 1, SlotID: 0}
 
 	// Insert and delete multiple times
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		err = tree.Insert(key, ref)
 		if err != nil {
 			t.Fatalf("insert %d failed: %v", i, err)
@@ -970,7 +970,7 @@ func TestBPlusTreePropertiesAfterInserts(t *testing.T) {
 
 	numKeys := 1000
 
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {
@@ -1008,7 +1008,7 @@ func TestBPlusTreePropertiesAfterDeletes(t *testing.T) {
 	numKeys := 150
 
 	// Insert keys
-	for i := 0; i < numKeys; i++ {
+	for i := range numKeys {
 		key := []byte(fmt.Sprintf("key%05d", i))
 		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: 0})
 		if err != nil {

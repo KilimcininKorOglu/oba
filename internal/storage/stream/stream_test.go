@@ -324,7 +324,7 @@ func TestBrokerSubscribeWithResume(t *testing.T) {
 	defer broker.Close()
 
 	// Publish some events
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		broker.Publish(ChangeEvent{
 			Operation: OpInsert,
 			DN:        fmt.Sprintf("cn=user%d,dc=example,dc=com", i),
@@ -367,7 +367,7 @@ func TestBrokerSubscribeWithResumeTokenTooOld(t *testing.T) {
 	defer broker.Close()
 
 	// Fill replay buffer
-	for i := 0; i < ReplayBufferSize+100; i++ {
+	for i := range ReplayBufferSize + 100 {
 		broker.Publish(ChangeEvent{
 			Operation: OpInsert,
 			DN:        fmt.Sprintf("cn=user%d", i),
@@ -410,16 +410,16 @@ func TestBrokerConcurrent(t *testing.T) {
 
 	// Start 10 subscribers
 	subs := make([]*Subscriber, 10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		subs[i] = broker.Subscribe(WatchFilter{})
 	}
 
 	// Publish 100 events concurrently
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			for j := 0; j < 10; j++ {
+			for j := range 10 {
 				broker.Publish(ChangeEvent{
 					Operation: OpInsert,
 					DN:        fmt.Sprintf("cn=user%d-%d", n, j),

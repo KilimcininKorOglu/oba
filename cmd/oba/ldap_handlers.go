@@ -77,10 +77,8 @@ func (h *ldapHandlers) search(_ *server.Connection, req *ldap.SearchRequest) *se
 	entries, err := h.backend.Search(req.BaseObject, int(req.Scope), convertSearchFilter(req.Filter))
 	if err != nil {
 		return &server.SearchResult{
-			OperationResult: server.OperationResult{
-				ResultCode:        ldap.ResultOperationsError,
-				DiagnosticMessage: err.Error(),
-			},
+			ResultCode:        ldap.ResultOperationsError,
+			DiagnosticMessage: err.Error(),
 		}
 	}
 
@@ -93,8 +91,8 @@ func (h *ldapHandlers) search(_ *server.Connection, req *ldap.SearchRequest) *se
 		}
 	}
 	return &server.SearchResult{
-		OperationResult: server.OperationResult{ResultCode: ldap.ResultSuccess},
-		Entries:         serverEntries,
+		ResultCode: ldap.ResultSuccess,
+		Entries:    serverEntries,
 	}
 }
 

@@ -3,6 +3,8 @@
 package radix
 
 import (
+	"maps"
+
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -456,12 +458,8 @@ func (n *Node) Clone() *Node {
 		Parent:        nil, // Parent is not cloned
 		SubtreeCount:  n.SubtreeCount,
 	}
-	for k, v := range n.Children {
-		clone.Children[k] = v
-	}
-	for k, v := range n.ChildrenByKey {
-		clone.ChildrenByKey[k] = v
-	}
+	maps.Copy(clone.Children, n.Children)
+	maps.Copy(clone.ChildrenByKey, n.ChildrenByKey)
 	return clone
 }
 

@@ -3,6 +3,7 @@ package storage
 
 import (
 	"encoding/binary"
+	"slices"
 	"sync"
 )
 
@@ -205,12 +206,7 @@ func (fl *FreeList) Contains(pageID PageID) bool {
 	fl.mu.RLock()
 	defer fl.mu.RUnlock()
 
-	for _, id := range fl.freePages {
-		if id == pageID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(fl.freePages, pageID)
 }
 
 // Remove removes a specific page ID from the free list.

@@ -209,8 +209,8 @@ func baseEntry(base string) *Entry {
 // extractDCFromDN extracts the first dc component from a DN.
 // e.g., "dc=example,dc=com" -> "example"
 func extractDCFromDN(dn string) string {
-	parts := strings.Split(strings.ToLower(dn), ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(strings.ToLower(dn), ",")
+	for part := range parts {
 		part = strings.TrimSpace(part)
 		if strings.HasPrefix(part, "dc=") {
 			return part[3:]

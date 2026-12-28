@@ -1,5 +1,7 @@
 package schema
 
+import "slices"
+
 // AttributeUsage defines how an attribute is used in the directory.
 // This determines whether the attribute is user-modifiable and its scope.
 type AttributeUsage int
@@ -115,10 +117,8 @@ func (at *AttributeType) HasSubstringMatching() bool {
 
 // AddName adds an alias name to this attribute type.
 func (at *AttributeType) AddName(name string) {
-	for _, n := range at.Names {
-		if n == name {
-			return
-		}
+	if slices.Contains(at.Names, name) {
+		return
 	}
 	at.Names = append(at.Names, name)
 }

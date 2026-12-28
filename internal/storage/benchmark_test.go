@@ -22,7 +22,7 @@ func BenchmarkDNLookup(b *testing.B) {
 
 	// Insert test data
 	const numEntries = 10000
-	for i := 0; i < numEntries; i++ {
+	for i := range numEntries {
 		dn := fmt.Sprintf("uid=user%d,ou=users,dc=test,dc=com", i)
 		pageID, err := pm.AllocatePage(PageTypeData)
 		if err != nil {
@@ -83,7 +83,7 @@ func BenchmarkPageRead(b *testing.B) {
 	// Allocate and write some pages
 	const numPages = 100
 	pageIDs := make([]PageID, numPages)
-	for i := 0; i < numPages; i++ {
+	for i := range numPages {
 		pageID, err := pm.AllocatePage(PageTypeData)
 		if err != nil {
 			b.Fatalf("Failed to allocate page: %v", err)
@@ -116,7 +116,7 @@ func BenchmarkPageWrite(b *testing.B) {
 	// Pre-allocate pages
 	const numPages = 100
 	pageIDs := make([]PageID, numPages)
-	for i := 0; i < numPages; i++ {
+	for i := range numPages {
 		pageID, err := pm.AllocatePage(PageTypeData)
 		if err != nil {
 			b.Fatalf("Failed to allocate page: %v", err)
@@ -148,7 +148,7 @@ func BenchmarkBufferPoolGet(b *testing.B) {
 
 	// Pre-populate the pool
 	const numPages = 100
-	for i := 0; i < numPages; i++ {
+	for i := range numPages {
 		pageID := PageID(i + 1)
 		data := make([]byte, PageSize)
 		if _, err := pool.Put(pageID, data); err != nil {
@@ -186,7 +186,7 @@ func BenchmarkLRUAccess(b *testing.B) {
 	lru := NewLRUCache()
 
 	// Pre-populate
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		lru.Access(PageID(i))
 	}
 
@@ -552,7 +552,7 @@ func benchmarkStartupWithCache(b *testing.B, numEntries int) {
 	}
 
 	// Create entries
-	for i := 0; i < numEntries; i++ {
+	for i := range numEntries {
 		pageID, err := pm.AllocatePage(PageTypeData)
 		if err != nil {
 			b.Fatalf("Failed to allocate page: %v", err)

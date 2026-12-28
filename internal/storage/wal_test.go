@@ -443,7 +443,7 @@ func TestWALIteratorFromMiddle(t *testing.T) {
 	}
 
 	// Append 5 records
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		record := NewWALRecord(0, uint64(100+i), WALBegin)
 		if _, err := wal.Append(record); err != nil {
 			t.Fatalf("Append() error = %v", err)
@@ -552,7 +552,7 @@ func TestWALTruncate(t *testing.T) {
 	defer testutil.Close(t, wal)
 
 	// Append 5 records
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		record := NewWALRecord(0, uint64(100+i), WALBegin)
 		if _, err := wal.Append(record); err != nil {
 			t.Fatalf("Append() error = %v", err)
@@ -603,7 +603,7 @@ func TestWALTruncateAll(t *testing.T) {
 	defer testutil.Close(t, wal)
 
 	// Append 3 records
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		record := NewWALRecord(0, uint64(100+i), WALBegin)
 		if _, err := wal.Append(record); err != nil {
 			t.Fatalf("Append() error = %v", err)
@@ -677,7 +677,7 @@ func TestWALLSNMonotonicallyIncreasing(t *testing.T) {
 	var prevLSN uint64 = 0
 
 	// Append 100 records and verify LSN is always increasing
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		record := NewWALRecord(0, uint64(i), WALBegin)
 		lsn, err := wal.Append(record)
 		if err != nil {

@@ -3,7 +3,6 @@ package raft
 import (
 	"errors"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,7 +67,7 @@ func NewTestCluster(size int) *TestCluster {
 
 	// Create peer list
 	peers := make([]*Peer, size)
-	for i := 0; i < size; i++ {
+	for i := range size {
 		peers[i] = &Peer{
 			ID:   uint64(i + 1),
 			Addr: "node" + string(rune('0'+i+1)) + ":4445",
@@ -76,7 +75,7 @@ func NewTestCluster(size int) *TestCluster {
 	}
 
 	// Create nodes
-	for i := 0; i < size; i++ {
+	for i := range size {
 		cfg := &NodeConfig{
 			ID:               uint64(i + 1),
 			Addr:             "node" + string(rune('0'+i+1)) + ":4445",
@@ -520,7 +519,7 @@ func TestApplyLoopFatalStopsNode(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	// Node should have stopped itself
-	if atomic.LoadInt32(&node.running) != 0 {
+	if node.running.Load() != 0 {
 		t.Fatal("node should have stopped after fatal apply error")
 	}
 }

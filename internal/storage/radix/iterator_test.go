@@ -760,7 +760,7 @@ func TestIteratorConcurrentRead(t *testing.T) {
 	}
 
 	// Insert entries
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		dn := "uid=user" + string(rune('0'+i)) + ",ou=users,dc=example,dc=com"
 		err = tree.Insert(dn, storage.PageID(uint64(i+1)), uint16(i))
 		if err != nil {
@@ -771,7 +771,7 @@ func TestIteratorConcurrentRead(t *testing.T) {
 	// Create multiple iterators concurrently
 	done := make(chan bool, 3)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		go func() {
 			iter, err := tree.Iterator("ou=users,dc=example,dc=com", ScopeSubtree)
 			if err != nil {
@@ -800,7 +800,7 @@ func TestIteratorConcurrentRead(t *testing.T) {
 	}
 
 	// Wait for all goroutines
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		<-done
 	}
 }

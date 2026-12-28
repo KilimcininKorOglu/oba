@@ -54,7 +54,7 @@ func TestHandlerSetSearchHandler(t *testing.T) {
 	handler.SetSearchHandler(func(conn *Connection, req *ldap.SearchRequest) *SearchResult {
 		called = true
 		return &SearchResult{
-			OperationResult: OperationResult{ResultCode: ldap.ResultSuccess},
+			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
 				{DN: "cn=test,dc=example,dc=com"},
 			},
@@ -266,9 +266,7 @@ func TestSearchEntry(t *testing.T) {
 
 func TestSearchResult(t *testing.T) {
 	result := &SearchResult{
-		OperationResult: OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		},
+		ResultCode: ldap.ResultSuccess,
 		Entries: []*SearchEntry{
 			{DN: "cn=test1,dc=example,dc=com"},
 			{DN: "cn=test2,dc=example,dc=com"},

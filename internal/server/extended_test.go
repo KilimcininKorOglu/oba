@@ -418,21 +418,17 @@ func TestExtendedDispatcher_Concurrent(t *testing.T) {
 	numGoroutines := 100
 
 	// Concurrent reads
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range numGoroutines {
+		wg.Go(func() {
 			d.HasHandler("1.2.3.4")
 			d.SupportedOIDs()
 			d.HandlerCount()
-		}()
+		})
 	}
 
 	// Concurrent handles
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range numGoroutines {
+		wg.Go(func() {
 			client, server := net.Pipe()
 			defer testutil.Close(t, client)
 			defer testutil.Close(t, server)
@@ -442,7 +438,7 @@ func TestExtendedDispatcher_Concurrent(t *testing.T) {
 			if _, err := d.Handle(conn, req); err != nil {
 				t.Errorf("Handle: %v", err)
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

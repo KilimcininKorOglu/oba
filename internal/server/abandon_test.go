@@ -238,7 +238,7 @@ func TestAbandonHandlerConcurrentAccess(t *testing.T) {
 	numGoroutines := 100
 
 	// Concurrent registrations
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -253,7 +253,7 @@ func TestAbandonHandlerConcurrentAccess(t *testing.T) {
 	}
 
 	// Concurrent unregistrations
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -271,7 +271,7 @@ func TestAbandonHandlerConcurrentHandleAndUnregister(t *testing.T) {
 	handler := NewAbandonHandler()
 	var wg sync.WaitGroup
 
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		ctx, cancel := context.WithCancel(context.Background())
 		handler.Register(i, cancel)
 
@@ -335,7 +335,7 @@ func TestAbandonHandlerIntegrationWithSearch(t *testing.T) {
 		defer handler.Unregister(1)
 
 		// Simulate search iteration
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			select {
 			case <-ctx.Done():
 				searchCancelled.Store(true)

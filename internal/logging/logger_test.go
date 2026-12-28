@@ -80,7 +80,7 @@ func TestLoggerJSON(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatJSON,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	l.Info("test message", "key1", "value1", "key2", 42)
@@ -90,7 +90,7 @@ func TestLoggerJSON(t *testing.T) {
 		t.Fatal("Expected output, got empty string")
 	}
 
-	var entry map[string]interface{}
+	var entry map[string]any
 	if err := json.Unmarshal([]byte(output), &entry); err != nil {
 		t.Fatalf("Failed to parse JSON output: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestLoggerText(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatText,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	l.Info("test message", "key1", "value1")
@@ -138,7 +138,7 @@ func TestLoggerLevelFiltering(t *testing.T) {
 		level:  LevelWarn,
 		format: FormatText,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	l.Debug("debug message")
@@ -167,13 +167,13 @@ func TestLoggerWithRequestID(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatJSON,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	reqLogger := l.WithRequestID("req-123")
 	reqLogger.Info("test message")
 
-	var entry map[string]interface{}
+	var entry map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
 		t.Fatalf("Failed to parse JSON output: %v", err)
 	}
@@ -189,13 +189,13 @@ func TestLoggerWithFields(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatJSON,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	fieldLogger := l.WithFields("client", "192.168.1.100", "tls", true)
 	fieldLogger.Info("test message")
 
-	var entry map[string]interface{}
+	var entry map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
 		t.Fatalf("Failed to parse JSON output: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestLoggerCloneIsolation(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatJSON,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	// Create a child logger with fields
@@ -224,7 +224,7 @@ func TestLoggerCloneIsolation(t *testing.T) {
 	buf.Reset()
 	l.Info("parent message")
 
-	var parentEntry map[string]interface{}
+	var parentEntry map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &parentEntry); err != nil {
 		t.Fatalf("Failed to parse JSON output: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestLoggerCloneIsolation(t *testing.T) {
 	buf.Reset()
 	child.Info("child message")
 
-	var childEntry map[string]interface{}
+	var childEntry map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &childEntry); err != nil {
 		t.Fatalf("Failed to parse JSON output: %v", err)
 	}
@@ -298,11 +298,11 @@ func TestLoggerAllLevels(t *testing.T) {
 		level:  LevelDebug,
 		format: FormatJSON,
 		output: &buf,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 
 	tests := []struct {
-		logFunc func(string, ...interface{})
+		logFunc func(string, ...any)
 		level   string
 	}{
 		{l.Debug, "debug"},
@@ -316,7 +316,7 @@ func TestLoggerAllLevels(t *testing.T) {
 			buf.Reset()
 			tt.logFunc("test message")
 
-			var entry map[string]interface{}
+			var entry map[string]any
 			if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
 				t.Fatalf("Failed to parse JSON output: %v", err)
 			}

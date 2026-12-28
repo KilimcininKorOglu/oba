@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,13 +85,13 @@ func ParseFormat(s string) Format {
 // Logger is the interface for structured logging.
 type Logger interface {
 	// Debug logs a debug message with optional key-value pairs.
-	Debug(msg string, keysAndValues ...interface{})
+	Debug(msg string, keysAndValues ...any)
 	// Info logs an info message with optional key-value pairs.
-	Info(msg string, keysAndValues ...interface{})
+	Info(msg string, keysAndValues ...any)
 	// Warn logs a warning message with optional key-value pairs.
-	Warn(msg string, keysAndValues ...interface{})
+	Warn(msg string, keysAndValues ...any)
 	// Error logs an error message with optional key-value pairs.
-	Error(msg string, keysAndValues ...interface{})
+	Error(msg string, keysAndValues ...any)
 	// WithRequestID returns a new logger with the given request ID.
 	WithRequestID(requestID string) Logger
 	// WithSource returns a new logger with the given source.
@@ -98,7 +99,7 @@ type Logger interface {
 	// WithUser returns a new logger with the given user DN.
 	WithUser(user string) Logger
 	// WithFields returns a new logger with the given fields.
-	WithFields(keysAndValues ...interface{}) Logger
+	WithFields(keysAndValues ...any) Logger
 	// SetLevel changes the log level at runtime.
 	SetLevel(level Level)
 	// SetFormat changes the log format at runtime.
@@ -122,7 +123,7 @@ type logger struct {
 	level     Level
 	format    Format
 	output    io.Writer
-	fields    map[string]interface{}
+	fields    map[string]any
 	mu        sync.Mutex
 	requestID string
 	source    string
@@ -159,7 +160,7 @@ func New(cfg Config) Logger {
 		level:  ParseLevel(cfg.Level),
 		format: ParseFormat(cfg.Format),
 		output: output,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 }
 
@@ -169,7 +170,7 @@ func NewDefault() Logger {
 		level:  LevelInfo,
 		format: FormatText,
 		output: os.Stdout,
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 }
 
@@ -179,22 +180,22 @@ func NewNop() Logger {
 }
 
 // Debug logs a debug message.
-func (l *logger) Debug(msg string, keysAndValues ...interface{}) {
+func (l *logger) Debug(msg string, keysAndValues ...any) {
 	l.log(LevelDebug, msg, keysAndValues...)
 }
 
 // Info logs an info message.
-func (l *logger) Info(msg string, keysAndValues ...interface{}) {
+func (l *logger) Info(msg string, keysAndValues ...any) {
 	l.log(LevelInfo, msg, keysAndValues...)
 }
 
 // Warn logs a warning message.
-func (l *logger) Warn(msg string, keysAndValues ...interface{}) {
+func (l *logger) Warn(msg string, keysAndValues ...any) {
 	l.log(LevelWarn, msg, keysAndValues...)
 }
 
 // Error logs an error message.
-func (l *logger) Error(msg string, keysAndValues ...interface{}) {
+func (l *logger) Error(msg string, keysAndValues ...any) {
 	l.log(LevelError, msg, keysAndValues...)
 }
 
@@ -269,7 +270,7 @@ func splitDN(dn string) []string {
 }
 
 // WithFields returns a new logger with the given fields.
-func (l *logger) WithFields(keysAndValues ...interface{}) Logger {
+func (l *logger) WithFields(keysAndValues ...any) Logger {
 	newLogger := l.clone()
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
@@ -351,10 +352,8 @@ func (l *logger) CloseStore() error {
 
 // clone creates a copy of the logger.
 func (l *logger) clone() *logger {
-	newFields := make(map[string]interface{}, len(l.fields))
-	for k, v := range l.fields {
-		newFields[k] = v
-	}
+	newFields := make(map[string]any, len(l.fields))
+	maps.Copy(newFields, l.fields)
 	return &logger{
 		level:     l.level,
 		format:    l.format,
@@ -368,7 +367,7 @@ func (l *logger) clone() *logger {
 }
 
 // log writes a log entry.
-func (l *logger) log(level Level, msg string, keysAndValues ...interface{}) {
+func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -444,16 +443,17 @@ func (l *logger) emit(entry map[string]any) {
 }
 
 // formatText formats a log entry as text.
-func (l *logger) formatText(entry map[string]interface{}) string {
+func (l *logger) formatText(entry map[string]any) string {
 	ts := entry["ts"]
 	level := entry["level"]
 	msg := entry["msg"]
 
-	result := fmt.Sprintf("%s [%s] %s", ts, level, msg)
+	var result strings.Builder
+	fmt.Fprintf(&result, "%s [%s] %s", ts, level, msg)
 
 	// Add request ID if present
 	if reqID, ok := entry["request_id"]; ok {
-		result += fmt.Sprintf(" request_id=%v", reqID)
+		fmt.Fprintf(&result, " request_id=%v", reqID)
 	}
 
 	// Add other fields
@@ -461,28 +461,28 @@ func (l *logger) formatText(entry map[string]interface{}) string {
 		if k == "ts" || k == "level" || k == "msg" || k == "request_id" {
 			continue
 		}
-		result += fmt.Sprintf(" %s=%v", k, v)
+		fmt.Fprintf(&result, " %s=%v", k, v)
 	}
 
-	return result
+	return result.String()
 }
 
 // nopLogger is a no-op logger that discards all output.
 type nopLogger struct{}
 
-func (n *nopLogger) Debug(_ string, _ ...interface{})   {}
-func (n *nopLogger) Info(_ string, _ ...interface{})    {}
-func (n *nopLogger) Warn(_ string, _ ...interface{})    {}
-func (n *nopLogger) Error(_ string, _ ...interface{})   {}
-func (n *nopLogger) WithRequestID(_ string) Logger      { return n }
-func (n *nopLogger) WithSource(_ string) Logger         { return n }
-func (n *nopLogger) WithUser(_ string) Logger           { return n }
-func (n *nopLogger) WithFields(_ ...interface{}) Logger { return n }
-func (n *nopLogger) SetLevel(_ Level)                   {}
-func (n *nopLogger) SetFormat(_ Format)                 {}
-func (n *nopLogger) SetOutput(_ io.Writer)              {}
-func (n *nopLogger) GetLevel() Level                    { return LevelInfo }
-func (n *nopLogger) GetFormat() Format                  { return FormatText }
-func (n *nopLogger) SetStore(_ *LogStore)               {}
-func (n *nopLogger) GetStore() *LogStore                { return nil }
-func (n *nopLogger) CloseStore() error                  { return nil }
+func (n *nopLogger) Debug(_ string, _ ...any)      {}
+func (n *nopLogger) Info(_ string, _ ...any)       {}
+func (n *nopLogger) Warn(_ string, _ ...any)       {}
+func (n *nopLogger) Error(_ string, _ ...any)      {}
+func (n *nopLogger) WithRequestID(_ string) Logger { return n }
+func (n *nopLogger) WithSource(_ string) Logger    { return n }
+func (n *nopLogger) WithUser(_ string) Logger      { return n }
+func (n *nopLogger) WithFields(_ ...any) Logger    { return n }
+func (n *nopLogger) SetLevel(_ Level)              {}
+func (n *nopLogger) SetFormat(_ Format)            {}
+func (n *nopLogger) SetOutput(_ io.Writer)         {}
+func (n *nopLogger) GetLevel() Level               { return LevelInfo }
+func (n *nopLogger) GetFormat() Format             { return FormatText }
+func (n *nopLogger) SetStore(_ *LogStore)          {}
+func (n *nopLogger) GetStore() *LogStore           { return nil }
+func (n *nopLogger) CloseStore() error             { return nil }

@@ -2,6 +2,7 @@
 package tx
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -102,10 +103,8 @@ func (tx *Transaction) AddToReadSet(pageID storage.PageID) {
 	defer tx.mu.Unlock()
 
 	// Check if already in read set
-	for _, p := range tx.ReadSet {
-		if p == pageID {
-			return
-		}
+	if slices.Contains(tx.ReadSet, pageID) {
+		return
 	}
 	tx.ReadSet = append(tx.ReadSet, pageID)
 }
@@ -116,10 +115,8 @@ func (tx *Transaction) AddToWriteSet(pageID storage.PageID) {
 	defer tx.mu.Unlock()
 
 	// Check if already in write set
-	for _, p := range tx.WriteSet {
-		if p == pageID {
-			return
-		}
+	if slices.Contains(tx.WriteSet, pageID) {
+		return
 	}
 	tx.WriteSet = append(tx.WriteSet, pageID)
 }

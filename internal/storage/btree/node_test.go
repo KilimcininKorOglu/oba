@@ -78,7 +78,7 @@ func TestBPlusNodeIsFull(t *testing.T) {
 	}
 
 	// Fill to capacity
-	for i := 0; i < BPlusLeafCapacity; i++ {
+	for i := range BPlusLeafCapacity {
 		leaf.Keys = append(leaf.Keys, []byte{byte(i)})
 		leaf.Values = append(leaf.Values, EntryRef{})
 	}
@@ -93,7 +93,7 @@ func TestBPlusNodeIsFull(t *testing.T) {
 	}
 
 	// Fill to capacity (BPlusOrder - 1 keys)
-	for i := 0; i < BPlusOrder-1; i++ {
+	for i := range BPlusOrder - 1 {
 		internal.Keys = append(internal.Keys, []byte{byte(i)})
 	}
 	if !internal.IsFull() {
@@ -468,7 +468,7 @@ func TestFitsInPage(t *testing.T) {
 	}
 
 	// Add many keys to exceed page size
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		largeKey := make([]byte, 100)
 		node.Keys = append(node.Keys, largeKey)
 		node.Values = append(node.Values, EntryRef{})
@@ -772,7 +772,7 @@ func TestSerializationFitsWithinPageSize(t *testing.T) {
 	node := NewLeafNode(storage.PageID(1))
 
 	// Add entries until we approach capacity
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		key := []byte("key-" + string(rune('a'+i%26)))
 		ref := EntryRef{PageID: storage.PageID(i), SlotID: uint16(i)}
 		node.Keys = append(node.Keys, key)

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -168,10 +169,7 @@ func (s *NodeState) loadPersistedState() error {
 	path := filepath.Join(s.dataDir, "last_applied.dat")
 	lastAppliedData, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
 	if err == nil && len(lastAppliedData) >= 8 {
-		s.lastApplied = binary.LittleEndian.Uint64(lastAppliedData)
-		if s.lastApplied > s.commitIndex {
-			s.lastApplied = s.commitIndex
-		}
+		s.lastApplied = min(binary.LittleEndian.Uint64(lastAppliedData), s.commitIndex)
 	} else {
 		s.lastApplied = s.commitIndex
 	}
@@ -490,8 +488,6 @@ func (s *NodeState) GetMatchIndexes() map[uint64]uint64 {
 	defer s.mu.RUnlock()
 
 	result := make(map[uint64]uint64, len(s.matchIndex))
-	for k, v := range s.matchIndex {
-		result[k] = v
-	}
+	maps.Copy(result, s.matchIndex)
 	return result
 }

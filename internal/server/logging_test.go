@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -17,29 +18,29 @@ import (
 type testLogger struct {
 	buf       *bytes.Buffer
 	requestID string
-	fields    map[string]interface{}
+	fields    map[string]any
 }
 
 func newTestLogger() *testLogger {
 	return &testLogger{
 		buf:    new(bytes.Buffer),
-		fields: make(map[string]interface{}),
+		fields: make(map[string]any),
 	}
 }
 
-func (l *testLogger) Debug(msg string, keysAndValues ...interface{}) {
+func (l *testLogger) Debug(msg string, keysAndValues ...any) {
 	l.log("debug", msg, keysAndValues...)
 }
 
-func (l *testLogger) Info(msg string, keysAndValues ...interface{}) {
+func (l *testLogger) Info(msg string, keysAndValues ...any) {
 	l.log("info", msg, keysAndValues...)
 }
 
-func (l *testLogger) Warn(msg string, keysAndValues ...interface{}) {
+func (l *testLogger) Warn(msg string, keysAndValues ...any) {
 	l.log("warn", msg, keysAndValues...)
 }
 
-func (l *testLogger) Error(msg string, keysAndValues ...interface{}) {
+func (l *testLogger) Error(msg string, keysAndValues ...any) {
 	l.log("error", msg, keysAndValues...)
 }
 
@@ -47,23 +48,19 @@ func (l *testLogger) WithRequestID(requestID string) logging.Logger {
 	newLogger := &testLogger{
 		buf:       l.buf,
 		requestID: requestID,
-		fields:    make(map[string]interface{}),
+		fields:    make(map[string]any),
 	}
-	for k, v := range l.fields {
-		newLogger.fields[k] = v
-	}
+	maps.Copy(newLogger.fields, l.fields)
 	return newLogger
 }
 
-func (l *testLogger) WithFields(keysAndValues ...interface{}) logging.Logger {
+func (l *testLogger) WithFields(keysAndValues ...any) logging.Logger {
 	newLogger := &testLogger{
 		buf:       l.buf,
 		requestID: l.requestID,
-		fields:    make(map[string]interface{}),
+		fields:    make(map[string]any),
 	}
-	for k, v := range l.fields {
-		newLogger.fields[k] = v
-	}
+	maps.Copy(newLogger.fields, l.fields)
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
 			newLogger.fields[key] = keysAndValues[i+1]
@@ -72,17 +69,15 @@ func (l *testLogger) WithFields(keysAndValues ...interface{}) logging.Logger {
 	return newLogger
 }
 
-func (l *testLogger) log(level, msg string, keysAndValues ...interface{}) {
-	entry := map[string]interface{}{
+func (l *testLogger) log(level, msg string, keysAndValues ...any) {
+	entry := map[string]any{
 		"level": level,
 		"msg":   msg,
 	}
 	if l.requestID != "" {
 		entry["request_id"] = l.requestID
 	}
-	for k, v := range l.fields {
-		entry[k] = v
-	}
+	maps.Copy(entry, l.fields)
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
 			entry[key] = keysAndValues[i+1]
@@ -235,7 +230,7 @@ func TestConnectionLoggingSearch(t *testing.T) {
 	handler := NewHandler()
 	handler.SetSearchHandler(func(conn *Connection, req *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
-			OperationResult: OperationResult{ResultCode: ldap.ResultSuccess},
+			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
 				{DN: "cn=test,dc=example,dc=com"},
 			},

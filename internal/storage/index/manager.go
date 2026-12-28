@@ -138,7 +138,7 @@ func (im *IndexManager) parseMetadataPage(page *storage.Page) error {
 	offset += 2
 
 	// Read each index metadata
-	for i := uint16(0); i < numIndexes; i++ {
+	for range numIndexes {
 		if offset+MetadataEntryHeaderSize > len(data) {
 			return ErrMetadataCorrupted
 		}
@@ -510,7 +510,7 @@ func generateSubstrings(value []byte) [][]byte {
 	minLen := 3 // Minimum substring length
 
 	// Generate all substrings of length >= minLen
-	for start := 0; start < len(value); start++ {
+	for start := range value {
 		for end := start + minLen; end <= len(value); end++ {
 			substr := make([]byte, end-start)
 			copy(substr, value[start:end])

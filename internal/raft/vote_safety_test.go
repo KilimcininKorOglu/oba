@@ -118,13 +118,11 @@ func TestConcurrentCandidatesGetOneVote(t *testing.T) {
 	var granted atomic.Int32
 	var wg sync.WaitGroup
 	for id := uint64(2); id < 40; id++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if requestVote(t, node, 5, id) {
 				granted.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
