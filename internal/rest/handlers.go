@@ -1,15 +1,15 @@
 package rest
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,7 +18,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
-	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/raft"
@@ -253,192 +252,139 @@ func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&h.requestCount, 1)
 	atomic.AddInt64(&h.searchCount, 1)
-	query := r.URL.Query()
 
-	baseDN := query.Get("baseDN")
-	if baseDN == "" {
-		writeError(w, http.StatusBadRequest, "missing_base_dn", "baseDN is required")
+	query := newQueryReader(r)
+	target := query.searchTarget()
+	offset := query.count("offset", 0)
+	limit := query.count("limit", 0)
+	timeLimit := query.count("timeLimit", 0)
+	attributes := query.list("attributes")
+	if query.failed(w) {
 		return
 	}
 
-	scopeStr := query.Get("scope")
-	scope := ldap.ScopeWholeSubtree
-	switch scopeStr {
-	case "base":
-		scope = ldap.ScopeBaseObject
-	case "one":
-		scope = ldap.ScopeSingleLevel
-	case "sub", "":
-		scope = ldap.ScopeWholeSubtree
-	default:
-		writeError(w, http.StatusBadRequest, "invalid_scope", "scope must be base, one, or sub")
+	entries, err := h.searchWithin(r.Context(), time.Duration(timeLimit)*time.Second, target)
+	if err != nil {
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
 		return
 	}
 
-	// Parse filter if provided
-	var searchFilter *filter.Filter
-	filterStr := query.Get("filter")
-	if filterStr != "" {
-		var err error
-		searchFilter, err = filter.Parse(filterStr)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_filter", "invalid filter syntax: "+err.Error())
-			return
-		}
+	start := min(offset, len(entries))
+	end := len(entries)
+	if limit > 0 {
+		end = min(start+limit, end)
+	}
+	result := make([]*Entry, 0, end-start)
+	for _, e := range entries[start:end] {
+		result = append(result, convertEntryWithAttrs(e, attributes))
 	}
 
-	offset := 0
-	if o := query.Get("offset"); o != "" {
-		offset, _ = strconv.Atoi(o)
-		if offset < 0 {
-			offset = 0
-		}
-	}
+	h.auditLog(r, "search", "baseDN", target.baseDN,
+		"scope", target.scopeName, "filter", target.filterText, "results", len(result))
 
-	limit := 0
-	if l := query.Get("limit"); l != "" {
-		limit, _ = strconv.Atoi(l)
-		if limit < 0 {
-			limit = 0
-		}
-	}
+	writeJSON(w, http.StatusOK, SearchResponse{
+		Entries:    result,
+		TotalCount: len(entries),
+		Offset:     offset,
+		Limit:      limit,
+		HasMore:    end < len(entries),
+	})
+}
 
-	var requestedAttrs []string
-	if attrs := query.Get("attributes"); attrs != "" {
-		requestedAttrs = strings.Split(attrs, ",")
-		for i := range requestedAttrs {
-			requestedAttrs[i] = strings.TrimSpace(requestedAttrs[i])
-		}
-	}
+var errSearchTimeLimit = errors.New("search time limit exceeded")
 
-	timeLimit := 0
-	if tl := query.Get("timeLimit"); tl != "" {
-		timeLimit, _ = strconv.Atoi(tl)
-	}
-
-	ctx := r.Context()
-	if timeLimit > 0 {
+// searchWithin runs the search and stops the wait when the client leaves or the
+// time limit ends. Zero means no limit.
+func (h *Handlers) searchWithin(ctx context.Context, limit time.Duration, target searchTarget) ([]*backend.Entry, error) {
+	if limit > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeLimit)*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
 
-	searchDone := make(chan struct{})
-	var entries []*backend.Entry
-	var searchErr error
-
+	type outcome struct {
+		entries []*backend.Entry
+		err     error
+	}
+	done := make(chan outcome, 1)
 	go func() {
-		entries, searchErr = h.backend.Search(baseDN, int(scope), searchFilter)
-		close(searchDone)
+		entries, err := h.search(target)
+		done <- outcome{entries, err}
 	}()
 
 	select {
 	case <-ctx.Done():
-		writeError(w, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded")
-		return
-	case <-searchDone:
-		if searchErr != nil {
-			status, code, msg := mapBackendError(searchErr)
-			writeError(w, status, code, msg)
-			return
+		return nil, errSearchTimeLimit
+	case result := <-done:
+		return result.entries, result.err
+	}
+}
+
+func (h *Handlers) search(target searchTarget) ([]*backend.Entry, error) {
+	entries, err := h.backend.Search(target.baseDN, int(target.scope), target.filter)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 && target.scope == ldap.ScopeSingleLevel && target.filter == nil {
+		return h.childrenFromSubtree(target.baseDN)
+	}
+	return entries, nil
+}
+
+// childrenFromSubtree finds the children of a base entry that is not stored, so
+// that a listing shows them. When the children are not stored either, it
+// returns a container for each one that has stored descendants.
+func (h *Handlers) childrenFromSubtree(baseDN string) ([]*backend.Entry, error) {
+	subtree, err := h.backend.Search(baseDN, int(ldap.ScopeWholeSubtree), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var children []*backend.Entry
+	containers := make(map[string]*backend.Entry)
+	for _, entry := range subtree {
+		dn, err := childAbove(entry.DN, baseDN)
+		if err != nil {
+			return nil, err
+		}
+		if dn == entry.DN {
+			children = append(children, entry)
+		} else if dn != "" && containers[dn] == nil {
+			containers[dn] = newContainer(dn)
 		}
 	}
+	if len(children) > 0 {
+		return children, nil
+	}
+	return slices.SortedFunc(maps.Values(containers), func(a, b *backend.Entry) int {
+		return strings.Compare(a.DN, b.DN)
+	}), nil
+}
 
-	// Fallback path for one-level queries without filter:
-	// if radix base node is missing but descendants exist, derive direct children
-	// from subtree results so UI listing does not appear empty.
-	if scope == ldap.ScopeSingleLevel && searchFilter == nil && len(entries) == 0 {
-		subtreeFilter := filter.NewPresentFilter("objectClass")
-		subtreeEntries, err := h.backend.Search(baseDN, int(ldap.ScopeWholeSubtree), subtreeFilter)
-		if err == nil {
-			directChildren := make([]*backend.Entry, 0, len(subtreeEntries))
-			for _, entry := range subtreeEntries {
-				ok, relErr := radix.IsDirectChildOf(entry.DN, baseDN)
-				if relErr == nil && ok {
-					directChildren = append(directChildren, entry)
-				}
-			}
-			if len(directChildren) > 0 {
-				entries = directChildren
-			} else {
-				// If direct children are missing from index, synthesize one-level containers
-				// (for example ou=users/ou=groups) from deeper descendants.
-				synth := make(map[string]*backend.Entry)
-				for _, entry := range subtreeEntries {
-					parentDN, pErr := radix.GetParentDN(entry.DN)
-					for pErr == nil && parentDN != "" {
-						isDirect, relErr := radix.IsDirectChildOf(parentDN, baseDN)
-						if relErr != nil {
-							break
-						}
-						if isDirect {
-							if _, exists := synth[parentDN]; !exists {
-								e := backend.NewEntry(parentDN)
-								e.SetAttribute("objectClass", "top", "organizationalUnit")
-								if rdn, rErr := radix.GetRDN(parentDN); rErr == nil {
-									parts := strings.SplitN(rdn, "=", 2)
-									if len(parts) == 2 {
-										e.SetAttribute(parts[0], parts[1])
-									}
-								}
-								synth[parentDN] = e
-							}
-							break
-						}
-						parentDN, pErr = radix.GetParentDN(parentDN)
-					}
-				}
-				if len(synth) > 0 {
-					entries = make([]*backend.Entry, 0, len(synth))
-					for _, e := range synth {
-						entries = append(entries, e)
-					}
-					sort.Slice(entries, func(i, j int) bool {
-						return entries[i].DN < entries[j].DN
-					})
-				}
-			}
+// childAbove returns the direct child of the base that holds the entry, or the
+// entry itself when it is a direct child. The base itself gives "".
+func childAbove(dn, baseDN string) (string, error) {
+	for dn != "" {
+		direct, err := radix.IsDirectChildOf(dn, baseDN)
+		if err != nil || direct {
+			return dn, err
+		}
+		if dn, err = radix.GetParentDN(dn); err != nil {
+			return "", err
 		}
 	}
+	return "", nil
+}
 
-	totalCount := len(entries)
-
-	hasMore := false
-	if offset > 0 {
-		if offset >= len(entries) {
-			entries = nil
-		} else {
-			entries = entries[offset:]
-		}
+func newContainer(dn string) *backend.Entry {
+	entry := backend.NewEntry(dn)
+	entry.SetAttribute("objectClass", "top", "organizationalUnit")
+	rdn, _, _ := strings.Cut(dn, ",")
+	if attribute, value, found := strings.Cut(rdn, "="); found {
+		entry.SetAttribute(attribute, value)
 	}
-	if limit > 0 && len(entries) > limit {
-		entries = entries[:limit]
-		hasMore = true
-	}
-
-	result := make([]*Entry, len(entries))
-	for i, e := range entries {
-		result[i] = convertEntryWithAttrs(e, requestedAttrs)
-	}
-
-	// Log with meaningful filter value
-	logFilter := filterStr
-	if logFilter == "" {
-		logFilter = "*"
-	}
-	logScope := scopeStr
-	if logScope == "" {
-		logScope = "sub"
-	}
-	h.auditLog(r, "search", "baseDN", baseDN, "scope", logScope, "filter", logFilter, "results", len(result))
-
-	writeJSON(w, http.StatusOK, SearchResponse{
-		Entries:    result,
-		TotalCount: totalCount,
-		Offset:     offset,
-		Limit:      limit,
-		HasMore:    hasMore,
-	})
+	return entry
 }
 
 // HandleAddEntry handles POST /api/v1/entries
@@ -968,33 +914,11 @@ func (h *Handlers) runBulkOperation(op BulkOperation, bindDN string) error {
 // HandleStreamSearch handles GET /api/v1/search/stream
 func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&h.requestCount, 1)
-	query := r.URL.Query()
 
-	baseDN := query.Get("baseDN")
-	if baseDN == "" {
-		writeError(w, http.StatusBadRequest, "missing_base_dn", "baseDN is required")
+	query := newQueryReader(r)
+	target := query.searchTarget()
+	if query.failed(w) {
 		return
-	}
-
-	scopeStr := query.Get("scope")
-	scope := ldap.ScopeWholeSubtree
-	switch scopeStr {
-	case "base":
-		scope = ldap.ScopeBaseObject
-	case "one":
-		scope = ldap.ScopeSingleLevel
-	}
-
-	// Parse filter if provided
-	var searchFilter *filter.Filter
-	filterStr := query.Get("filter")
-	if filterStr != "" {
-		var err error
-		searchFilter, err = filter.Parse(filterStr)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_filter", "invalid filter syntax: "+err.Error())
-			return
-		}
 	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -1002,21 +926,19 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 
-	count, err := h.streamEntries(w, baseDN, scope, searchFilter)
+	count, err := h.streamEntries(w, target)
 	if err != nil {
-		h.auditLog(r, "stream search failed", "baseDN", baseDN, "error", err.Error())
+		h.auditLog(r, "stream search failed", "baseDN", target.baseDN, "error", err.Error())
 		return
 	}
-
-	// Log with meaningful values
-	h.auditLog(r, "stream search", "baseDN", baseDN,
-		"scope", cmp.Or(scopeStr, "sub"), "filter", cmp.Or(filterStr, "*"), "results", count)
+	h.auditLog(r, "stream search", "baseDN", target.baseDN,
+		"scope", target.scopeName, "filter", target.filterText, "results", count)
 }
 
 // streamEntries writes each search result as one JSON line and then a line with
 // the count. The status is already sent, so a search error is a line too. A
 // stream without a last line is cut off.
-func (h *Handlers) streamEntries(w http.ResponseWriter, baseDN string, scope ldap.SearchScope, f *filter.Filter) (int, error) {
+func (h *Handlers) streamEntries(w http.ResponseWriter, target searchTarget) (int, error) {
 	encoder := json.NewEncoder(w)
 	controller := http.NewResponseController(w)
 	send := func(line any) error {
@@ -1026,7 +948,7 @@ func (h *Handlers) streamEntries(w http.ResponseWriter, baseDN string, scope lda
 		return controller.Flush()
 	}
 
-	entries, err := h.backend.Search(baseDN, int(scope), f)
+	entries, err := h.backend.Search(target.baseDN, int(target.scope), target.filter)
 	if err != nil {
 		return 0, errors.Join(err, send(map[string]string{"error": err.Error()}))
 	}

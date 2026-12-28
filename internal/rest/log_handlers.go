@@ -1,9 +1,9 @@
 package rest
 
 import (
+	"crypto/hmac"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/logging"
@@ -51,43 +51,14 @@ func (h *Handlers) HandleGetLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts := logging.QueryOptions{
-		Level:     r.URL.Query().Get("level"),
-		Source:    r.URL.Query().Get("source"),
-		User:      r.URL.Query().Get("user"),
-		RequestID: r.URL.Query().Get("request_id"),
-		Search:    r.URL.Query().Get("search"),
-	}
-
-	// Include archived logs if requested
-	if includeArchive := r.URL.Query().Get("include_archive"); includeArchive == "true" || includeArchive == "1" {
-		opts.IncludeArchive = true
-	}
-
-	if startTime := r.URL.Query().Get("start_time"); startTime != "" {
-		if t, err := time.Parse(time.RFC3339, startTime); err == nil {
-			opts.StartTime = t
-		}
-	}
-
-	if endTime := r.URL.Query().Get("end_time"); endTime != "" {
-		if t, err := time.Parse(time.RFC3339, endTime); err == nil {
-			opts.EndTime = t
-		}
-	}
-
-	if offset := r.URL.Query().Get("offset"); offset != "" {
-		if n, err := strconv.Atoi(offset); err == nil {
-			opts.Offset = n
-		}
-	}
-
-	if limit := r.URL.Query().Get("limit"); limit != "" {
-		if n, err := strconv.Atoi(limit); err == nil {
-			opts.Limit = n
-		}
-	} else {
-		opts.Limit = 100
+	query := newQueryReader(r)
+	opts := query.logOptions()
+	opts.Offset = query.count("offset", 0)
+	opts.Limit = query.count("limit", 100)
+	includeArchive := query.values.Get("include_archive")
+	opts.IncludeArchive = includeArchive == "true" || includeArchive == "1"
+	if query.failed(w) {
+		return
 	}
 
 	entries, total, err := store.Query(opts)
@@ -159,6 +130,12 @@ func (h *Handlers) HandleClearLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logs cleared"})
 }
 
+// exportContentTypes holds the export formats other than JSON, the default.
+var exportContentTypes = map[string]string{
+	"csv":   "text/csv",
+	"jsonl": "application/x-ndjson",
+}
+
 // HandleExportLogs handles GET /api/v1/logs/export
 func (h *Handlers) HandleExportLogs(w http.ResponseWriter, r *http.Request) {
 	store := h.getLogStore()
@@ -167,47 +144,22 @@ func (h *Handlers) HandleExportLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	format := r.URL.Query().Get("format")
-	switch format {
-	case "csv", "jsonl":
-	default:
-		format = "json"
+	query := newQueryReader(r)
+	opts := query.logOptions()
+	if query.failed(w) {
+		return
 	}
 
-	opts := logging.QueryOptions{
-		Level:     r.URL.Query().Get("level"),
-		Source:    r.URL.Query().Get("source"),
-		User:      r.URL.Query().Get("user"),
-		RequestID: r.URL.Query().Get("request_id"),
-		Search:    r.URL.Query().Get("search"),
-	}
-
-	if startTime := r.URL.Query().Get("start_time"); startTime != "" {
-		if t, err := time.Parse(time.RFC3339, startTime); err == nil {
-			opts.StartTime = t
-		}
-	}
-
-	if endTime := r.URL.Query().Get("end_time"); endTime != "" {
-		if t, err := time.Parse(time.RFC3339, endTime); err == nil {
-			opts.EndTime = t
-		}
+	format := query.values.Get("format")
+	contentType, known := exportContentTypes[format]
+	if !known {
+		format, contentType = "json", "application/json"
 	}
 
 	data, err := store.Export(format, opts)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "export_failed", err.Error())
 		return
-	}
-
-	var contentType string
-	switch format {
-	case "csv":
-		contentType = "text/csv"
-	case "jsonl":
-		contentType = "application/x-ndjson"
-	default:
-		contentType = "application/json"
 	}
 
 	h.auditLog(r, "logs exported", "format", format)
@@ -359,7 +311,7 @@ func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
 	// Validate shared secret for internal cluster communication
 	if h.internalSecret != "" {
 		secret := r.Header.Get("X-Internal-Secret")
-		if secret != h.internalSecret {
+		if !hmac.Equal([]byte(secret), []byte(h.internalSecret)) { // Takes the same time for every wrong secret
 			writeError(w, http.StatusForbidden, "forbidden", "invalid or missing internal secret")
 			return
 		}
@@ -382,39 +334,40 @@ func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write log via logger (which will go through Raft)
 	if h.logger != nil {
-		logger := h.logger
-		if req.Source != "" {
-			logger = logger.WithSource(req.Source)
-		}
-		if req.User != "" {
-			logger = logger.WithUser(req.User)
-		}
-		if req.RequestID != "" {
-			logger = logger.WithRequestID(req.RequestID)
-		}
-
-		// Convert fields to key-value pairs
-		var keyvals []interface{}
-		for k, v := range req.Fields {
-			keyvals = append(keyvals, k, v)
-		}
-
-		// Log based on level
-		switch req.Level {
-		case "debug":
-			logger.Debug(req.Message, keyvals...)
-		case "warn", "warning":
-			logger.Warn(req.Message, keyvals...)
-		case "error":
-			logger.Error(req.Message, keyvals...)
-		default:
-			logger.Info(req.Message, keyvals...)
-		}
+		req.writeTo(h.logger)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success": true,
 	})
+}
+
+// writeTo logs the entry. The logger of the leader sends it through Raft.
+func (req *InternalLogRequest) writeTo(logger logging.Logger) {
+	if req.Source != "" {
+		logger = logger.WithSource(req.Source)
+	}
+	if req.User != "" {
+		logger = logger.WithUser(req.User)
+	}
+	if req.RequestID != "" {
+		logger = logger.WithRequestID(req.RequestID)
+	}
+
+	keyvals := make([]any, 0, 2*len(req.Fields))
+	for k, v := range req.Fields {
+		keyvals = append(keyvals, k, v)
+	}
+
+	write := logger.Info
+	switch req.Level {
+	case "debug":
+		write = logger.Debug
+	case "warn", "warning":
+		write = logger.Warn
+	case "error":
+		write = logger.Error
+	}
+	write(req.Message, keyvals...)
 }

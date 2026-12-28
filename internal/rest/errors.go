@@ -19,6 +19,7 @@ var backendErrors = []struct {
 	code    string
 	message string
 }{
+	{errSearchTimeLimit, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
 	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
 	{raft.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},

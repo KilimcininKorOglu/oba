@@ -1945,8 +1945,8 @@ GET /api/v1/logs
 | `level`           | string | -       | Filter by log level: debug, info, warn, error |
 | `source`          | string | -       | Filter by source: ldap, rest                  |
 | `user`            | string | -       | Filter by username                            |
-| `from`            | string | -       | Start time (RFC3339 format)                   |
-| `to`              | string | -       | End time (RFC3339 format)                     |
+| `start_time`      | string | -       | Start time (RFC3339 format)                   |
+| `end_time`        | string | -       | End time (RFC3339 format)                     |
 | `search`          | string | -       | Search in message and fields                  |
 | `include_archive` | bool   | false   | Include archived logs in search               |
 | `limit`           | int    | 100     | Maximum entries to return                     |
@@ -1993,7 +1993,7 @@ curl "http://localhost:8080/api/v1/logs?source=ldap" \
   -H "Authorization: Bearer $TOKEN"
 
 # Filter by time range
-curl "http://localhost:8080/api/v1/logs?from=2026-02-21T00:00:00Z&to=2026-02-21T23:59:59Z" \
+curl "http://localhost:8080/api/v1/logs?start_time=2026-02-21T00:00:00Z&end_time=2026-02-21T23:59:59Z" \
   -H "Authorization: Bearer $TOKEN"
 
 # Filter by user
@@ -2013,16 +2013,16 @@ GET /api/v1/logs/export
 
 Same as Query Logs, plus:
 
-| Parameter | Type   | Default | Description                      |
-|-----------|--------|---------|----------------------------------|
-| `format`  | string | "json"  | Export format: json, csv, ndjson |
+| Parameter | Type   | Default | Description                     |
+|-----------|--------|---------|---------------------------------|
+| `format`  | string | "json"  | Export format: json, csv, jsonl |
 
 #### Response
 
 Returns logs in the requested format with appropriate Content-Type header:
 - `json`: `application/json`
 - `csv`: `text/csv`
-- `ndjson`: `application/x-ndjson`
+- `jsonl`: `application/x-ndjson`
 
 #### Examples
 
@@ -2037,10 +2037,10 @@ curl "http://localhost:8080/api/v1/logs/export?format=csv" \
   -H "Authorization: Bearer $TOKEN" \
   -o logs.csv
 
-# Export as NDJSON (streaming)
-curl "http://localhost:8080/api/v1/logs/export?format=ndjson&level=error" \
+# Export as JSON lines
+curl "http://localhost:8080/api/v1/logs/export?format=jsonl&level=error" \
   -H "Authorization: Bearer $TOKEN" \
-  -o errors.ndjson
+  -o errors.jsonl
 ```
 
 #### Log Entry Fields
@@ -2245,6 +2245,8 @@ All errors are returned as JSON with consistent structure.
 | `missing_base_dn`         | 400         | baseDN query parameter is required       |
 | `invalid_dn`              | 400         | Invalid DN syntax or encoding            |
 | `invalid_scope`           | 400         | Invalid search scope                     |
+| `invalid_filter`          | 400         | Invalid search filter syntax             |
+| `invalid_parameter`       | 400         | Query parameter has a wrong format       |
 | `invalid_operation`       | 400         | Invalid modify operation                 |
 | `missing_new_rdn`         | 400         | newRDN is required for modifyDN          |
 | `empty_operations`        | 400         | Bulk request has no operations           |
