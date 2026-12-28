@@ -4,6 +4,7 @@ package btree
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
@@ -87,6 +88,10 @@ func (n *BPlusNode) Serialize(buf []byte) (int, error) {
 	if len(buf) < requiredSize {
 		return 0, ErrBufferTooSmall
 	}
+	// This also proves that every length and count below fits 16 bits.
+	if requiredSize > math.MaxUint16 {
+		return 0, ErrNodeTooLarge
+	}
 
 	// Validate keys
 	for _, key := range n.Keys {
@@ -115,7 +120,7 @@ func (n *BPlusNode) Serialize(buf []byte) (int, error) {
 	}
 	offset++
 
-	binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(n.Keys)))
+	binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(n.Keys))) // #nosec G115 -- requiredSize is checked
 	offset += 2
 
 	binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(n.Next))
@@ -131,7 +136,7 @@ func (n *BPlusNode) Serialize(buf []byte) (int, error) {
 
 	// Write keys (length-prefixed)
 	for _, key := range n.Keys {
-		binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(key)))
+		binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(key))) // #nosec G115 -- requiredSize is checked
 		offset += 2
 		copy(buf[offset:], key)
 		offset += len(key)
@@ -146,7 +151,7 @@ func (n *BPlusNode) Serialize(buf []byte) (int, error) {
 			offset += 2
 			// Write DN (length-prefixed)
 			dnBytes := []byte(ref.DN)
-			binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(dnBytes)))
+			binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(len(dnBytes))) // #nosec G115 -- requiredSize is checked
 			offset += 2
 			copy(buf[offset:], dnBytes)
 			offset += len(dnBytes)
@@ -284,7 +289,7 @@ func (n *BPlusNode) SerializeToPage(page *storage.Page) error {
 
 	// Update page header
 	page.Header.PageType = storage.PageTypeAttrIndex
-	page.Header.ItemCount = uint16(len(n.Keys))
+	page.Header.ItemCount = uint16(len(n.Keys)) // #nosec G115 -- the node fits one page
 
 	if n.IsLeaf {
 		page.Header.SetLeaf()
@@ -292,7 +297,7 @@ func (n *BPlusNode) SerializeToPage(page *storage.Page) error {
 		page.Header.Flags &^= storage.PageFlagLeaf
 	}
 
-	page.Header.FreeSpace = uint16(storage.PageSize - storage.PageHeaderSize - n.SerializedSize())
+	page.Header.FreeSpace = uint16(storage.PageSize - storage.PageHeaderSize - n.SerializedSize()) // #nosec G115 -- the node fits one page
 	page.Header.SetDirty()
 
 	return nil
@@ -323,72 +328,6 @@ func (n *BPlusNode) CreatePage() (*storage.Page, error) {
 		return nil, err
 	}
 	return page, nil
-}
-
-// EncodeKey encodes a variable-length key with a length prefix.
-// Returns the encoded key as a byte slice.
-func EncodeKey(key []byte) ([]byte, error) {
-	if len(key) > MaxKeySize {
-		return nil, ErrKeyTooLarge
-	}
-
-	encoded := make([]byte, KeyLengthSize+len(key))
-	binary.LittleEndian.PutUint16(encoded[0:2], uint16(len(key)))
-	copy(encoded[2:], key)
-
-	return encoded, nil
-}
-
-// DecodeKey decodes a length-prefixed key from a byte slice.
-// Returns the key and the number of bytes consumed.
-func DecodeKey(buf []byte) ([]byte, int, error) {
-	if len(buf) < KeyLengthSize {
-		return nil, 0, ErrBufferTooSmall
-	}
-
-	keyLen := int(binary.LittleEndian.Uint16(buf[0:2]))
-	if keyLen > MaxKeySize {
-		return nil, 0, ErrKeyTooLarge
-	}
-
-	totalLen := KeyLengthSize + keyLen
-	if len(buf) < totalLen {
-		return nil, 0, ErrBufferTooSmall
-	}
-
-	key := make([]byte, keyLen)
-	copy(key, buf[KeyLengthSize:totalLen])
-
-	return key, totalLen, nil
-}
-
-// EncodeEntryRef encodes an EntryRef to a byte slice.
-func EncodeEntryRef(ref EntryRef) []byte {
-	dnBytes := []byte(ref.DN)
-	buf := make([]byte, EntryRefBaseSize+len(dnBytes))
-	binary.LittleEndian.PutUint64(buf[0:8], uint64(ref.PageID))
-	binary.LittleEndian.PutUint16(buf[8:10], ref.SlotID)
-	binary.LittleEndian.PutUint16(buf[10:12], uint16(len(dnBytes)))
-	copy(buf[12:], dnBytes)
-	return buf
-}
-
-// DecodeEntryRef decodes an EntryRef from a byte slice.
-func DecodeEntryRef(buf []byte) (EntryRef, error) {
-	if len(buf) < EntryRefBaseSize {
-		return EntryRef{}, ErrBufferTooSmall
-	}
-
-	dnLen := int(binary.LittleEndian.Uint16(buf[10:12]))
-	if len(buf) < EntryRefBaseSize+dnLen {
-		return EntryRef{}, ErrBufferTooSmall
-	}
-
-	return EntryRef{
-		PageID: storage.PageID(binary.LittleEndian.Uint64(buf[0:8])),
-		SlotID: binary.LittleEndian.Uint16(buf[8:10]),
-		DN:     string(buf[12 : 12+dnLen]),
-	}, nil
 }
 
 // CalculateMaxKeysForSize calculates the maximum number of keys that can fit

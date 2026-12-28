@@ -113,7 +113,7 @@ func (s *NodeSerializer) SerializeNode(node *Node, parentIndex uint16) ([]byte, 
 	header := make([]byte, SerializedNodeHeaderSize)
 	// KeyOffset will be set by the caller
 	binary.LittleEndian.PutUint16(header[0:2], 0)                     // KeyOffset (placeholder)
-	binary.LittleEndian.PutUint16(header[2:4], uint16(len(node.Key))) // KeyLength
+	binary.LittleEndian.PutUint16(header[2:4], uint16(len(node.Key))) // #nosec G115 -- KeyLength, checked above
 	header[4] = uint8(childCount)                                     // ChildCount
 	flags := uint8(0)
 	if node.HasEntry {
@@ -237,14 +237,14 @@ func (s *NodeSerializer) SerializeNodes(nodes []*Node, pageID storage.PageID) ([
 
 	// Write page header
 	pageHeader := storage.NewPageHeader(pageID, storage.PageTypeDNIndex)
-	pageHeader.ItemCount = uint16(len(nodes))
+	pageHeader.ItemCount = uint16(len(nodes)) // #nosec G115 -- the nodes fit one page
 	pageHeader.FreeSpace = uint16(storage.PageSize - totalSize)
 	if err := pageHeader.Serialize(buf[:storage.PageHeaderSize]); err != nil {
 		return nil, err
 	}
 
 	// Write node count
-	binary.LittleEndian.PutUint16(buf[storage.PageHeaderSize:storage.PageHeaderSize+2], uint16(len(nodes)))
+	binary.LittleEndian.PutUint16(buf[storage.PageHeaderSize:storage.PageHeaderSize+2], uint16(len(nodes))) // #nosec G115 -- the nodes fit one page
 
 	// Calculate where variable data starts
 	headerStart := storage.PageHeaderSize + 2

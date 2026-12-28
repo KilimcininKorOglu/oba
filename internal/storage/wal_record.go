@@ -155,8 +155,8 @@ func (r *WALRecord) SerializeTo(buf []byte) error {
 	buf[16] = byte(r.Type)
 	binary.LittleEndian.PutUint64(buf[17:25], uint64(r.PageID))
 	binary.LittleEndian.PutUint16(buf[25:27], r.Offset)
-	binary.LittleEndian.PutUint32(buf[27:31], uint32(len(r.OldData)))
-	binary.LittleEndian.PutUint32(buf[31:35], uint32(len(r.NewData)))
+	binary.LittleEndian.PutUint32(buf[27:31], uint32(len(r.OldData))) // #nosec G115 -- at most MaxWALDataSize
+	binary.LittleEndian.PutUint32(buf[31:35], uint32(len(r.NewData))) // #nosec G115 -- at most MaxWALDataSize
 	binary.LittleEndian.PutUint64(buf[35:43], r.UndoNextLSN)
 
 	// Write data

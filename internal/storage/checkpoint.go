@@ -55,7 +55,7 @@ func (cd *CheckpointData) Serialize() []byte {
 	offset += 8
 
 	// Write active transaction count and IDs
-	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(cd.ActiveTxIDs)))
+	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(cd.ActiveTxIDs))) // #nosec G115 -- 2^32 open transactions do not fit in memory
 	offset += 4
 	for _, txID := range cd.ActiveTxIDs {
 		binary.LittleEndian.PutUint64(buf[offset:], txID)
@@ -63,7 +63,7 @@ func (cd *CheckpointData) Serialize() []byte {
 	}
 
 	// Write dirty page count and IDs
-	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(cd.DirtyPageIDs)))
+	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(cd.DirtyPageIDs))) // #nosec G115 -- at most maxFilePages
 	offset += 4
 	for _, pageID := range cd.DirtyPageIDs {
 		binary.LittleEndian.PutUint64(buf[offset:], uint64(pageID))
@@ -83,7 +83,7 @@ func (cd *CheckpointData) Deserialize(buf []byte) error {
 
 	// Read timestamp
 	timestamp := binary.LittleEndian.Uint64(buf[offset:])
-	cd.Timestamp = time.Unix(0, int64(timestamp))
+	cd.Timestamp = time.Unix(0, int64(timestamp)) // #nosec G115 -- the inverse of the conversion in Serialize
 	offset += 8
 
 	// Read LastLSN

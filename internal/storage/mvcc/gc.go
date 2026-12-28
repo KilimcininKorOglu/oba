@@ -371,9 +371,10 @@ func (gc *GarbageCollector) updateStats(versionsCollected, pagesFreed, entriesPr
 	defer gc.mu.Unlock()
 
 	gc.stats.TotalRuns++
-	gc.stats.TotalVersionsCollected += uint64(versionsCollected)
-	gc.stats.TotalPagesFreed += uint64(pagesFreed)
-	gc.stats.TotalEntriesProcessed += uint64(entriesProcessed)
+	// The counts of a run start at 0 and only grow.
+	gc.stats.TotalVersionsCollected += uint64(versionsCollected) // #nosec G115 -- not negative
+	gc.stats.TotalPagesFreed += uint64(pagesFreed)               // #nosec G115 -- not negative
+	gc.stats.TotalEntriesProcessed += uint64(entriesProcessed)   // #nosec G115 -- not negative
 	gc.stats.LastRunTime = time.Now()
 	gc.stats.LastRunDuration = duration
 	gc.stats.LastVersionsCollected = versionsCollected

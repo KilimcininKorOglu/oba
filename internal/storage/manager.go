@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 
@@ -18,7 +19,15 @@ const (
 	DefaultInitialPages = 16
 	DefaultGrowthFactor = 2
 	MinGrowthPages      = 8
+
+	// maxFilePages limits the pages of a file. With it, the byte size of a file
+	// with any valid page size fits an int64.
+	maxFilePages = 1 << 31
 )
+
+func validPageSize(size int) bool {
+	return size > 0 && size <= math.MaxInt32
+}
 
 // Errors for PageManager operations.
 var (
@@ -31,6 +40,7 @@ var (
 	ErrFileClosed       = errors.New("page manager is closed")
 	ErrFileExists       = errors.New("file already exists")
 	ErrFileCorrupted    = errors.New("file is corrupted")
+	ErrFileFull         = errors.New("file has the maximum number of pages")
 )
 
 // Options configures the PageManager.
@@ -74,6 +84,9 @@ func OpenPageManager(path string, opts Options) (*PageManager, error) {
 	}
 	if opts.InitialPages == 0 {
 		opts.InitialPages = DefaultInitialPages
+	}
+	if !validPageSize(opts.PageSize) {
+		return nil, ErrInvalidPageSize
 	}
 
 	pm := &PageManager{
@@ -138,6 +151,9 @@ func (pm *PageManager) loadExisting() error {
 
 	pm.totalPages = pm.header.TotalPages
 	pm.pageSize = int(pm.header.PageSize)
+	if !validPageSize(pm.pageSize) || pm.totalPages > maxFilePages {
+		return fmt.Errorf("%w: %d pages of %d bytes", ErrFileCorrupted, pm.totalPages, pm.pageSize)
+	}
 
 	// Load free list
 	if err := pm.loadFreeList(); err != nil {
@@ -181,7 +197,7 @@ func (pm *PageManager) initializeNew(initialPages int) error {
 
 	// Create header
 	pm.header = NewFileHeader()
-	pm.header.PageSize = uint32(pm.pageSize)
+	pm.header.PageSize = uint32(pm.pageSize) // #nosec G115 -- OpenPageManager checks the range
 	pm.header.TotalPages = uint64(initialPages)
 	pm.totalPages = uint64(initialPages)
 
@@ -270,7 +286,10 @@ func (pm *PageManager) saveFreeListLocked() error {
 
 	// Extend file for free list pages
 	newTotalPages := currentFilePages + uint64(numPagesNeeded)
-	fileSize := int64(newTotalPages) * int64(pm.pageSize)
+	if newTotalPages > maxFilePages {
+		return ErrFileFull
+	}
+	fileSize := pm.byteSize(newTotalPages)
 	if err := pm.file.Truncate(fileSize); err != nil {
 		return err
 	}
@@ -381,7 +400,10 @@ func (pm *PageManager) growFileLocked(numPages int) error {
 	}
 
 	newTotalPages := pm.totalPages + uint64(numPages)
-	fileSize := int64(newTotalPages) * int64(pm.pageSize)
+	if newTotalPages > maxFilePages {
+		return ErrFileFull
+	}
+	fileSize := pm.byteSize(newTotalPages)
 
 	if err := pm.file.Truncate(fileSize); err != nil {
 		return fmt.Errorf("failed to grow file: %w", err)
@@ -462,7 +484,7 @@ func (pm *PageManager) readPageInternal(id PageID) (*Page, error) {
 		return nil, ErrPageOutOfRange
 	}
 
-	offset := int64(id) * int64(pm.pageSize)
+	offset := pm.byteSize(uint64(id))
 	buf := make([]byte, pm.pageSize)
 
 	n, err := pm.file.ReadAt(buf, offset)
@@ -540,7 +562,7 @@ func (pm *PageManager) writePageInternal(page *Page) error {
 		return ErrPageOutOfRange
 	}
 
-	offset := int64(page.Header.PageID) * int64(pm.pageSize)
+	offset := pm.byteSize(uint64(page.Header.PageID))
 
 	buf, err := page.Serialize()
 	if err != nil {
@@ -657,6 +679,12 @@ func (pm *PageManager) Stats() Stats {
 		FreePages:     freeCount,
 		UsedPages:     pm.totalPages - freeCount - 1, // -1 for header
 		PageSize:      pm.pageSize,
-		FileSizeBytes: int64(pm.totalPages) * int64(pm.pageSize),
+		FileSizeBytes: pm.byteSize(pm.totalPages),
 	}
+}
+
+// byteSize returns the size of the given number of pages, which is also the
+// offset of the page after them.
+func (pm *PageManager) byteSize(pages uint64) int64 {
+	return int64(pages) * int64(pm.pageSize) // #nosec G115 -- a file has at most maxFilePages pages
 }
