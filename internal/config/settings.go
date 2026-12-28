@@ -11,6 +11,8 @@ import (
 type setting struct {
 	get func(c *Config) string
 	set func(c *Config, value string) error
+	// yaml returns the value in the form of the config file.
+	yaml func(c *Config) string
 	// nodeLocal keeps the value out of a Raft snapshot, because it names a file
 	// of one node.
 	nodeLocal bool
@@ -59,7 +61,8 @@ func nodeLocal(s setting) setting {
 
 func stringSetting(field func(*Config) *string) setting {
 	return setting{
-		get: func(c *Config) string { return *field(c) },
+		get:  func(c *Config) string { return *field(c) },
+		yaml: func(c *Config) string { return yamlString(*field(c)) },
 		set: func(c *Config, value string) error {
 			*field(c) = value
 			return nil
@@ -68,8 +71,10 @@ func stringSetting(field func(*Config) *string) setting {
 }
 
 func intSetting(field func(*Config) *int) setting {
+	get := func(c *Config) string { return strconv.Itoa(*field(c)) }
 	return setting{
-		get: func(c *Config) string { return strconv.Itoa(*field(c)) },
+		get:  get,
+		yaml: get,
 		set: func(c *Config, value string) error {
 			n, err := strconv.Atoi(value)
 			if err != nil {
@@ -82,8 +87,10 @@ func intSetting(field func(*Config) *int) setting {
 }
 
 func boolSetting(field func(*Config) *bool) setting {
+	get := func(c *Config) string { return strconv.FormatBool(*field(c)) }
 	return setting{
-		get: func(c *Config) string { return strconv.FormatBool(*field(c)) },
+		get:  get,
+		yaml: get,
 		set: func(c *Config, value string) error {
 			b, err := strconv.ParseBool(value)
 			if err != nil {
@@ -97,7 +104,8 @@ func boolSetting(field func(*Config) *bool) setting {
 
 func durationSetting(field func(*Config) *time.Duration) setting {
 	return setting{
-		get: func(c *Config) string { return field(c).String() },
+		get:  func(c *Config) string { return field(c).String() },
+		yaml: func(c *Config) string { return formatDuration(*field(c)) },
 		set: func(c *Config, value string) error {
 			if value == "" {
 				return ErrInvalidDuration
@@ -115,7 +123,8 @@ func durationSetting(field func(*Config) *time.Duration) setting {
 // listSetting stores a list as text with a comma between the items.
 func listSetting(field func(*Config) *[]string) setting {
 	return setting{
-		get: func(c *Config) string { return strings.Join(*field(c), ",") },
+		get:  func(c *Config) string { return strings.Join(*field(c), ",") },
+		yaml: func(c *Config) string { return yamlArray(*field(c)) },
 		set: func(c *Config, value string) error {
 			*field(c) = []string{}
 			if value != "" {
@@ -142,6 +151,23 @@ func (c *Config) withSettings(section string, data map[string]string) (*Config, 
 		}
 		if err := s.set(changed, value); err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", section, key, err)
+		}
+	}
+	return changed, nil
+}
+
+// withChanges returns a copy of c with the settings that differ between older
+// and newer set to the values of newer.
+func (c *Config) withChanges(older, newer *Config) (*Config, error) {
+	changed := copyConfig(c)
+	for section, settings := range sectionSettings {
+		for key, s := range settings {
+			if s.get(older) == s.get(newer) {
+				continue
+			}
+			if err := s.set(changed, s.get(newer)); err != nil {
+				return nil, fmt.Errorf("%s.%s: %w", section, key, err)
+			}
 		}
 	}
 	return changed, nil

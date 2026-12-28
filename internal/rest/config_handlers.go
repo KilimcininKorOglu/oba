@@ -2,6 +2,7 @@ package rest
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -89,7 +90,8 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Standalone mode - direct update
-	if err := h.configManager.UpdateSection(section, data); err != nil {
+	err := h.configManager.UpdateSection(section, data)
+	if err != nil && !errors.Is(err, config.ErrNotSaved) {
 		writeError(w, http.StatusBadRequest, "update_failed", err.Error())
 		return
 	}
@@ -98,11 +100,21 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 	updated, _ := h.configManager.GetSection(section)
 
 	h.auditLog(r, "config updated", "section", section)
-	writeJSON(w, http.StatusOK, map[string]any{
+	h.writeSaved(w, http.StatusOK, map[string]any{
 		"message": "config section updated",
 		"section": section,
 		"config":  updated,
-	})
+	}, err)
+}
+
+// writeSaved answers a change that is active. saveErr tells why the file does
+// not hold it.
+func (h *Handlers) writeSaved(w http.ResponseWriter, status int, answer map[string]any, saveErr error) {
+	answer["saved"] = saveErr == nil
+	if saveErr != nil {
+		answer["saveError"] = saveErr.Error()
+	}
+	writeJSON(w, status, answer)
 }
 
 // replicateConfigSection writes a valid config change to the Raft log.

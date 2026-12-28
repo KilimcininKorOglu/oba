@@ -107,7 +107,7 @@ func serve(opts *serveOptions) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
-	srv.setConfigFile(opts.configFile)
+	srv.setConfigFile(opts)
 
 	if err := srv.writePIDFile(); err != nil {
 		return errors.Join(err, srv.discard())
@@ -158,13 +158,14 @@ func (s *LDAPServer) shutdown() error {
 
 // setConfigFile connects the server to its config file, so the REST API and
 // the cluster can change the configuration. Without a file it only connects
-// the ACL manager.
-func (s *LDAPServer) setConfigFile(path string) {
+// the ACL manager. The overrides of opts stay valid when the file is read again.
+func (s *LDAPServer) setConfigFile(opts *serveOptions) {
 	sysLogger := s.logger.WithSource("system")
-	s.configFile = path
+	s.configFile = opts.configFile
 
-	if path != "" {
-		s.configManager = config.NewConfigManager(s.config, path)
+	if s.configFile != "" {
+		s.configManager = config.NewConfigManager(s.config, s.configFile)
+		s.configManager.SetLoader(opts.loadConfig)
 		s.configManager.SetOnUpdate(s.handleConfigReload)
 		if s.restServer != nil {
 			s.restServer.SetConfigManager(s.configManager)
@@ -191,7 +192,7 @@ func (s *LDAPServer) startConfigWatcher() (stop func()) {
 	sysLogger := s.logger.WithSource("system")
 	watcher, err := config.NewConfigWatcher(&config.WatcherConfig{
 		FilePath: s.configFile,
-		OnChange: s.handleConfigReload,
+		OnChange: s.configManager.ReloadEdits,
 		OnError: func(err error) {
 			s.logger.WithSource("config").Error("config reload failed", "error", err)
 		},

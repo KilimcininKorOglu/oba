@@ -185,10 +185,6 @@ class ObaAPI {
     return this.request('POST', '/config/reload');
   }
 
-  saveConfig() {
-    return this.request('POST', '/config/save');
-  }
-
   validateConfig(config) {
     return this.request('POST', '/config/validate', config);
   }

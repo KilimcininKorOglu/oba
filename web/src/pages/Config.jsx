@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { RefreshCw, Save, Edit, Check, X } from 'lucide-react';
+import { RefreshCw, Edit, Check, X } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useToast } from '../context/ToastContext';
+import { useChangeToast } from '../hooks/useChangeToast';
 
 const sections = ['server', 'logging', 'security', 'rest', 'storage'];
 
@@ -18,9 +19,9 @@ const hotReloadableFields = {
 
 export default function Config() {
   const { showToast } = useToast();
+  const showChange = useChangeToast();
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [activeSection, setActiveSection] = useState('server');
   const [editField, setEditField] = useState(null);
   const [editValue, setEditValue] = useState('');
@@ -48,18 +49,6 @@ export default function Config() {
       fetchConfig();
     } catch (err) {
       showToast(err.message, 'error');
-    }
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await api.saveConfig();
-      showToast('Config saved to file', 'success');
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -92,8 +81,8 @@ export default function Config() {
         }
       }
 
-      await api.updateConfigSection(section, { [field]: value });
-      showToast('Config updated', 'success');
+      const answer = await api.updateConfigSection(section, { [field]: value });
+      showChange('Config updated', answer);
       fetchConfig();
     } catch (err) {
       showToast(err.message, 'error');
@@ -188,10 +177,6 @@ export default function Config() {
             <button onClick={handleReload} className="flex items-center gap-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-sm">
               <RefreshCw className="w-4 h-4" />
               Reload
-            </button>
-            <button onClick={handleSave} disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">
-              {saving ? <LoadingSpinner size="sm" /> : <Save className="w-4 h-4" />}
-              Save
             </button>
           </div>
         }

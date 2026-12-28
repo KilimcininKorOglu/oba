@@ -246,7 +246,7 @@ vim /etc/oba/config.yaml
 
 # Check logs for reload confirmation
 tail -f /var/log/oba/oba.log | grep "config"
-# {"level":"info","msg":"config file changed, applying hot-reloadable settings"}
+# {"level":"info","msg":"config changed, applying hot-reloadable settings"}
 # {"level":"info","msg":"log level changed","old":"info","new":"debug"}
 # {"level":"info","msg":"config reload completed"}
 ```
@@ -283,11 +283,9 @@ curl -X PATCH http://localhost:8080/api/v1/config/security.ratelimit \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"enabled": true, "maxAttempts": 3}'
-
-# Save changes to file
-curl -X POST http://localhost:8080/api/v1/config/save \
-  -H "Authorization: Bearer $TOKEN"
 ```
+
+The server saves each change to the config file at once. The answer has `"saved": false` when it cannot, for example for a read-only file.
 
 #### Settings Requiring Restart
 

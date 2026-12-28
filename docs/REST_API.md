@@ -1873,9 +1873,12 @@ Response:
     "level": "debug",
     "format": "json",
     "output": "stdout"
-  }
+  },
+  "saved": true
 }
 ```
+
+The server saves the change to the config file at once and rewrites only the lines of the changed settings. When it cannot, `saved` is `false` and `saveError` gives the reason. The change is then active until the next restart.
 
 In cluster mode, the response includes replication status:
 

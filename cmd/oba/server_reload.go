@@ -91,9 +91,11 @@ func (s *LDAPServer) ReloadTLSCert(certFile, keyFile string) error {
 	return nil
 }
 
-// handleConfigReload handles config file changes and applies hot-reloadable settings.
+// handleConfigReload applies the settings that differ between two versions of the
+// config. The config manager keeps the current version; s.config stays the one
+// that the server started with.
 func (s *LDAPServer) handleConfigReload(oldCfg, newCfg *config.Config) {
-	s.logger.Info("config file changed, applying hot-reloadable settings")
+	s.logger.Info("config changed, applying hot-reloadable settings")
 
 	s.reloadLogging(oldCfg, newCfg)
 	s.reloadServerSettings(oldCfg, newCfg)
@@ -101,8 +103,6 @@ func (s *LDAPServer) handleConfigReload(oldCfg, newCfg *config.Config) {
 	s.reloadSecurity(oldCfg, newCfg)
 	s.reloadREST(oldCfg, newCfg)
 
-	// Update stored config
-	s.config = newCfg
 	s.logger.Info("config reload completed")
 }
 

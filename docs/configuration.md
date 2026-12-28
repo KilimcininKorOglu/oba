@@ -500,6 +500,7 @@ When a config file is specified, Oba automatically watches for changes:
 - Poll interval: 100ms
 - Debounce: 200ms (waits for file write to complete)
 - Validation: New config is validated before applying
+- Precedence: Command line flags and environment variables stay stronger than the file after a reload
 
 ```bash
 # Start server with config file (enables file watcher)
@@ -509,7 +510,7 @@ oba serve --config /etc/oba/config.yaml
 Log output when config changes:
 
 ```
-{"level":"info","msg":"config file changed, applying hot-reloadable settings"}
+{"level":"info","msg":"config changed, applying hot-reloadable settings"}
 {"level":"info","msg":"log level changed","old":"info","new":"debug"}
 {"level":"info","msg":"max connections changed","old":1000,"new":5000}
 {"level":"info","msg":"config reload completed"}
@@ -535,11 +536,11 @@ curl -X PATCH http://localhost:8080/api/v1/config/security.ratelimit \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"enabled": true, "maxAttempts": 3, "lockoutDuration": "10m"}'
-
-# Save changes to file
-curl -X POST http://localhost:8080/api/v1/config/save \
-  -H "Authorization: Bearer $TOKEN"
 ```
+
+The server saves each change to the config file at once, so the file and the running server hold the same values. It rewrites only the lines of the changed settings. Comments and `${VAR}` references stay.
+
+The answer has `"saved": false` and a `saveError` when the server cannot write the file. The change is then active until the next restart.
 
 See [REST API Documentation](REST_API.md#config-management) for all config endpoints.
 
@@ -564,6 +565,8 @@ Response includes replication status:
   "section": "logging"
 }
 ```
+
+A replicated change is stored in the Raft log and not in the config files. Each node applies it again at start.
 
 Note: File-based operations (reload, save) only affect the local node. For cluster-wide changes, use the REST API on the leader node.
 

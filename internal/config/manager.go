@@ -2,7 +2,9 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,21 +12,51 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
-// ConfigManager manages runtime configuration with hot reload support.
+// ConfigManager owns the configuration of a running server. The config file, the
+// REST API and Raft change it only through this type.
 type ConfigManager struct {
-	config     *Config
 	configFile string
-	mu         sync.RWMutex
-	onUpdate   func(old, new *Config)
+	load       func() (*Config, error)
 	version    atomic.Uint64 // Config version for Raft sync
+
+	mu       sync.RWMutex // guards config and onUpdate
+	config   *Config
+	onUpdate func(old, new *Config)
+
+	fileMu     sync.Mutex // guards the config file and fileConfig
+	fileConfig *Config    // the last content of the file, to find an edit
+
+	applyMu sync.Mutex // guards applied and the order of the callbacks
+	applied *Config    // the config that the callback got last
 }
 
-// NewConfigManager creates a new config manager.
+// NewConfigManager creates a config manager for cfg, which comes from configFile.
 func NewConfigManager(cfg *Config, configFile string) *ConfigManager {
 	return &ConfigManager{
-		config:     cfg,
 		configFile: configFile,
+		config:     cfg,
+		fileConfig: cfg,
+		applied:    cfg,
+		load:       func() (*Config, error) { return loadValidConfig(configFile) },
 	}
+}
+
+func loadValidConfig(path string) (*Config, error) {
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	if errs := ValidateConfig(cfg); len(errs) > 0 {
+		return nil, fmt.Errorf("validation failed: %w", errors.Join(errs...))
+	}
+	return cfg, nil
+}
+
+// SetLoader sets the function that loads the config file. A server whose flags
+// and environment variables override the file needs its own one. Call it before
+// the first reload.
+func (m *ConfigManager) SetLoader(load func() (*Config, error)) {
+	m.load = load
 }
 
 // SetOnUpdate sets the callback for config updates.
@@ -233,22 +265,79 @@ func storageJSON(c *StorageConfig) StorageConfigJSON {
 	}
 }
 
-// UpdateSection updates a config section with hot-reload support. It changes
-// nothing when one of the values is invalid.
+// UpdateSection changes a config section of the running server and saves the
+// change to the config file. It changes nothing when one of the values is
+// invalid. With ErrNotSaved the change is active but not in the file.
 func (m *ConfigManager) UpdateSection(section string, data map[string]any) error {
 	values, err := ToStringMap(data)
 	if err != nil {
 		return err
 	}
 
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+
+	fileErr := m.takeEdits() // The save must not hide an edit from the watcher.
+	if err := m.activate(section, values); err != nil {
+		return err
+	}
+	m.applyUpdates()
+	if fileErr == nil && m.configFile != "" {
+		fileErr = m.saveSection(section, values)
+	}
+	return notSaved(fileErr)
+}
+
+// takeEdits makes the edits of the config file current that the watcher has not
+// seen yet. The caller holds fileMu.
+func (m *ConfigManager) takeEdits() error {
+	if m.configFile == "" {
+		return nil
+	}
+	loaded, err := m.load()
+	if err != nil {
+		return err
+	}
+	if err := m.activateFile(loaded, lastFile); err != nil {
+		return err
+	}
+	m.fileConfig = loaded
+	return nil
+}
+
+// lastFile and current select the config that a loaded file is compared with.
+func lastFile(fileConfig, _ *Config) *Config { return fileConfig }
+func current(_, config *Config) *Config      { return config }
+
+// activate makes a valid change of a section current.
+func (m *ConfigManager) activate(section string, values map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
 	newConfig, err := m.validUpdate(section, values)
 	if err != nil {
 		return err
 	}
-	m.replaceConfig(newConfig)
+	m.config = newConfig
+	return nil
+}
+
+// saveSection saves the values to the config file. The caller holds fileMu.
+func (m *ConfigManager) saveSection(section string, values map[string]string) error {
+	err := saveSettings(m.configFile, func(c *Config) (*Config, error) { return c.withSettings(section, values) })
+	if err != nil {
+		return err
+	}
+	return m.noteSaved()
+}
+
+// noteSaved takes over what this manager wrote, so it does not look like an edit
+// of the file. The caller holds fileMu.
+func (m *ConfigManager) noteSaved() error {
+	loaded, err := m.load()
+	if err != nil {
+		return err
+	}
+	m.fileConfig = loaded
 	return nil
 }
 
@@ -273,52 +362,99 @@ func (m *ConfigManager) validUpdate(section string, data map[string]string) (*Co
 	return newConfig, nil
 }
 
-// replaceConfig makes newConfig current and starts the update callback. The
-// caller holds mu.
-func (m *ConfigManager) replaceConfig(newConfig *Config) {
-	oldConfig := m.config
-	m.config = newConfig
-	if m.onUpdate != nil {
-		go m.onUpdate(oldConfig, newConfig)
+// applyUpdates tells the callback about the current config. Each call reads the
+// config again under applyMu, so the last change is always the last one applied.
+func (m *ConfigManager) applyUpdates() {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+
+	m.mu.RLock()
+	current, onUpdate := m.config, m.onUpdate
+	m.mu.RUnlock()
+
+	if current == m.applied {
+		return
 	}
+	if onUpdate != nil {
+		onUpdate(m.applied, current)
+	}
+	m.applied = current
 }
 
-// Reload reloads config from file.
+// Reload sets every setting that can change at runtime to its value in the
+// config file.
 func (m *ConfigManager) Reload() error {
+	return m.reload(current)
+}
+
+// ReloadEdits applies what changed in the config file since the server read or
+// wrote it last. Other settings keep the values that the cluster gave them.
+func (m *ConfigManager) ReloadEdits() error {
+	return m.reload(lastFile)
+}
+
+// reload applies the settings of the config file that differ from the config that
+// base selects.
+func (m *ConfigManager) reload(base func(fileConfig, config *Config) *Config) error {
 	if m.configFile == "" {
 		return fmt.Errorf("no config file configured")
 	}
 
-	newConfig, err := LoadConfig(m.configFile)
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+	loaded, err := m.load()
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
-
-	if errs := ValidateConfig(newConfig); len(errs) > 0 {
-		return fmt.Errorf("validation failed: %w", errs[0])
+	if err := m.activateFile(loaded, base); err != nil {
+		return err
 	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.replaceConfig(newConfig)
+	m.fileConfig = loaded
+	m.applyUpdates()
 	return nil
 }
 
-// SaveToFile saves current config to file.
+// activateFile makes the settings of the loaded file current.
+func (m *ConfigManager) activateFile(loaded *Config, base func(fileConfig, config *Config) *Config) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	newConfig, err := m.config.withChanges(base(m.fileConfig, m.config), loaded)
+	if err != nil {
+		return err
+	}
+	if errs := ValidateConfig(newConfig); len(errs) > 0 {
+		return fmt.Errorf("validation failed: %w", errors.Join(errs...))
+	}
+	if !reflect.DeepEqual(newConfig, m.config) {
+		m.config = newConfig
+	}
+	return nil
+}
+
+// SaveToFile saves the settings that can change at runtime to the config file.
+// Only a file that does not exist gets the whole config.
 func (m *ConfigManager) SaveToFile() error {
 	if m.configFile == "" {
 		return fmt.Errorf("no config file configured")
 	}
 
-	m.mu.RLock()
-	data := m.config.YAML()
-	m.mu.RUnlock()
-
-	if err := fsutil.WriteFile(m.configFile, []byte(data)); err != nil {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+	err := m.takeEdits()
+	config := m.GetConfig()
+	if errors.Is(err, ErrFileNotFound) {
+		m.fileConfig = config
+		return fsutil.WriteFile(m.configFile, []byte(config.YAML()))
+	}
+	if err != nil {
+		return err
+	}
+	m.applyUpdates()
+	err = saveSettings(m.configFile, func(c *Config) (*Config, error) { return c.withChanges(c, config) })
+	if err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
-
-	return nil
+	return m.noteSaved()
 }
 
 // copyConfig creates a deep copy of config.
@@ -350,8 +486,9 @@ func (m *ConfigManager) ApplyFromRaft(section string, data map[string]string) er
 	if err != nil {
 		return err
 	}
-	m.replaceConfig(newConfig)
+	m.config = newConfig
 	m.version.Add(1)
+	go m.applyUpdates() // It logs, and in a cluster a log line waits for this Raft command.
 	return nil
 }
 
@@ -386,7 +523,8 @@ func (m *ConfigManager) RestoreConfigSnapshot(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("failed to restore config snapshot: %w", err)
 	}
-	m.replaceConfig(newConfig)
+	m.config = newConfig
 	m.version.Store(snapshot.Version)
+	go m.applyUpdates() // As in ApplyFromRaft.
 	return nil
 }

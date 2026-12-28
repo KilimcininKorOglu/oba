@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 )
@@ -15,8 +14,7 @@ type ConfigWatcher struct {
 	debounce     time.Duration
 	lastModTime  time.Time
 	lastSize     int64
-	lastConfig   *Config
-	onChange     func(oldCfg, newCfg *Config)
+	onChange     func() error
 	onError      func(err error)
 	stopCh       chan struct{}
 	stoppedCh    chan struct{}
@@ -29,7 +27,7 @@ type WatcherConfig struct {
 	FilePath     string
 	PollInterval time.Duration // Default: 100ms
 	Debounce     time.Duration // Default: 200ms
-	OnChange     func(oldCfg, newCfg *Config)
+	OnChange     func() error  // Loads the changed file
 	OnError      func(err error)
 }
 
@@ -58,12 +56,6 @@ func NewConfigWatcher(cfg *WatcherConfig) (*ConfigWatcher, error) {
 		return nil, err
 	}
 
-	// Load initial config
-	initialConfig, err := LoadConfig(cfg.FilePath)
-	if err != nil {
-		return nil, err
-	}
-
 	onError := cfg.OnError
 	if onError == nil {
 		onError = func(err error) {}
@@ -75,7 +67,6 @@ func NewConfigWatcher(cfg *WatcherConfig) (*ConfigWatcher, error) {
 		debounce:     debounce,
 		lastModTime:  info.ModTime(),
 		lastSize:     info.Size(),
-		lastConfig:   initialConfig,
 		onChange:     cfg.OnChange,
 		onError:      onError,
 		stopCh:       make(chan struct{}),
@@ -176,30 +167,11 @@ func (w *ConfigWatcher) checkFileChanged() (bool, error) {
 	return changed, nil
 }
 
-// triggerReload loads the new config and calls onChange.
+// triggerReload calls onChange and reports its error.
 func (w *ConfigWatcher) triggerReload() {
-	newConfig, err := LoadConfig(w.filePath)
-	if err != nil {
-		w.onError(fmt.Errorf("config reload: load failed: %w", err))
-		return
+	if err := w.onChange(); err != nil {
+		w.onError(fmt.Errorf("config reload: %w", err))
 	}
-
-	errs := ValidateConfig(newConfig)
-	if len(errs) > 0 {
-		msgs := make([]string, len(errs))
-		for i, e := range errs {
-			msgs[i] = e.Error()
-		}
-		w.onError(fmt.Errorf("config reload: validation failed: %s", strings.Join(msgs, "; ")))
-		return
-	}
-
-	w.mu.Lock()
-	oldConfig := w.lastConfig
-	w.lastConfig = newConfig
-	w.mu.Unlock()
-
-	w.onChange(oldConfig, newConfig)
 }
 
 // IsRunning returns true if the watcher is running.
@@ -207,11 +179,4 @@ func (w *ConfigWatcher) IsRunning() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.running
-}
-
-// GetCurrentConfig returns the last loaded config.
-func (w *ConfigWatcher) GetCurrentConfig() *Config {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.lastConfig
 }
