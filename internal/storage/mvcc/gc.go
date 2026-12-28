@@ -3,6 +3,7 @@ package mvcc
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -289,12 +290,7 @@ func (gc *GarbageCollector) CollectEntry(dn string) error {
 
 // collectEntryVersions frees the pages of the old versions of an entry.
 func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint64) error {
-	// Get the version chain for this entry
 	chain := gc.versionStore.GetVersionChain(dn)
-	if len(chain) <= 1 {
-		// No old versions to collect
-		return nil
-	}
 
 	// Find versions that can be collected
 	// A version can be collected if:
@@ -303,27 +299,17 @@ func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint6
 	// 3. There is a newer committed version visible to the oldest snapshot
 
 	// Find the first version visible to the oldest snapshot
-	var visibleVersion *Version
-	for _, v := range chain {
-		if v.IsCommitted() && v.GetCommitTS() <= oldestSnapshot {
-			visibleVersion = v
-			break
-		}
-	}
-
-	if visibleVersion == nil {
+	visible := slices.IndexFunc(chain, func(v *Version) bool {
+		return v.IsCommitted() && v.GetCommitTS() <= oldestSnapshot
+	})
+	if visible < 0 {
 		return nil
 	}
 
 	// Free the pages of all versions older than the visible version
 	var errs []error
-	foundVisible := false
-	for _, v := range chain {
-		if v == visibleVersion {
-			foundVisible = true
-			continue
-		}
-		if foundVisible && v.IsCommitted() {
+	for _, v := range chain[visible+1:] {
+		if v.IsCommitted() {
 			if pageID, _ := v.GetLocation(); pageID != 0 {
 				errs = append(errs, gc.freePage(pageID))
 			}

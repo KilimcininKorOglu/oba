@@ -487,33 +487,7 @@ func (vs *VersionStore) GarbageCollect(oldestActiveSnapshot uint64) int {
 	removedCount := 0
 
 	for dn, latestVersion := range vs.versions {
-		// Find the first committed version visible to the oldest snapshot
-		var visibleVersion *Version
-		current := latestVersion
-
-		for current != nil {
-			if current.IsCommitted() && current.GetCommitTS() <= oldestActiveSnapshot {
-				visibleVersion = current
-				break
-			}
-			current = current.GetPrev()
-		}
-
-		// If we found a visible version, we can remove all versions after it
-		if visibleVersion != nil {
-			prev := visibleVersion.GetPrev()
-			if prev != nil {
-				// Count versions to be removed
-				toRemove := prev
-				for toRemove != nil {
-					removedCount++
-					toRemove = toRemove.GetPrev()
-				}
-
-				// Truncate the chain
-				visibleVersion.SetPrev(nil)
-			}
-		}
+		removedCount += dropOldVersions(latestVersion, oldestActiveSnapshot)
 
 		// If the latest version is deleted and committed, and there are no
 		// active snapshots that could see the non-deleted version, remove the entry
@@ -526,6 +500,23 @@ func (vs *VersionStore) GarbageCollect(oldestActiveSnapshot uint64) int {
 	}
 
 	return removedCount
+}
+
+// dropOldVersions removes every version before the newest one that the snapshot
+// sees, and returns how many it removed.
+func dropOldVersions(latest *Version, snapshot uint64) int {
+	for v := latest; v != nil; v = v.GetPrev() {
+		if !v.IsCommitted() || v.GetCommitTS() > snapshot {
+			continue
+		}
+		removed := 0
+		for old := v.GetPrev(); old != nil; old = old.GetPrev() {
+			removed++
+		}
+		v.SetPrev(nil)
+		return removed
+	}
+	return 0
 }
 
 // Stats returns statistics about the version store.

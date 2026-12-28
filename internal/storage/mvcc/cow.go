@@ -3,6 +3,7 @@ package mvcc
 
 import (
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -67,39 +68,16 @@ func (cow *CoWManager) GetPage(txn *tx.Transaction, id storage.PageID) (*storage
 	cow.mu.RLock()
 	defer cow.mu.RUnlock()
 
-	if cow.closed {
-		return nil, ErrCoWManagerClosed
+	if err := cow.checkUse(txn); err != nil {
+		return nil, err
 	}
 
-	if txn == nil {
-		return nil, ErrTransactionNil
+	// Read the shadow of this transaction, or else the original page
+	readID := id
+	if shadowID, err := cow.shadowManager.GetShadow(id); err == nil && cow.ownsShadow(txn, shadowID) {
+		readID = shadowID
 	}
-
-	if !txn.IsActive() {
-		return nil, ErrTransactionNotActive
-	}
-
-	// Check if this transaction has a shadow for this page
-	shadowID, err := cow.shadowManager.GetShadow(id)
-	if err == nil {
-		// Check if this shadow belongs to our transaction
-		txShadows := cow.shadowManager.GetTransactionShadows(txn.ID)
-		for _, sid := range txShadows {
-			if sid == shadowID {
-				// Return the shadow page for this transaction
-				page, err := cow.pageManager.ReadPage(shadowID)
-				if err != nil {
-					return nil, err
-				}
-				// Add to read set
-				txn.AddToReadSet(id)
-				return page, nil
-			}
-		}
-	}
-
-	// No shadow for this transaction, return original page
-	page, err := cow.pageManager.ReadPage(id)
+	page, err := cow.pageManager.ReadPage(readID)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +88,26 @@ func (cow *CoWManager) GetPage(txn *tx.Transaction, id storage.PageID) (*storage
 	return page, nil
 }
 
+// checkUse returns an error when the manager is closed or the transaction is
+// not active.
+func (cow *CoWManager) checkUse(txn *tx.Transaction) error {
+	if cow.closed {
+		return ErrCoWManagerClosed
+	}
+	if txn == nil {
+		return ErrTransactionNil
+	}
+	if !txn.IsActive() {
+		return ErrTransactionNotActive
+	}
+	return nil
+}
+
+// ownsShadow tells if the transaction created the shadow page.
+func (cow *CoWManager) ownsShadow(txn *tx.Transaction, shadowID storage.PageID) bool {
+	return slices.Contains(cow.shadowManager.GetTransactionShadows(txn.ID), shadowID)
+}
+
 // ModifyPage returns a writable copy of the page for the given transaction.
 // If no shadow exists, it creates one. If a shadow already exists for this
 // transaction, it returns the existing shadow.
@@ -117,35 +115,17 @@ func (cow *CoWManager) ModifyPage(txn *tx.Transaction, id storage.PageID) (*stor
 	cow.mu.Lock()
 	defer cow.mu.Unlock()
 
-	if cow.closed {
-		return nil, ErrCoWManagerClosed
-	}
-
-	if txn == nil {
-		return nil, ErrTransactionNil
-	}
-
-	if !txn.IsActive() {
-		return nil, ErrTransactionNotActive
+	if err := cow.checkUse(txn); err != nil {
+		return nil, err
 	}
 
 	// Check if this transaction already has a shadow for this page
-	shadowID, err := cow.shadowManager.GetShadow(id)
-	if err == nil {
-		// Check if this shadow belongs to our transaction
-		txShadows := cow.shadowManager.GetTransactionShadows(txn.ID)
-		for _, sid := range txShadows {
-			if sid == shadowID {
-				// Return existing shadow page
-				page, err := cow.pageManager.ReadPage(shadowID)
-				if err != nil {
-					return nil, err
-				}
-				return page, nil
-			}
+	if shadowID, err := cow.shadowManager.GetShadow(id); err == nil {
+		if !cow.ownsShadow(txn, shadowID) {
+			// The shadow belongs to a different transaction - conflict
+			return nil, ErrShadowPageExists
 		}
-		// Shadow exists but belongs to different transaction - conflict
-		return nil, ErrShadowPageExists
+		return cow.pageManager.ReadPage(shadowID)
 	}
 
 	// Read the original page first (for WAL before-image)
@@ -155,7 +135,7 @@ func (cow *CoWManager) ModifyPage(txn *tx.Transaction, id storage.PageID) (*stor
 	}
 
 	// Create a shadow copy
-	shadowID, err = cow.shadowManager.CreateShadow(txn.ID, id)
+	shadowID, err := cow.shadowManager.CreateShadow(txn.ID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -188,16 +168,8 @@ func (cow *CoWManager) WriteShadowPage(txn *tx.Transaction, originalID storage.P
 	cow.mu.Lock()
 	defer cow.mu.Unlock()
 
-	if cow.closed {
-		return ErrCoWManagerClosed
-	}
-
-	if txn == nil {
-		return ErrTransactionNil
-	}
-
-	if !txn.IsActive() {
-		return ErrTransactionNotActive
+	if err := cow.checkUse(txn); err != nil {
+		return err
 	}
 
 	// Verify this transaction owns the shadow
@@ -205,17 +177,7 @@ func (cow *CoWManager) WriteShadowPage(txn *tx.Transaction, originalID storage.P
 	if err != nil {
 		return err
 	}
-
-	txShadows := cow.shadowManager.GetTransactionShadows(txn.ID)
-	found := false
-	for _, sid := range txShadows {
-		if sid == shadowID {
-			found = true
-			break
-		}
-	}
-
-	if !found {
+	if !cow.ownsShadow(txn, shadowID) {
 		return ErrShadowPageNotFound
 	}
 
@@ -233,16 +195,8 @@ func (cow *CoWManager) CommitPages(txn *tx.Transaction) error {
 	cow.mu.Lock()
 	defer cow.mu.Unlock()
 
-	if cow.closed {
-		return ErrCoWManagerClosed
-	}
-
-	if txn == nil {
-		return ErrTransactionNil
-	}
-
-	if !txn.IsActive() {
-		return ErrTransactionNotActive
+	if err := cow.checkUse(txn); err != nil {
+		return err
 	}
 
 	// Get all shadows for this transaction
@@ -252,51 +206,10 @@ func (cow *CoWManager) CommitPages(txn *tx.Transaction) error {
 		return nil
 	}
 
-	// Collect original page IDs that need to be freed
-	originalsToFree := make([]storage.PageID, 0, len(shadows))
-
-	// For each shadow, we need to:
-	// 1. Copy shadow content to original page location
-	// 2. Free the shadow page
 	for _, shadowID := range shadows {
-		originalID, err := cow.shadowManager.GetOriginal(shadowID)
-		if err != nil {
+		if err := cow.copyToOriginal(txn, shadowID); err != nil {
 			return err
 		}
-
-		// Read the shadow page
-		shadowPage, err := cow.pageManager.ReadPage(shadowID)
-		if err != nil {
-			return err
-		}
-
-		// Write WAL record with after-image
-		walRecord := storage.NewWALUpdateRecord(
-			0, // LSN will be assigned by WAL
-			txn.ID,
-			originalID,
-			0, // Offset 0 - full page
-			nil,
-			shadowPage.Data,
-		)
-
-		if _, err := cow.wal.Append(walRecord); err != nil {
-			return ErrWALWriteFailed
-		}
-
-		// Copy shadow content to original page
-		originalPage := storage.NewPage(originalID, shadowPage.Header.PageType)
-		originalPage.Header.Flags = shadowPage.Header.Flags
-		originalPage.Header.ItemCount = shadowPage.Header.ItemCount
-		originalPage.Header.FreeSpace = shadowPage.Header.FreeSpace
-		copy(originalPage.Data, shadowPage.Data)
-
-		// Write the updated original page
-		if err := cow.pageManager.WritePage(originalPage); err != nil {
-			return err
-		}
-
-		originalsToFree = append(originalsToFree, shadowID)
 	}
 
 	// Sync WAL to ensure durability
@@ -305,7 +218,7 @@ func (cow *CoWManager) CommitPages(txn *tx.Transaction) error {
 	}
 
 	// Free shadow pages (they're no longer needed)
-	for _, shadowID := range originalsToFree {
+	for _, shadowID := range shadows {
 		if err := cow.pageManager.FreePage(shadowID); err != nil {
 			// Log error but continue - shadow pages will be reclaimed eventually
 			continue
@@ -316,6 +229,39 @@ func (cow *CoWManager) CommitPages(txn *tx.Transaction) error {
 	cow.shadowManager.ClearTransactionMappings(txn.ID)
 
 	return nil
+}
+
+// copyToOriginal logs the content of a shadow page and writes it to the
+// original page.
+func (cow *CoWManager) copyToOriginal(txn *tx.Transaction, shadowID storage.PageID) error {
+	originalID, err := cow.shadowManager.GetOriginal(shadowID)
+	if err != nil {
+		return err
+	}
+	shadowPage, err := cow.pageManager.ReadPage(shadowID)
+	if err != nil {
+		return err
+	}
+
+	// Write WAL record with after-image
+	walRecord := storage.NewWALUpdateRecord(
+		0, // LSN will be assigned by WAL
+		txn.ID,
+		originalID,
+		0, // Offset 0 - full page
+		nil,
+		shadowPage.Data,
+	)
+	if _, err := cow.wal.Append(walRecord); err != nil {
+		return errors.Join(ErrWALWriteFailed, err)
+	}
+
+	originalPage := storage.NewPage(originalID, shadowPage.Header.PageType)
+	originalPage.Header.Flags = shadowPage.Header.Flags
+	originalPage.Header.ItemCount = shadowPage.Header.ItemCount
+	originalPage.Header.FreeSpace = shadowPage.Header.FreeSpace
+	copy(originalPage.Data, shadowPage.Data)
+	return cow.pageManager.WritePage(originalPage)
 }
 
 // RollbackPages rolls back all shadow pages for the given transaction.
