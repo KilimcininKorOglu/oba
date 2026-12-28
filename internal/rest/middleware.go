@@ -95,32 +95,19 @@ func logFailedRequest(logger logging.Logger, w *loggingResponseWriter, r *http.R
 	}
 }
 
-// CORSMiddleware handles CORS headers.
-func CORSMiddleware(allowedOrigins []string) Middleware {
+// CORSMiddleware handles CORS headers. It asks for the allowed origins at each
+// request, because they can change at runtime. An empty list turns CORS off.
+func CORSMiddleware(allowedOrigins func() []string) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-
-			allowed := false
-			for _, o := range allowedOrigins {
-				if o == "*" || o == origin {
-					allowed = true
-					break
-				}
+			origins := allowedOrigins()
+			if len(origins) == 0 {
+				next.ServeHTTP(w, r)
+				return
 			}
 
-			if allowed && origin != "" {
-				isWildcard := slices.Contains(allowedOrigins, "*")
-
-				if isWildcard {
-					w.Header().Set("Access-Control-Allow-Origin", "*")
-				} else {
-					w.Header().Set("Access-Control-Allow-Origin", origin)
-					w.Header().Set("Access-Control-Allow-Credentials", "true")
-				}
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-				w.Header().Set("Access-Control-Max-Age", "86400")
+			if origin := r.Header.Get("Origin"); origin != "" {
+				allowOrigin(w.Header(), origins, origin)
 			}
 
 			if r.Method == http.MethodOptions {
@@ -131,6 +118,22 @@ func CORSMiddleware(allowedOrigins []string) Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// allowOrigin sets the CORS headers when origins holds the origin.
+func allowOrigin(header http.Header, origins []string, origin string) {
+	switch {
+	case slices.Contains(origins, "*"):
+		header.Set("Access-Control-Allow-Origin", "*")
+	case slices.Contains(origins, origin):
+		header.Set("Access-Control-Allow-Origin", origin)
+		header.Set("Access-Control-Allow-Credentials", "true")
+	default:
+		return
+	}
+	header.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+	header.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	header.Set("Access-Control-Max-Age", "86400")
 }
 
 // RecoveryMiddleware recovers from panics.
@@ -149,43 +152,15 @@ func RecoveryMiddleware(logger logging.Logger) Middleware {
 	}
 }
 
-// RateLimitMiddleware limits request rate per IP.
-func RateLimitMiddleware(requestsPerSecond int) Middleware {
-	buckets := make(map[string]*tokenBucket)
-	var mu sync.Mutex
-
-	// Evict stale buckets every 60 seconds
-	go func() {
-		ticker := time.NewTicker(60 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			mu.Lock()
-			now := time.Now()
-			for ip, bucket := range buckets {
-				bucket.mu.Lock()
-				stale := now.Sub(bucket.lastAccess) > 5*time.Minute
-				bucket.mu.Unlock()
-				if stale {
-					delete(buckets, ip)
-				}
-			}
-			mu.Unlock()
-		}
-	}()
+// RateLimitMiddleware limits request rate per IP. It asks for the limit at each
+// request, because it can change at runtime. Zero turns the limit off.
+func RateLimitMiddleware(requestsPerSecond func() int) Middleware {
+	clients := &rateLimiter{buckets: make(map[string]*tokenBucket), lastEviction: time.Now()}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := getClientIP(r)
-
-			mu.Lock()
-			bucket, ok := buckets[ip]
-			if !ok {
-				bucket = newTokenBucket(requestsPerSecond)
-				buckets[ip] = bucket
-			}
-			mu.Unlock()
-
-			if !bucket.Allow() {
+			limit := requestsPerSecond()
+			if limit > 0 && !clients.allow(getClientIP(r), limit) {
 				w.Header().Set("Retry-After", "1")
 				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 				return
@@ -196,41 +171,57 @@ func RateLimitMiddleware(requestsPerSecond int) Middleware {
 	}
 }
 
+const (
+	evictionInterval = time.Minute
+	bucketIdleTime   = 5 * time.Minute
+)
+
+// rateLimiter holds one token bucket for each client.
+type rateLimiter struct {
+	mu           sync.Mutex
+	buckets      map[string]*tokenBucket
+	lastEviction time.Time
+}
+
 type tokenBucket struct {
 	tokens     float64
-	maxTokens  float64
-	refillRate float64
-	lastRefill time.Time
 	lastAccess time.Time
-	mu         sync.Mutex
 }
 
-func newTokenBucket(rps int) *tokenBucket {
+// allow takes one of the limit tokens that the client gets each second.
+func (l *rateLimiter) allow(client string, limit int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	now := time.Now()
-	return &tokenBucket{
-		tokens:     float64(rps),
-		maxTokens:  float64(rps),
-		refillRate: float64(rps),
-		lastRefill: now,
-		lastAccess: now,
+	l.evict(now)
+	bucket, ok := l.buckets[client]
+	if !ok {
+		bucket = &tokenBucket{tokens: float64(limit), lastAccess: now}
+		l.buckets[client] = bucket
 	}
+	elapsed := now.Sub(bucket.lastAccess).Seconds()
+	bucket.tokens = min(float64(limit), bucket.tokens+elapsed*float64(limit))
+	bucket.lastAccess = now
+
+	if bucket.tokens < 1 {
+		return false
+	}
+	bucket.tokens--
+	return true
 }
 
-func (b *tokenBucket) Allow() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	now := time.Now()
-	b.lastAccess = now
-	elapsed := now.Sub(b.lastRefill).Seconds()
-	b.tokens = min(b.maxTokens, b.tokens+elapsed*b.refillRate)
-	b.lastRefill = now
-
-	if b.tokens >= 1 {
-		b.tokens--
-		return true
+// evict forgets idle clients. The caller holds mu.
+func (l *rateLimiter) evict(now time.Time) {
+	if now.Sub(l.lastEviction) < evictionInterval {
+		return
 	}
-	return false
+	l.lastEviction = now
+	for client, bucket := range l.buckets {
+		if now.Sub(bucket.lastAccess) > bucketIdleTime {
+			delete(l.buckets, client)
+		}
+	}
 }
 
 func getClientIP(r *http.Request) string {

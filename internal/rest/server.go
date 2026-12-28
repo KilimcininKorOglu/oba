@@ -165,13 +165,8 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(RecoveryMiddleware(s.logger))
 	s.router.Use(ConnectionTrackingMiddleware(s.handlers))
 
-	if len(s.config.CORSOrigins) > 0 {
-		s.router.Use(CORSMiddleware(s.config.CORSOrigins))
-	}
-
-	if s.config.RateLimit > 0 {
-		s.router.Use(RateLimitMiddleware(s.config.RateLimit))
-	}
+	s.router.Use(CORSMiddleware(s.GetCORSOrigins))
+	s.router.Use(RateLimitMiddleware(s.GetRateLimit))
 
 	s.router.Use(AuthMiddleware(s.auth, []string{
 		"/api/v1/health",
