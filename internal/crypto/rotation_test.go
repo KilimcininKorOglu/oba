@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestKeyRotator(t *testing.T) {
@@ -126,13 +128,13 @@ func TestKeyRotatorRotateDirectory(t *testing.T) {
 	contents := []string{"content1", "content2", "content3"}
 
 	for i, name := range files {
-		ciphertext, _ := oldEncKey.Encrypt([]byte(contents[i]))
+		ciphertext := testutil.Must(oldEncKey.Encrypt([]byte(contents[i])))(t)
 		path := filepath.Join(tmpDir, name)
-		os.WriteFile(path, ciphertext, 0600)
+		testutil.NoError(t, os.WriteFile(path, ciphertext, 0600))
 	}
 
 	// Also create a non-matching file
-	os.WriteFile(filepath.Join(tmpDir, "other.txt"), []byte("plain"), 0600)
+	testutil.NoError(t, os.WriteFile(filepath.Join(tmpDir, "other.txt"), []byte("plain"), 0600))
 
 	// Rotate all .enc files
 	rotator := NewKeyRotator(oldEncKey, newEncKey)

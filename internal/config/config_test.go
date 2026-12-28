@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -298,8 +300,7 @@ server:
 
 func TestEnvironmentVariableSubstitution(t *testing.T) {
 	t.Run("simple substitution", func(t *testing.T) {
-		os.Setenv("TEST_OBA_ADDRESS", ":2389")
-		defer os.Unsetenv("TEST_OBA_ADDRESS")
+		t.Setenv("TEST_OBA_ADDRESS", ":2389")
 
 		yaml := `
 server:
@@ -316,7 +317,7 @@ server:
 
 	t.Run("substitution with default value", func(t *testing.T) {
 		// Ensure the variable is not set
-		os.Unsetenv("TEST_OBA_MISSING")
+		testutil.NoError(t, os.Unsetenv("TEST_OBA_MISSING"))
 
 		yaml := `
 server:
@@ -332,8 +333,7 @@ server:
 	})
 
 	t.Run("substitution with default when var is set", func(t *testing.T) {
-		os.Setenv("TEST_OBA_SET", ":4389")
-		defer os.Unsetenv("TEST_OBA_SET")
+		t.Setenv("TEST_OBA_SET", ":4389")
 
 		yaml := `
 server:
@@ -349,10 +349,8 @@ server:
 	})
 
 	t.Run("multiple substitutions", func(t *testing.T) {
-		os.Setenv("TEST_OBA_ADDR", ":6389")
-		os.Setenv("TEST_OBA_TLS", ":6636")
-		defer os.Unsetenv("TEST_OBA_ADDR")
-		defer os.Unsetenv("TEST_OBA_TLS")
+		t.Setenv("TEST_OBA_ADDR", ":6389")
+		t.Setenv("TEST_OBA_TLS", ":6636")
 
 		yaml := `
 server:
@@ -372,7 +370,7 @@ server:
 	})
 
 	t.Run("unset variable becomes empty", func(t *testing.T) {
-		os.Unsetenv("TEST_OBA_UNSET")
+		testutil.NoError(t, os.Unsetenv("TEST_OBA_UNSET"))
 
 		yaml := `
 directory:
@@ -690,8 +688,7 @@ acl:
 
 func TestSubstituteEnvVars(t *testing.T) {
 	t.Run("substitute single var", func(t *testing.T) {
-		os.Setenv("TEST_VAR", "value")
-		defer os.Unsetenv("TEST_VAR")
+		t.Setenv("TEST_VAR", "value")
 
 		input := []byte("key: ${TEST_VAR}")
 		result := substituteEnvVars(input)
@@ -702,7 +699,7 @@ func TestSubstituteEnvVars(t *testing.T) {
 	})
 
 	t.Run("substitute with default", func(t *testing.T) {
-		os.Unsetenv("TEST_MISSING")
+		testutil.NoError(t, os.Unsetenv("TEST_MISSING"))
 
 		input := []byte("key: ${TEST_MISSING:-default}")
 		result := substituteEnvVars(input)

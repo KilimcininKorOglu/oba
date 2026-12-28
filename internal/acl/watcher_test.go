@@ -18,7 +18,6 @@ rules:
     rights: [read]
 `
 		tmpFile := createTempACLFile(t, content)
-		defer os.Remove(tmpFile)
 
 		// Create manager
 		manager, err := NewManager(&ManagerConfig{FilePath: tmpFile})
@@ -89,7 +88,6 @@ rules:
     rights: [read]
 `
 		tmpFile := createTempACLFile(t, content)
-		defer os.Remove(tmpFile)
 
 		manager, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 		if err != nil {
@@ -147,7 +145,6 @@ rules:
     rights: [read]
 `
 		tmpFile := createTempACLFile(t, content)
-		defer os.Remove(tmpFile)
 
 		manager, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 		if err != nil {

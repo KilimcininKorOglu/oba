@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestWriteBuffersWhenClusterModeEnabledAndWriterNotSet(t *testing.T) {
@@ -17,7 +19,7 @@ func TestWriteBuffersWhenClusterModeEnabledAndWriterNotSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogStore failed: %v", err)
 	}
-	defer store.Close()
+	defer testutil.Close(t, store)
 
 	store.EnableClusterMode()
 

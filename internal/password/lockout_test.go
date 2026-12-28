@@ -396,14 +396,11 @@ func TestFailureTimesReturnsCopy(t *testing.T) {
 	lockout.RecordFailure()
 
 	times := lockout.FailureTimes()
-	originalLen := len(times)
+	first := times[0]
+	times[0] = time.Time{}
 
-	// Modify the returned slice
-	times = append(times, time.Now())
-
-	// Original should be unchanged
-	if lockout.FailureCount() != originalLen {
-		t.Error("modifying returned slice affected original")
+	if got := lockout.FailureTimes()[0]; !got.Equal(first) {
+		t.Errorf("a change of the returned slice changed the stored time to %v", got)
 	}
 }
 

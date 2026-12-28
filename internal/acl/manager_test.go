@@ -19,7 +19,6 @@ rules:
     rights: [read, write]
 `
 		tmpFile := createTempACLFile(t, content)
-		defer os.Remove(tmpFile)
 
 		m, err := NewManager(&ManagerConfig{
 			FilePath: tmpFile,
@@ -108,7 +107,6 @@ rules:
     rights: [read]
 `
 		tmpFile := createTempACLFile(t, content1)
-		defer os.Remove(tmpFile)
 
 		m, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 		if err != nil {
@@ -167,7 +165,6 @@ rules:
     rights: [read]
 `
 		tmpFile := createTempACLFile(t, content)
-		defer os.Remove(tmpFile)
 
 		m, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 		if err != nil {
@@ -229,7 +226,6 @@ rules:
     rights: [read, write, search]
 `
 	tmpFile := createTempACLFile(t, content)
-	defer os.Remove(tmpFile)
 
 	m, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 	if err != nil {
@@ -268,7 +264,9 @@ rules:
 			case <-done:
 				return
 			default:
-				m.Reload()
+				if err := m.Reload(); err != nil {
+					t.Errorf("Reload: %v", err)
+				}
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
@@ -329,7 +327,6 @@ rules:
     rights: [read]
 `
 	tmpFile := createTempACLFile(t, content)
-	defer os.Remove(tmpFile)
 
 	m, err := NewManager(&ManagerConfig{FilePath: tmpFile})
 	if err != nil {

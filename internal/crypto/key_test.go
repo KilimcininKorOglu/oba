@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestGenerateKey(t *testing.T) {
@@ -309,8 +311,8 @@ func TestLoadKeyFromFile(t *testing.T) {
 		}
 
 		// Add whitespace
-		data, _ := os.ReadFile(path)
-		os.WriteFile(path, append(data, '\n', ' ', '\t'), 0600)
+		data := testutil.Must(os.ReadFile(path))(t)
+		testutil.NoError(t, os.WriteFile(path, append(data, '\n', ' ', '\t'), 0600))
 
 		encKey, err := LoadKeyFromFile(path)
 		if err != nil {
@@ -331,7 +333,7 @@ func TestLoadKeyFromFile(t *testing.T) {
 
 	t.Run("invalid format", func(t *testing.T) {
 		path := filepath.Join(tmpDir, "invalid.key")
-		os.WriteFile(path, []byte("not a valid key"), 0600)
+		testutil.NoError(t, os.WriteFile(path, []byte("not a valid key"), 0600))
 
 		_, err := LoadKeyFromFile(path)
 		if err != ErrInvalidKeyFormat {

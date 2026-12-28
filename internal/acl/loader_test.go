@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestLoadFromFile(t *testing.T) {
@@ -17,7 +19,6 @@ rules:
     rights: ["read", "write", "add", "delete"]
 `
 		tmpFile := createTempFile(t, content)
-		defer os.Remove(tmpFile)
 
 		config, err := LoadFromFile(tmpFile)
 		if err != nil {
@@ -347,8 +348,7 @@ func TestConvertFileConfig(t *testing.T) {
 }
 
 func TestEnvironmentVariableSubstitution(t *testing.T) {
-	os.Setenv("TEST_ACL_SUBJECT", "cn=testuser,dc=example,dc=com")
-	defer os.Unsetenv("TEST_ACL_SUBJECT")
+	t.Setenv("TEST_ACL_SUBJECT", "cn=testuser,dc=example,dc=com")
 
 	yaml := `
 defaultPolicy: deny
@@ -368,7 +368,7 @@ rules:
 }
 
 func TestEnvironmentVariableWithDefault(t *testing.T) {
-	os.Unsetenv("NONEXISTENT_VAR")
+	testutil.NoError(t, os.Unsetenv("NONEXISTENT_VAR"))
 
 	yaml := `
 defaultPolicy: ${NONEXISTENT_VAR:-deny}

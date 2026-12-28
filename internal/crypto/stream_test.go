@@ -34,7 +34,9 @@ func TestCryptoReader(t *testing.T) {
 	writer := NewCryptoWriter(&buf, encKey)
 
 	data := []byte("test record data")
-	writer.WriteRecord(data)
+	if _, err := writer.WriteRecord(data); err != nil {
+		t.Fatalf("WriteRecord: %v", err)
+	}
 
 	// Read it back
 	reader := NewCryptoReader(bytes.NewReader(buf.Bytes()), encKey)
