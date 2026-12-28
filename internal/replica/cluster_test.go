@@ -95,6 +95,7 @@ func (c *testCluster) tryStart(member consensus.Member, dir string, join bool) (
 	log.Machine = store.Machine
 	s := &clusterServer{Store: store, db: db, log: log, dir: dir}
 	store.Handle(testKind, Service{Run: runTestChange, Errors: []error{errRefusedByTest, Exists}})
+	store.AcceptRequests()
 	c.servers[member.ID] = s
 	c.t.Cleanup(s.stop)
 	return s, nil
@@ -220,6 +221,24 @@ func TestWritesWorkOnEveryServer(t *testing.T) {
 		want := c.servers[1].log.content()
 		return maps.Equal(want, c.servers[2].log.content()) && maps.Equal(want, c.servers[3].log.content())
 	})
+}
+
+// A leader that still starts must not judge requests. They wait for it.
+func TestRequestWaitsForAStartingLeader(t *testing.T) {
+	c := newCluster(t, 3)
+	leader, s := c.leader(), c.follower()
+	leader.accepting.Store(false)
+	done := make(chan error, 1)
+	go func() { done <- s.count(t.Context()) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the starting leader answered %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	testutil.Equal(t, "count before the start", testutil.Must(counted(leader.Store))(t), 0)
+	leader.AcceptRequests()
+	testutil.NoError(t, <-done)
+	testutil.Equal(t, "count", testutil.Must(counted(leader.Store))(t), 1)
 }
 
 // lossy is a network that delivers a request and loses its answer.

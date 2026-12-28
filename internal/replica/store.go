@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
@@ -38,6 +39,7 @@ type Store struct {
 	network network // nil without a cluster port
 	address string  // The address of this server in the cluster
 
+	accepting  atomic.Bool // see AcceptRequests
 	servicesMu sync.RWMutex
 	services   map[string]Service
 

@@ -50,6 +50,11 @@ func (s *Store) Handle(kind string, service Service) {
 	s.services[kind] = service
 }
 
+// AcceptRequests lets the other servers use the services. Call it when all of them
+// are ready: before the access rules are loaded, a service would refuse what they
+// allow. Until then the others try again.
+func (s *Store) AcceptRequests() { s.accepting.Store(true) }
+
 func (s *Store) service(kind string) (Service, error) {
 	s.servicesMu.RLock()
 	defer s.servicesMu.RUnlock()
@@ -214,12 +219,12 @@ func (s *Store) answer(ctx context.Context, _ uint64, data []byte) []byte {
 	if r.kind == helloKind {
 		return encodeAnswer(0, s.identity.Adopt(string(r.change)), nil)
 	}
+	if !s.accepting.Load() || !s.Status().Ready {
+		return encodeAnswer(0, ErrUnavailable, nil)
+	}
 	service, err := s.service(r.kind)
 	if err != nil {
 		return encodeAnswer(0, err, nil)
-	}
-	if !s.Status().Ready {
-		return encodeAnswer(0, ErrUnavailable, nil)
 	}
 	index, err := s.run(ctx, service, r)
 	return encodeAnswer(index, err, service.Errors)
