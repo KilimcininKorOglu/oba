@@ -34,12 +34,13 @@ func (b *ObaBackend) AddEntry(entry *storage.Entry) error {
 	// Convert to backend entry for validation
 	backendEntry := convertFromStorageEntry(entry)
 	backendEntry.DN = normalizedDN
+	if err := b.protectEntry(backendEntry, ""); err != nil {
+		return err
+	}
 	if err := b.checkEntry(backendEntry); err != nil {
 		return err
 	}
-
-	storageEntry := entry.Clone()
-	storageEntry.DN = normalizedDN
+	storageEntry := convertToStorageEntry(backendEntry)
 
 	return b.update(func(txn any) error {
 		if err := b.checkAbsent(txn, normalizedDN); err != nil {

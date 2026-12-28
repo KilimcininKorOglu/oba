@@ -102,7 +102,11 @@ func applyModification(entry *Entry, mod Modification) {
 			entry.DeleteAttribute(name)
 		}
 		for _, value := range mod.Values {
-			entry.DeleteAttributeValue(name, value)
+			if isPasswordAttribute(name) {
+				deletePassword(entry, name, value)
+			} else {
+				entry.DeleteAttributeValue(name, value)
+			}
 		}
 	case ModReplace:
 		if len(mod.Values) == 0 {

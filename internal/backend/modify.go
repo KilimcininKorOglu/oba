@@ -19,6 +19,16 @@ func (b *ObaBackend) ModifyEntry(dn string, changes []server.Modification) error
 
 	normalizedDN := normalizeDN(dn)
 
+	modifications := make([]Modification, len(changes))
+	for i, mod := range changes {
+		// Both packages number the modification types as RFC 4511 does.
+		modifications[i] = Modification{Type: ModificationType(mod.Type), Attribute: mod.Attribute, Values: mod.Values}
+	}
+	modifications, err := b.protectChanges(modifications, "")
+	if err != nil {
+		return err
+	}
+
 	return b.update(func(txn any) error {
 		storageEntry, err := b.engine.Get(txn, normalizedDN)
 		if err != nil {
@@ -26,13 +36,8 @@ func (b *ObaBackend) ModifyEntry(dn string, changes []server.Modification) error
 		}
 
 		entry := convertFromStorageEntry(storageEntry)
-		for _, mod := range changes {
-			// Both packages number the modification types as RFC 4511 does.
-			applyModification(entry, Modification{
-				Type:      ModificationType(mod.Type),
-				Attribute: mod.Attribute,
-				Values:    mod.Values,
-			})
+		for _, mod := range modifications {
+			applyModification(entry, mod)
 		}
 
 		if err := b.checkEntry(entry); err != nil {

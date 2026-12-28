@@ -247,7 +247,7 @@ func (b *ObaBackend) Bind(dn, password string) error {
 	normalizedDN := normalizeDN(dn)
 
 	// Check for root DN (admin) bind
-	if b.rootDN != "" && normalizedDN == b.rootDN {
+	if b.isRoot(normalizedDN) {
 		return b.verifyRootPassword(password)
 	}
 
@@ -267,6 +267,11 @@ func (b *ObaBackend) Bind(dn, password string) error {
 
 	// Verify password
 	return b.verifyEntryPassword(entry, password)
+}
+
+// isRoot tells if dn is the root account of the configuration.
+func (b *ObaBackend) isRoot(dn string) bool {
+	return b.rootDN != "" && normalizeDN(dn) == b.rootDN
 }
 
 // verifyRootPassword verifies the password against the root password.
@@ -360,6 +365,9 @@ func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
 	// Set operational attributes for add operation
 	SetOperationalAttrs(entry, OpAdd, bindDN)
 
+	if err := b.protectEntry(entry, bindDN); err != nil {
+		return err
+	}
 	if err := b.checkEntry(entry); err != nil {
 		return err
 	}
@@ -467,6 +475,11 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 	}
 
 	normalizedDN := normalizeDN(dn)
+
+	changes, err := b.protectChanges(changes, bindDN)
+	if err != nil {
+		return err
+	}
 
 	defer b.locks.lock(normalizedDN)()
 	entry, err := b.getEntry(normalizedDN)

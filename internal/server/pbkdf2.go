@@ -37,12 +37,8 @@ func ProtectPassword(value string) (string, error) {
 	if value == "" {
 		return "", ErrInvalidPasswordFormat
 	}
-	scheme, rest, found := cutScheme(value)
-	if !found {
-		return HashPassword(value, SchemePBKDF2SHA512)
-	}
-	if scheme == SchemeCleartext {
-		return HashPassword(rest, SchemePBKDF2SHA512)
+	if plain, ok := PlainPassword(value); ok {
+		return HashPassword(plain, SchemePBKDF2SHA512)
 	}
 	// The comparison of a hash that can be checked ends without a match.
 	if err := VerifyPassword("", value); err != nil && !errors.Is(err, ErrPasswordMismatch) {
@@ -51,10 +47,11 @@ func ProtectPassword(value string) (string, error) {
 	return value, nil
 }
 
-// IsHashedPassword tells if a stored password has a scheme other than plain text.
-func IsHashedPassword(value string) bool {
-	scheme, _, found := cutScheme(value)
-	return found && scheme != SchemeCleartext
+// PlainPassword returns the password that a value holds in plain text. It returns
+// false for a value with a hash scheme.
+func PlainPassword(value string) (string, bool) {
+	scheme, rest, found := cutScheme(value)
+	return rest, !found || scheme == SchemeCleartext
 }
 
 // cutScheme splits a stored password into its scheme in uppercase and the rest.
