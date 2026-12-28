@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"encoding/hex"
 	"errors"
 	"strings"
 )
@@ -143,92 +144,87 @@ func closingParen(s string) int {
 }
 
 func parseSimpleFilter(s string) (*Filter, error) {
-	// Check for different operators
-	if idx := strings.Index(s, ">="); idx > 0 {
-		attr := strings.TrimSpace(s[:idx])
-		value := s[idx+2:]
-		if attr == "" {
-			return nil, ErrMissingAttribute
-		}
-		return NewGreaterOrEqualFilter(attr, []byte(value)), nil
-	}
-
-	if idx := strings.Index(s, "<="); idx > 0 {
-		attr := strings.TrimSpace(s[:idx])
-		value := s[idx+2:]
-		if attr == "" {
-			return nil, ErrMissingAttribute
-		}
-		return NewLessOrEqualFilter(attr, []byte(value)), nil
-	}
-
-	if idx := strings.Index(s, "~="); idx > 0 {
-		attr := strings.TrimSpace(s[:idx])
-		value := s[idx+2:]
-		if attr == "" {
-			return nil, ErrMissingAttribute
-		}
-		return NewApproxMatchFilter(attr, []byte(value)), nil
-	}
-
-	// Equality or substring or presence
-	idx := strings.Index(s, "=")
-	if idx <= 0 {
+	// The first equals sign ends the attribute, because a value can contain
+	// the text of an operator. The character before it can belong to the operator.
+	attr, text, found := strings.Cut(s, "=")
+	if !found || attr == "" {
 		return nil, ErrInvalidFilter
 	}
 
-	attr := strings.TrimSpace(s[:idx])
-	value := s[idx+1:]
+	newFilter := NewEqualityFilter
+	switch attr[len(attr)-1] {
+	case '>':
+		newFilter = NewGreaterOrEqualFilter
+	case '<':
+		newFilter = NewLessOrEqualFilter
+	case '~':
+		newFilter = NewApproxMatchFilter
+	default:
+		if strings.Contains(text, "*") {
+			return parseWildcardFilter(strings.TrimSpace(attr), text)
+		}
+	}
 
+	attr = strings.TrimSpace(strings.TrimRight(attr, "<>~"))
 	if attr == "" {
 		return nil, ErrMissingAttribute
 	}
+	value, err := unescape(text)
+	if err != nil {
+		return nil, err
+	}
+	return newFilter(attr, value), nil
+}
 
-	// Presence filter: (attr=*)
-	if value == "*" {
+// parseWildcardFilter parses a presence filter (attr=*) or a substring filter.
+func parseWildcardFilter(attr, text string) (*Filter, error) {
+	if attr == "" {
+		return nil, ErrMissingAttribute
+	}
+	if text == "*" {
 		return NewPresentFilter(attr), nil
 	}
 
-	// Check for substring filter
-	if strings.Contains(value, "*") {
-		return parseSubstringFilter(attr, value)
-	}
-
-	// Simple equality
-	return NewEqualityFilter(attr, []byte(value)), nil
-}
-
-func parseSubstringFilter(attr, value string) (*Filter, error) {
-	parts := strings.Split(value, "*")
-
-	sf := &SubstringFilter{
-		Attribute: attr,
-	}
-
+	sf := &SubstringFilter{Attribute: attr}
+	parts := strings.Split(text, "*")
 	for i, part := range parts {
 		if part == "" {
 			continue
 		}
-
-		if i == 0 {
-			// First non-empty part is initial
-			sf.Initial = []byte(part)
-		} else if i == len(parts)-1 {
-			// Last non-empty part is final
-			sf.Final = []byte(part)
-		} else {
-			// Middle parts are "any"
-			sf.Any = append(sf.Any, []byte(part))
+		value, err := unescape(part)
+		if err != nil {
+			return nil, err
+		}
+		switch i {
+		case 0:
+			sf.Initial = value
+		case len(parts) - 1:
+			sf.Final = value
+		default:
+			sf.Any = append(sf.Any, value)
 		}
 	}
-
-	// Handle edge cases
-	if !strings.HasPrefix(value, "*") && len(parts) > 0 && parts[0] != "" {
-		sf.Initial = []byte(parts[0])
-	}
-	if !strings.HasSuffix(value, "*") && len(parts) > 0 && parts[len(parts)-1] != "" {
-		sf.Final = []byte(parts[len(parts)-1])
-	}
-
 	return NewSubstringFilter(sf), nil
+}
+
+// unescape replaces each backslash with two hexadecimal digits by the byte they
+// name (RFC 4515 section 3).
+func unescape(s string) ([]byte, error) {
+	value := make([]byte, 0, len(s))
+	for {
+		text, escaped, found := strings.Cut(s, `\`)
+		value = append(value, text...)
+		if !found {
+			return value, nil
+		}
+		if len(escaped) < 2 {
+			return nil, ErrInvalidFilter
+		}
+		char, err := hex.DecodeString(escaped[:2])
+		if err != nil {
+			return nil, ErrInvalidFilter
+		}
+		value = append(value, char...)
+		s = escaped[2:]
+	}
 }
