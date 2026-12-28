@@ -72,7 +72,7 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 
 // checkTree checks each entry of the tree at oldDN in its new place.
 func (b *ObaBackend) checkTree(oldDN, newDN string, allowed func(oldDN, newDN string) error) error {
-	return b.scan(oldDN, storage.ScopeSubtree, func(stored *storage.Entry) error {
+	return b.scan(oldDN, storage.ScopeSubtree, nil, func(stored *storage.Entry) error {
 		moved := strings.TrimSuffix(stored.DN, oldDN) + newDN
 		if err := allowed(stored.DN, moved); err != nil || stored.DN == oldDN {
 			return err

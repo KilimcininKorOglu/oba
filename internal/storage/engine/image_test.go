@@ -184,7 +184,7 @@ func TestSearchDuringReplaceFails(t *testing.T) {
 	searches := map[string]storage.Iterator{
 		"all":     db.SearchByDN(tx, "", storage.ScopeSubtree),
 		"subtree": db.SearchByDN(nil, "dc=example,dc=com", storage.ScopeSubtree),
-		"filter":  db.SearchByFilter(tx, "dc=example,dc=com", nil),
+		"filter":  db.SearchByFilter(tx, "dc=example,dc=com", storage.ScopeSubtree, startsWith("uid", "user")),
 	}
 	for name, search := range searches {
 		testutil.Equal(t, name+" starts", search.Next(), true)

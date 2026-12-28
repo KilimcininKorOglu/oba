@@ -1,7 +1,11 @@
 // Package storage provides the core storage engine components for ObaDB.
 package storage
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/KilimcininKorOglu/oba/internal/filter"
+)
 
 // Scope represents the LDAP search scope.
 type Scope int
@@ -115,14 +119,6 @@ func (e *Entry) Clone() *Entry {
 	return clone
 }
 
-// FilterMatcher is an interface for filter evaluation.
-// This allows the filter package to implement matching without creating
-// an import cycle.
-type FilterMatcher interface {
-	// Match returns true if the entry matches the filter.
-	Match(entry *Entry) bool
-}
-
 // Iterator provides iteration over search results.
 type Iterator interface {
 	// Next advances to the next entry and returns true if successful.
@@ -213,10 +209,10 @@ type StorageEngine interface {
 	// The tx parameter should be a *tx.Transaction.
 	SearchByDN(tx any, baseDN string, scope Scope) Iterator
 
-	// SearchByFilter searches for entries matching the given filter.
-	// The tx parameter should be a *tx.Transaction.
-	// The filter parameter should be a *filter.Filter from the filter package.
-	SearchByFilter(tx any, baseDN string, f any) Iterator
+	// SearchByFilter returns every entry in the scope that matches the filter,
+	// and it can return others. The caller compares the entries with the filter.
+	// The tx parameter should be a *tx.Transaction. A nil filter matches all.
+	SearchByFilter(tx any, baseDN string, scope Scope, f *filter.Filter) Iterator
 
 	// Index management
 

@@ -117,7 +117,7 @@ func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
 	}
 
 	var results []*Entry
-	err := s.backend.scan(base, req.Scope, func(stored *storage.Entry) error {
+	err := s.backend.scan(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return ErrTimeLimitExceeded
 		}
@@ -345,10 +345,11 @@ func (s *Session) LockStatus(dn string) (bool, error) {
 }
 
 // scan calls visit for each stored entry in the scope and stops at its first
-// error. Errors of visit are returned unchanged.
-func (b *ObaBackend) scan(baseDN string, scope storage.Scope, visit func(*storage.Entry) error) error {
+// error. Errors of visit are returned unchanged. The filter only spares reads:
+// visit gets every entry that matches and also others. A nil filter gives all.
+func (b *ObaBackend) scan(baseDN string, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
 	return b.view(func(txn any) error {
-		iter := b.data.SearchByDN(txn, baseDN, scope)
+		iter := b.data.SearchByFilter(txn, baseDN, scope, f)
 		defer iter.Close()
 
 		for iter.Next() {

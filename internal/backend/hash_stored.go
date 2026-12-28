@@ -15,7 +15,7 @@ import (
 // keep their passwords. A run that ends early is finished by the next one.
 func (b *ObaBackend) HashStoredPasswords(ctx context.Context) (int, error) {
 	var dns []string
-	err := b.scan("", storage.ScopeSubtree, func(stored *storage.Entry) error {
+	err := b.scan("", storage.ScopeSubtree, nil, func(stored *storage.Entry) error {
 		if holdsPlainPassword(convertFromStorageEntry(stored)) {
 			dns = append(dns, normalizeDN(stored.DN))
 		}

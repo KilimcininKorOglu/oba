@@ -30,7 +30,7 @@
 //
 //	    // Search operations
 //	    SearchByDN(tx interface{}, baseDN string, scope Scope) Iterator
-//	    SearchByFilter(tx interface{}, baseDN string, f interface{}) Iterator
+//	    SearchByFilter(tx interface{}, baseDN string, scope Scope, f *filter.Filter) Iterator
 //
 //	    // Index management
 //	    CreateIndex(attribute string, indexType IndexType) error

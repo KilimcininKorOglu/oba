@@ -74,6 +74,11 @@ type ObaDB struct {
 	// and a checkpoint hold it.
 	commitMu sync.Mutex
 
+	// changeMu keeps the newest versions, the DN tree and the indexes
+	// consistent: a write changes all of them under it. A search that holds it
+	// finds in the indexes exactly the newest versions. Take it after commitMu.
+	changeMu sync.RWMutex
+
 	// dirty is true when a transaction committed after the WAL image.
 	dirty bool
 
@@ -459,9 +464,10 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 		return err
 	}
 
-	// Check if entry exists (for index update)
-	oldEntry, err := db.indexedEntry(txn, dn)
-	if err != nil && !errors.Is(err, ErrEntryNotFound) {
+	db.changeMu.Lock()
+	defer db.changeMu.Unlock()
+	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(dn))
+	if err != nil {
 		return err
 	}
 
@@ -484,17 +490,6 @@ func (db *ObaDB) encodeEntry(entry *storage.Entry) ([]byte, error) {
 		return nil, err
 	}
 	return db.encryptData(data)
-}
-
-// indexedEntry returns the entry as the transaction sees it and as the indexes
-// hold it, or ErrEntryNotFound.
-func (db *ObaDB) indexedEntry(txn *tx.Transaction, dn string) (*index.Entry, error) {
-	version, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID)
-	if err != nil {
-		return nil, entryError(err)
-	}
-	pageID, _ := version.GetLocation()
-	return db.indexEntry(mvcc.EntryState{DN: dn, Data: version.GetData(), PageID: pageID})
 }
 
 // entryError turns the reasons why a version store has no entry into
@@ -525,7 +520,13 @@ func (db *ObaDB) Delete(txnIface any, dn string) error {
 	// Normalize DN
 	dn = normalizeDN(dn)
 
-	oldEntry, err := db.indexedEntry(txn, dn)
+	if _, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID); err != nil {
+		return entryError(err)
+	}
+
+	db.changeMu.Lock()
+	defer db.changeMu.Unlock()
+	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(dn))
 	if err != nil {
 		return err
 	}
@@ -560,36 +561,8 @@ func (db *ObaDB) HasChildren(txnIface any, dn string) (bool, error) {
 	return db.radixTree.HasChildren(dn)
 }
 
-// SearchByDN searches for entries by DN with the given scope.
-func (db *ObaDB) SearchByDN(txnIface any, baseDN string, scope storage.Scope) storage.Iterator {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
-	if db.closed {
-		return &errorIterator{err: ErrDatabaseClosed}
-	}
-
-	baseDN = normalizeDN(baseDN)
-	if baseDN == "" && scope == storage.ScopeSubtree {
-		return db.iterateAll(txnIface)
-	}
-	return db.iterate(txnIface, baseDN, radix.Scope(scope), nil)
-}
-
-// SearchByFilter searches for entries matching the given filter.
-func (db *ObaDB) SearchByFilter(txnIface any, baseDN string, f any) storage.Iterator {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
-	if db.closed {
-		return &errorIterator{err: ErrDatabaseClosed}
-	}
-
-	filter, _ := f.(storage.FilterMatcher)
-	return db.iterate(txnIface, normalizeDN(baseDN), radix.ScopeSubtree, filter)
-}
-
-// CreateIndex creates a new index for the given attribute.
+// CreateIndex creates a new index for the given attribute and fills it with the
+// entries that exist.
 func (db *ObaDB) CreateIndex(attribute string, indexType storage.IndexType) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -602,7 +575,32 @@ func (db *ObaDB) CreateIndex(attribute string, indexType storage.IndexType) erro
 		return ErrDatabaseReadOnly
 	}
 
-	return db.indexManager.CreateIndex(attribute, index.IndexType(indexType))
+	db.changeMu.Lock()
+	defer db.changeMu.Unlock()
+	if err := db.indexManager.CreateIndex(attribute, index.IndexType(indexType)); err != nil {
+		return err
+	}
+	if err := db.fillIndex(attribute); err != nil {
+		return errors.Join(err, db.indexManager.DropIndex(attribute))
+	}
+	return nil
+}
+
+// fillIndex adds the newest state of every entry to a new index.
+func (db *ObaDB) fillIndex(attribute string) error {
+	for _, state := range db.versionStore.NewestEntries() {
+		entry, err := db.indexEntry(state)
+		if err != nil {
+			return err
+		}
+		if entry == nil {
+			continue
+		}
+		if err := db.indexManager.Fill(attribute, entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DropIndex removes an index for the given attribute.

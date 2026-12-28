@@ -3,6 +3,8 @@ package mvcc
 
 import (
 	"encoding/binary"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -29,8 +31,18 @@ type VersionStore struct {
 	// This is used to detect write-write conflicts.
 	activeWriters map[string]uint64
 
-	// writerMu protects the activeWriters map.
+	// recent holds the last commits in their order, back to the oldest snapshot
+	// of the last garbage collection.
+	recent []commit
+
+	// writerMu protects activeWriters and recent.
 	writerMu sync.RWMutex
+}
+
+// commit is one commit and the DNs that it changed.
+type commit struct {
+	timestamp uint64
+	dns       []string
 }
 
 // NewVersionStore creates a new VersionStore with the given PageManager.
@@ -219,16 +231,65 @@ func (vs *VersionStore) CommitVersion(txn *tx.Transaction, commitTS uint64) {
 	vs.mu.RLock()
 	defer vs.mu.RUnlock()
 
-	for _, dn := range vs.writtenBy(txn.ID) {
+	dns := vs.writtenBy(txn.ID)
+	if len(dns) == 0 {
+		return
+	}
+	for _, dn := range dns {
 		for current := vs.versions[dn]; current != nil; current = current.GetPrev() {
 			if current.GetTxID() == txn.ID && !current.IsCommitted() {
 				current.Commit(commitTS)
 			}
 		}
-
-		// Clear the active writer for this DN
-		vs.clearActiveWriter(dn, txn.ID)
 	}
+
+	// One step, so that ChangedSince always finds the DNs in one of both.
+	vs.writerMu.Lock()
+	defer vs.writerMu.Unlock()
+	for _, dn := range dns {
+		delete(vs.activeWriters, dn)
+	}
+	vs.recent = append(vs.recent, commit{timestamp: commitTS, dns: dns})
+}
+
+// ChangedSince returns every DN whose newest version a reader with this snapshot
+// may not see: those with uncommitted changes and those with later commits. A DN
+// can come more than once.
+func (vs *VersionStore) ChangedSince(snapshot uint64) []string {
+	vs.writerMu.RLock()
+	defer vs.writerMu.RUnlock()
+
+	dns := slices.Collect(maps.Keys(vs.activeWriters))
+	for _, commit := range slices.Backward(vs.recent) {
+		if commit.timestamp <= snapshot {
+			break
+		}
+		dns = append(dns, commit.dns...)
+	}
+	return dns
+}
+
+// NewestEntry returns the newest state of an entry, also an uncommitted one. An
+// entry that does not exist is a deleted one.
+func (vs *VersionStore) NewestEntry(dn string) EntryState {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+	if version := vs.versions[dn]; version != nil {
+		return newEntryState(dn, version)
+	}
+	return EntryState{DN: dn, Deleted: true}
+}
+
+// NewestEntries returns NewestEntry of all entries, the deleted ones included.
+func (vs *VersionStore) NewestEntries() []EntryState {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+
+	entries := make([]EntryState, 0, len(vs.versions))
+	for dn, version := range vs.versions {
+		entries = append(entries, newEntryState(dn, version))
+	}
+	return entries
 }
 
 // writtenBy returns the DNs with uncommitted changes of the transaction.
@@ -488,6 +549,7 @@ func (vs *VersionStore) Clear() {
 
 	vs.versions = make(map[string]*Version)
 	vs.activeWriters = make(map[string]uint64)
+	vs.recent = nil
 	if vs.cache != nil {
 		vs.cache.Clear()
 	}
@@ -502,6 +564,7 @@ func (vs *VersionStore) GarbageCollect(oldestActiveSnapshot uint64) int {
 	defer vs.mu.Unlock()
 
 	removedCount := 0
+	vs.forgetCommits(oldestActiveSnapshot)
 
 	for dn, latestVersion := range vs.versions {
 		removedCount += dropOldVersions(latestVersion, oldestActiveSnapshot)
@@ -517,6 +580,13 @@ func (vs *VersionStore) GarbageCollect(oldestActiveSnapshot uint64) int {
 	}
 
 	return removedCount
+}
+
+// forgetCommits removes the commits that every reader sees.
+func (vs *VersionStore) forgetCommits(oldestSnapshot uint64) {
+	vs.writerMu.Lock()
+	defer vs.writerMu.Unlock()
+	vs.recent = slices.DeleteFunc(vs.recent, func(c commit) bool { return c.timestamp <= oldestSnapshot })
 }
 
 // dropOldVersions removes every version before the newest one that the snapshot

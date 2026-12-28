@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
 )
 
@@ -48,83 +47,31 @@ func (v readView) entry(dn string) (*storage.Entry, error) {
 	return deserializeEntry(dn, data)
 }
 
-// entryIterator reads the entries of a list of DNs that the view shows and the
-// filter takes. A nil filter takes all.
+// entryIterator reads the entries of a list of DNs that the view shows.
 type entryIterator struct {
 	view    readView
-	filter  storage.FilterMatcher
-	nextDN  func() (string, bool)
-	stop    func()
+	dns     []string
 	current *storage.Entry
 	err     error
 }
 
 func (it *entryIterator) Next() bool {
-	for it.err == nil {
-		dn, ok := it.nextDN()
-		if !ok {
-			return false
-		}
+	for it.err == nil && len(it.dns) > 0 {
+		dn := it.dns[0]
+		it.dns = it.dns[1:]
 		entry, err := it.view.entry(dn)
 		if errors.Is(err, ErrEntryNotFound) {
 			continue
 		}
-		if err != nil {
-			it.err = err
-			return false
-		}
-		if it.filter == nil || it.filter.Match(entry) {
-			it.current = entry
-			return true
-		}
+		it.current, it.err = entry, err
+		return err == nil
 	}
 	return false
 }
 
 func (it *entryIterator) Entry() *storage.Entry { return it.current }
 func (it *entryIterator) Error() error          { return it.err }
-func (it *entryIterator) Close()                { it.stop() }
-
-// iterate returns the entries of the scope that the filter takes.
-func (db *ObaDB) iterate(txnIface any, baseDN string, scope radix.Scope, filter storage.FilterMatcher) storage.Iterator {
-	entries, err := db.radixTree.Iterator(baseDN, scope)
-	if err != nil {
-		return &errorIterator{err: err}
-	}
-	return &entryIterator{
-		view:   db.view(txnIface),
-		filter: filter,
-		nextDN: func() (string, bool) {
-			dn, _, _, ok := entries.Next()
-			return dn, ok
-		},
-		stop: entries.Close,
-	}
-}
-
-// iterateAll returns all entries of the database.
-func (db *ObaDB) iterateAll(txnIface any) storage.Iterator {
-	var dns []string
-	err := db.radixTree.IterateSubtree("", func(dn string, _ storage.PageID, _ uint16) bool {
-		dns = append(dns, dn)
-		return true
-	})
-	if err != nil {
-		return &errorIterator{err: err}
-	}
-	return &entryIterator{
-		view: db.view(txnIface),
-		nextDN: func() (string, bool) {
-			if len(dns) == 0 {
-				return "", false
-			}
-			dn := dns[0]
-			dns = dns[1:]
-			return dn, true
-		},
-		stop: func() {},
-	}
-}
+func (it *entryIterator) Close()                { it.dns = nil }
 
 // errorIterator is an iterator that returns an error.
 type errorIterator struct {

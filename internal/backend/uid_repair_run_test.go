@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
@@ -70,8 +71,8 @@ func (s *looseStore) Get(_ any, dn string) (*storage.Entry, error) {
 	return nil, engine.ErrEntryNotFound
 }
 
-// SearchByDN returns all entries, because the repair always reads all.
-func (s *looseStore) SearchByDN(any, string, storage.Scope) storage.Iterator {
+// SearchByFilter returns all entries, because the repair always reads all.
+func (s *looseStore) SearchByFilter(any, string, storage.Scope, *filter.Filter) storage.Iterator {
 	return &sliceIterator{entries: slices.Collect(maps.Values(s.entries))}
 }
 

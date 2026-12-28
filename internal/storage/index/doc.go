@@ -2,52 +2,22 @@
 //
 // # Overview
 //
-// The index package provides fast attribute-based lookups using B+ trees:
+// The IndexManager keeps one B+ tree per indexed attribute. A search uses the
+// equality indexes for (uid=alice) and for a text with a known start such as
+// (cn=ali*):
 //
-//   - Equality indexes for exact matches: (uid=alice)
-//   - Presence indexes for existence checks: (mail=*)
-//   - Substring indexes for pattern matching: (cn=*admin*)
+//	im, err := index.NewIndexManager(pageManager)
+//	err = im.CreateIndex("employeenumber", index.IndexEquality)
+//	dns, known, err := im.Candidates("uid", []byte("alice"), false, 100)
 //
-// # Index Manager
+// # Keys
 //
-// The IndexManager coordinates all indexes:
+// An index does not hold the values but their keys, see Key. Values that differ
+// only in case have one key, and a long value is cut. So an index returns every
+// entry that matches and also others, and the caller compares the values.
 //
-//	manager := index.NewManager(pageManager)
+// # Maintenance
 //
-//	// Create index
-//	err := manager.CreateIndex("uid", index.TypeEquality)
-//
-//	// Use index for search
-//	iter := manager.Search("uid", []byte("alice"))
-//	for iter.Next() {
-//	    pageID := iter.PageID()
-//	}
-//
-// # Index Types
-//
-// Three index types are supported:
-//
-//	index.TypeEquality   // For (attr=value) filters
-//	index.TypePresence   // For (attr=*) filters
-//	index.TypeSubstring  // For (attr=*value*) filters
-//
-// # Substring Indexing
-//
-// Substring indexes use n-gram tokenization:
-//
-//	// "alice" is tokenized to: ["ali", "lic", "ice"]
-//	// Search for "*lic*" finds entries containing "lic"
-//
-// # Index Maintenance
-//
-// Indexes are updated automatically on entry changes:
-//
-//	// On entry add
-//	manager.IndexEntry(entry)
-//
-//	// On entry delete
-//	manager.UnindexEntry(entry)
-//
-//	// On entry modify
-//	manager.ReindexEntry(oldEntry, newEntry)
+// UpdateIndexes changes all indexes together with an entry. Fill adds the
+// existing entries to a new index.
 package index

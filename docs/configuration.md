@@ -133,11 +133,11 @@ storage:
 
 Oba creates the following files in the data directory:
 
-| File      | Description                                                   |
-|-----------|---------------------------------------------------------------|
-| data.oba  | Page file with the entries that fit one page                  |
-| index.oba | B+ tree indexes for attribute searches, rebuilt after a crash |
-| wal.oba   | All committed entries and changes, the source for every start |
+| File      | Description                                                                      |
+|-----------|----------------------------------------------------------------------------------|
+| data.oba  | Page file with the entries that fit one page                                     |
+| index.oba | B+ tree indexes for attribute searches, rebuilt after a crash or a format change |
+| wal.oba   | All committed entries and changes, the source for every start                    |
 
 ### Index Configuration
 
@@ -150,6 +150,8 @@ Oba automatically creates indexes for commonly searched attributes. The followin
 | cn          | Equality   | Common name searches       |
 | mail        | Equality   | Email address lookups      |
 | member      | Equality   | Group membership queries   |
+
+A search uses an equality index for a filter such as `(uid=alice)` and for a text with a known start such as `(cn=ali*)`, in any case of the letters. An AND filter needs one part with an index, an OR filter needs an index for every part. All other filters, for example `(cn=*ali*)`, `(mail=*)` and NOT, read every entry of the scope.
 
 Custom indexes can be created programmatically using the storage engine API.
 

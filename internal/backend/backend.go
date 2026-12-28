@@ -288,26 +288,14 @@ func (b *ObaBackend) isAccountDisabled(entry *Entry) bool {
 // Search returns the entries in the scope that match the filter. Without a filter
 // it returns all entries in the scope.
 func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entry, error) {
-	normalizedBaseDN := normalizeDN(baseDN)
-	matcher := &filterMatcherWrapper{filter: f, evaluator: filter.NewEvaluator(b.schema)}
+	evaluator := filter.NewEvaluator(b.schema)
 
 	var results []*Entry
-	err := b.view(func(txn any) error {
-		// The engine search by filter covers only the whole subtree.
-		var iter storage.Iterator
-		if f != nil && storage.Scope(scope) == storage.ScopeSubtree {
-			iter = b.data.SearchByFilter(txn, normalizedBaseDN, matcher)
-		} else {
-			iter = b.data.SearchByDN(txn, normalizedBaseDN, storage.Scope(scope))
+	err := b.scan(normalizeDN(baseDN), storage.Scope(scope), f, func(stored *storage.Entry) error {
+		if f == nil || evaluator.Evaluate(f, &filter.Entry{DN: stored.DN, Attributes: stored.Attributes}) {
+			results = append(results, convertFromStorageEntry(stored))
 		}
-		defer iter.Close()
-
-		for iter.Next() {
-			if storageEntry := iter.Entry(); storageEntry != nil && matcher.Match(storageEntry) {
-				results = append(results, convertFromStorageEntry(storageEntry))
-			}
-		}
-		return wrapStorageError(iter.Error())
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -411,27 +399,6 @@ func convertFromStorageEntry(storageEntry *storage.Entry) *Entry {
 	}
 
 	return entry
-}
-
-// filterMatcherWrapper wraps a filter.Filter to implement storage.FilterMatcher.
-type filterMatcherWrapper struct {
-	filter    *filter.Filter
-	evaluator *filter.Evaluator
-}
-
-// Match implements storage.FilterMatcher.
-func (w *filterMatcherWrapper) Match(entry *storage.Entry) bool {
-	if w.filter == nil || entry == nil {
-		return true
-	}
-
-	// Convert storage entry to filter entry
-	filterEntry := filter.NewEntry(entry.DN)
-	for name, values := range entry.Attributes {
-		filterEntry.SetAttribute(name, values...)
-	}
-
-	return w.evaluator.Evaluate(w.filter, filterEntry)
 }
 
 // normalizeDN returns the one spelling of a DN that names an entry in the

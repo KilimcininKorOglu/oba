@@ -279,31 +279,43 @@ func (t *BPlusTree) Search(key []byte) ([]EntryRef, error) {
 // If startKey is nil, starts from the beginning.
 // If endKey is nil, goes to the end.
 func (t *BPlusTree) SearchRange(startKey, endKey []byte) ([]EntryRef, error) {
+	var refs []EntryRef
+	err := t.Scan(startKey, func(key []byte, ref EntryRef) bool {
+		if endKey != nil && compareKeys(key, endKey) > 0 {
+			return false
+		}
+		refs = append(refs, ref)
+		return true
+	})
+	return refs, err
+}
+
+// Scan calls visit for each key that is not below startKey, in key order, until
+// visit returns false. No write changes the tree meanwhile, so visit must not
+// write to it. A nil startKey starts at the first key.
+func (t *BPlusTree) Scan(startKey []byte, visit func(key []byte, ref EntryRef) bool) error {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
 	if t.root == InvalidPageID {
-		return nil, nil
+		return nil
 	}
 
 	leaf, idx, err := t.rangeStart(startKey)
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	var refs []EntryRef
 	for {
 		for ; idx < len(leaf.Keys); idx++ {
-			if endKey != nil && compareKeys(leaf.Keys[idx], endKey) > 0 {
-				return refs, nil
+			if !visit(leaf.Keys[idx], leaf.Values[idx]) {
+				return nil
 			}
-			refs = append(refs, leaf.Values[idx])
 		}
 		if leaf.Next == InvalidPageID {
-			return refs, nil
+			return nil
 		}
 		if leaf, err = t.readNode(leaf.Next); err != nil {
-			return refs, err
+			return err
 		}
 		idx = 0
 	}

@@ -246,7 +246,9 @@ func imageRecords(changes []walChange) iter.Seq[*storage.WALRecord] {
 	}
 }
 
-// openIndexes opens index.oba and rebuilds it when it does not fit the WAL.
+// openIndexes opens index.oba and rebuilds it when it does not fit the WAL or
+// has another format. A read-only database cannot rebuild it and then works
+// without indexes, because an index that does not fit hides entries.
 func (db *ObaDB) openIndexes() error {
 	if _, err := os.Stat(filepath.Join(db.path, IndexFileName)); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -254,14 +256,28 @@ func (db *ObaDB) openIndexes() error {
 		}
 		db.indexesFit = false
 	}
+	if db.readOnly && !db.indexesFit {
+		return nil
+	}
 	err := db.openIndexFile()
-	if db.readOnly || db.indexesFit {
+	if err == nil && db.indexesFit {
+		return nil
+	}
+	if db.readOnly {
+		if errors.Is(err, index.ErrMetadataNotFound) {
+			return nil
+		}
 		return err
 	}
+	return db.rebuildIndexes(err)
+}
 
-	// A crash can leave a damaged file. Then only the default indexes are known.
+// rebuildIndexes replaces index.oba. openErr tells why the present file is not
+// open, nil when it is.
+func (db *ObaDB) rebuildIndexes(openErr error) error {
+	// Without a readable file only the default indexes are known.
 	definitions := map[string]index.IndexType{}
-	if err == nil {
+	if openErr == nil {
 		definitions = db.indexManager.Definitions()
 		if err := db.closeIndexes(); err != nil {
 			return err
@@ -278,7 +294,7 @@ func (db *ObaDB) openIndexFile() error {
 	if err != nil {
 		return err
 	}
-	im, err := index.NewIndexManager(pm)
+	im, err := index.OpenIndexManager(pm)
 	if err != nil {
 		return errors.Join(err, pm.Close())
 	}
@@ -354,6 +370,10 @@ func (db *ObaDB) writeIndexFile(path string, definitions map[string]index.IndexT
 // undo takes back the changes of an active transaction in the DN tree, the
 // indexes and the version store, and ends the transaction.
 func (db *ObaDB) undo(txn *tx.Transaction, changes []mvcc.EntryState) error {
+	if len(changes) > 0 {
+		db.changeMu.Lock()
+		defer db.changeMu.Unlock()
+	}
 	var errs []error
 	for _, change := range changes {
 		if err := db.undoChange(change); err != nil {
