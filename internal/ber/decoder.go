@@ -455,6 +455,19 @@ func (d *BERDecoder) ReadRawValue() ([]byte, error) {
 // ReadTaggedValue reads a context-specific tagged value.
 // Returns the tag number and the raw value bytes.
 func (d *BERDecoder) ReadTaggedValue() (tagNumber int, constructed bool, value []byte, err error) {
+	tagNumber, constructed, view, err := d.ReadTaggedView()
+	if err != nil {
+		return 0, false, nil, err
+	}
+	value = make([]byte, len(view))
+	copy(value, view)
+	return tagNumber, constructed, value, nil
+}
+
+// ReadTaggedView reads a context-specific tagged value like ReadTaggedValue, but
+// the value is a part of the decoder's data and not a copy. Use it for nested
+// values, where a copy for each level multiplies the memory.
+func (d *BERDecoder) ReadTaggedView() (tagNumber int, constructed bool, value []byte, err error) {
 	startOffset := d.offset
 
 	// Read tag
@@ -486,10 +499,9 @@ func (d *BERDecoder) ReadTaggedValue() (tagNumber int, constructed bool, value [
 		return 0, false, nil, NewDecodeError(d.offset, "truncated tagged value", ErrUnexpectedEOF)
 	}
 
-	// Read the value
-	value = make([]byte, length)
-	copy(value, d.data[d.offset:d.offset+length])
-	d.offset += length
+	end := d.offset + length
+	value = d.data[d.offset:end:end]
+	d.offset = end
 
 	return number, constructedFlag == TypeConstructed, value, nil
 }

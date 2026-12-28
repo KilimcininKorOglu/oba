@@ -31,10 +31,19 @@ func Parse(filterStr string) (*Filter, error) {
 		return nil, ErrEmptyFilter
 	}
 
-	return parseFilter(filterStr)
+	return parseFilter(filterStr, 0)
 }
 
-func parseFilter(s string) (*Filter, error) {
+// maxDepth is the number of filters that can be inside each other. It limits
+// the stack that a filter from a client can use.
+const maxDepth = 100
+
+// parseFilter parses a filter that is inside depth other filters.
+func parseFilter(s string, depth int) (*Filter, error) {
+	if depth > maxDepth {
+		return nil, ErrInvalidFilter
+	}
+
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, ErrEmptyFilter
@@ -59,48 +68,37 @@ func parseFilter(s string) (*Filter, error) {
 	// Check for composite filters
 	switch inner[0] {
 	case '&':
-		return parseAndFilter(inner[1:])
+		return parseListFilter(inner[1:], depth+1, NewAndFilter)
 	case '|':
-		return parseOrFilter(inner[1:])
+		return parseListFilter(inner[1:], depth+1, NewOrFilter)
 	case '!':
-		return parseNotFilter(inner[1:])
+		return parseNotFilter(inner[1:], depth+1)
 	default:
 		return parseSimpleFilter(inner)
 	}
 }
 
-func parseAndFilter(s string) (*Filter, error) {
-	children, err := parseFilterList(s)
+// parseListFilter parses the children of an AND or OR filter.
+func parseListFilter(s string, depth int, newFilter func(...*Filter) *Filter) (*Filter, error) {
+	children, err := parseFilterList(s, depth)
 	if err != nil {
 		return nil, err
 	}
 	if len(children) == 0 {
 		return nil, ErrInvalidFilter
 	}
-	return NewAndFilter(children...), nil
+	return newFilter(children...), nil
 }
 
-func parseOrFilter(s string) (*Filter, error) {
-	children, err := parseFilterList(s)
-	if err != nil {
-		return nil, err
-	}
-	if len(children) == 0 {
-		return nil, ErrInvalidFilter
-	}
-	return NewOrFilter(children...), nil
-}
-
-func parseNotFilter(s string) (*Filter, error) {
-	s = strings.TrimSpace(s)
-	child, err := parseFilter(s)
+func parseNotFilter(s string, depth int) (*Filter, error) {
+	child, err := parseFilter(s, depth)
 	if err != nil {
 		return nil, err
 	}
 	return NewNotFilter(child), nil
 }
 
-func parseFilterList(s string) ([]*Filter, error) {
+func parseFilterList(s string, depth int) ([]*Filter, error) {
 	var filters []*Filter
 	s = strings.TrimSpace(s)
 
@@ -109,27 +107,12 @@ func parseFilterList(s string) ([]*Filter, error) {
 			return nil, ErrInvalidFilter
 		}
 
-		// Find matching closing paren
-		depth := 0
-		end := -1
-		for i, c := range s {
-			if c == '(' {
-				depth++
-			} else if c == ')' {
-				depth--
-				if depth == 0 {
-					end = i
-					break
-				}
-			}
-		}
-
+		end := closingParen(s)
 		if end == -1 {
 			return nil, ErrUnbalancedParens
 		}
 
-		filterStr := s[:end+1]
-		f, err := parseFilter(filterStr)
+		f, err := parseFilter(s[:end+1], depth)
 		if err != nil {
 			return nil, err
 		}
@@ -139,6 +122,24 @@ func parseFilterList(s string) ([]*Filter, error) {
 	}
 
 	return filters, nil
+}
+
+// closingParen returns the index of the parenthesis that closes the first one,
+// or -1.
+func closingParen(s string) int {
+	open := 0
+	for i := range len(s) {
+		switch s[i] {
+		case '(':
+			open++
+		case ')':
+			open--
+			if open == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func parseSimpleFilter(s string) (*Filter, error) {

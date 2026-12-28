@@ -229,7 +229,7 @@ func ParseSearchRequest(data []byte) (*SearchRequest, error) {
 	req.TypesOnly = typesOnly
 
 	// Read filter (context-specific tagged)
-	filter, err := parseSearchFilter(decoder)
+	filter, err := parseSearchFilter(decoder, 0)
 	if err != nil {
 		return nil, NewParseError(decoder.Offset(), "failed to read filter", err)
 	}
@@ -255,101 +255,85 @@ func ParseSearchRequest(data []byte) (*SearchRequest, error) {
 	return req, nil
 }
 
-// parseSearchFilter parses a search filter from the decoder
-func parseSearchFilter(decoder *ber.BERDecoder) (*SearchFilter, error) {
-	// Read the filter using ReadTaggedValue which handles context-specific tags
-	tagNum, constructed, filterData, err := decoder.ReadTaggedValue()
+// maxFilterDepth is the number of filters that can be inside each other. A
+// client that did not bind can send a filter, so the parser must not use stack
+// for each level of a large message.
+const maxFilterDepth = 100
+
+// parseSearchFilter parses a search filter that is inside depth other filters.
+func parseSearchFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error) {
+	tagNum, data, err := readFilterTag(decoder, depth)
 	if err != nil {
 		return nil, err
 	}
 
 	filter := &SearchFilter{Type: tagNum}
+	contents := ber.NewBERDecoder(data)
 
 	switch tagNum {
 	case FilterTagAnd, FilterTagOr:
-		// SET OF Filter
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "AND/OR filter must be constructed", ErrInvalidFilter)
-		}
-		subDecoder := ber.NewBERDecoder(filterData)
-		var children []*SearchFilter
-		for subDecoder.Remaining() > 0 {
-			child, err := parseSearchFilter(subDecoder)
-			if err != nil {
-				return nil, err
-			}
-			children = append(children, child)
-		}
-		filter.Children = children
-
+		filter.Children, err = parseFilterSet(contents, depth+1)
 	case FilterTagNot:
-		// Filter
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "NOT filter must be constructed", ErrInvalidFilter)
-		}
-		subDecoder := ber.NewBERDecoder(filterData)
-		child, err := parseSearchFilter(subDecoder)
-		if err != nil {
-			return nil, err
-		}
-		filter.Child = child
-
+		filter.Child, err = parseSearchFilter(contents, depth+1)
 	case FilterTagEquality, FilterTagGreaterOrEqual, FilterTagLessOrEqual, FilterTagApproxMatch:
-		// AttributeValueAssertion ::= SEQUENCE { attributeDesc, assertionValue }
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "comparison filter must be constructed", ErrInvalidFilter)
-		}
-		subDecoder := ber.NewBERDecoder(filterData)
-
-		attrBytes, err := subDecoder.ReadOctetString()
-		if err != nil {
-			return nil, NewParseError(decoder.Offset(), "failed to read filter attribute", err)
-		}
-		filter.Attribute = string(attrBytes)
-
-		valueBytes, err := subDecoder.ReadOctetString()
-		if err != nil {
-			return nil, NewParseError(decoder.Offset(), "failed to read filter value", err)
-		}
-		filter.Value = valueBytes
-
+		filter.Attribute, filter.Value, err = parseAssertion(contents)
 	case FilterTagSubstrings:
-		// SubstringFilter ::= SEQUENCE { type, substrings SEQUENCE OF choice }
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "substring filter must be constructed", ErrInvalidFilter)
-		}
-		subDecoder := ber.NewBERDecoder(filterData)
-		substrings, attr, err := parseSubstringFilter(subDecoder)
-		if err != nil {
-			return nil, err
-		}
-		filter.Attribute = attr
-		filter.Substrings = substrings
-
+		filter.Substrings, filter.Attribute, err = parseSubstringFilter(contents)
 	case FilterTagPresent:
-		// AttributeDescription (OCTET STRING, but primitive with context tag)
-		if constructed {
-			return nil, NewParseError(decoder.Offset(), "present filter must be primitive", ErrInvalidFilter)
-		}
-		filter.Attribute = string(filterData)
-
+		filter.Attribute = string(data)
 	case FilterTagExtensibleMatch:
-		// MatchingRuleAssertion
-		if !constructed {
-			return nil, NewParseError(decoder.Offset(), "extensible match filter must be constructed", ErrInvalidFilter)
-		}
-		subDecoder := ber.NewBERDecoder(filterData)
-		extMatch, err := parseExtensibleMatch(subDecoder)
+		filter.ExtensibleMatch, err = parseExtensibleMatch(contents)
+	default:
+		err = NewParseError(decoder.Offset(), "unknown filter type", ErrInvalidFilter)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return filter, nil
+}
+
+// readFilterTag reads the type and the contents of a filter. The contents are
+// not a copy, because a copy for each level multiplies the memory.
+func readFilterTag(decoder *ber.BERDecoder, depth int) (tagNum int, data []byte, err error) {
+	if depth > maxFilterDepth {
+		return 0, nil, NewParseError(decoder.Offset(), "filter is nested too deeply", ErrInvalidFilter)
+	}
+	tagNum, constructed, data, err := decoder.ReadTaggedView()
+	if err != nil {
+		return 0, nil, err
+	}
+	// Only the present filter is a plain value.
+	if constructed == (tagNum == FilterTagPresent) {
+		return 0, nil, NewParseError(decoder.Offset(), "filter has the wrong encoding form", ErrInvalidFilter)
+	}
+	return tagNum, data, nil
+}
+
+// parseFilterSet parses the SET OF Filter of an AND or OR filter.
+func parseFilterSet(decoder *ber.BERDecoder, depth int) ([]*SearchFilter, error) {
+	var filters []*SearchFilter
+	for decoder.Remaining() > 0 {
+		filter, err := parseSearchFilter(decoder, depth)
 		if err != nil {
 			return nil, err
 		}
-		filter.ExtensibleMatch = extMatch
-
-	default:
-		return nil, NewParseError(decoder.Offset(), "unknown filter type", ErrInvalidFilter)
+		filters = append(filters, filter)
 	}
+	return filters, nil
+}
 
-	return filter, nil
+// parseAssertion parses an AttributeValueAssertion:
+// SEQUENCE { attributeDesc, assertionValue }
+func parseAssertion(decoder *ber.BERDecoder) (attribute string, value []byte, err error) {
+	name, err := decoder.ReadOctetString()
+	if err != nil {
+		return "", nil, NewParseError(decoder.Offset(), "failed to read filter attribute", err)
+	}
+	value, err = decoder.ReadOctetString()
+	if err != nil {
+		return "", nil, NewParseError(decoder.Offset(), "failed to read filter value", err)
+	}
+	return string(name), value, nil
 }
 
 // parseSubstringFilter parses a substring filter
