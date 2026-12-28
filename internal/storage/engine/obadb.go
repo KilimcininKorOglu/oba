@@ -3,7 +3,6 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -614,55 +613,6 @@ func (db *ObaDB) DropIndex(attribute string) error {
 	}
 
 	return db.indexManager.DropIndex(attribute)
-}
-
-// ClearAll removes all entries from memory, the WAL and the indexes.
-// This is used by cluster replay startup to rebuild deterministic state from Raft log.
-func (db *ObaDB) ClearAll() error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	if db.closed {
-		return ErrDatabaseClosed
-	}
-	if db.readOnly {
-		return ErrDatabaseReadOnly
-	}
-
-	db.commitMu.Lock()
-	defer db.commitMu.Unlock()
-
-	// Without this, a restart would bring the entries back from the WAL.
-	if err := db.wal.Rewrite(imageRecords(nil)); err != nil {
-		return fmt.Errorf("write WAL image: %w", err)
-	}
-	db.dirty = false
-	db.values.clear()
-
-	db.versionStore.Clear()
-	db.uids.dns = nil
-	return errors.Join(db.radixTree.Clear(), db.indexManager.ClearAll())
-}
-
-// ClearIndexes clears all index data.
-// This is called when the main engine is cleared to ensure index consistency.
-func (db *ObaDB) ClearIndexes() error {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
-	if db.closed {
-		return ErrDatabaseClosed
-	}
-
-	if db.readOnly {
-		return ErrDatabaseReadOnly
-	}
-
-	if db.indexManager == nil {
-		return nil
-	}
-
-	return db.indexManager.ClearAll()
 }
 
 // Checkpoint replaces the WAL with an image of the live entries when a

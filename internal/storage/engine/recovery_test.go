@@ -350,22 +350,6 @@ func TestCheckpointsKeepConcurrentCommits(t *testing.T) {
 	checkContent(t, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions()), want)
 }
 
-func TestClearAllSurvivesCrash(t *testing.T) {
-	dir := t.TempDir()
-	db := openTestDB(t, dir, storage.DefaultEngineOptions())
-	putAll(t, db, manyEntries(20))
-	if err := db.ClearAll(); err != nil {
-		t.Fatalf("ClearAll: %v", err)
-	}
-	checkContent(t, db, nil)
-	checkUIDIndex(t, db, "user1", 0)
-
-	putPhoto(t, db, testDN, nil)
-	want := map[string][]byte{testDN: nil}
-	checkContent(t, db, want)
-	checkContent(t, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions()), want)
-}
-
 func TestReadOnlyOpenReadsEntriesAndWritesNothing(t *testing.T) {
 	want := manyEntries(50)
 	dir := t.TempDir()

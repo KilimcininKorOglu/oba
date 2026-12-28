@@ -49,10 +49,6 @@ func TestUIDUniqueAmongUsers(t *testing.T) {
 	closeTestDB(t, db)
 	db = openTestDB(t, dir, storage.DefaultEngineOptions())
 	checkRefused(t, db, userDN("b"), "alice")
-
-	testutil.NoError(t, db.ClearAll())
-	testutil.NoError(t, saveUID(db, userDN("b"), "alice"))
-	checkRefused(t, db, userDN("a"), "alice")
 }
 
 // A uid is free again when its user is gone or has another one, and taken again
