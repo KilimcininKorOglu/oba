@@ -96,11 +96,14 @@ func TestReplicatedListCanBeCleared(t *testing.T) {
 	}
 }
 
-// TestRestoreConfigSnapshot proves that a snapshot carries the replicated values,
-// reaches the running server and leaves the config that readers hold unchanged.
+// TestRestoreConfigSnapshot proves that a snapshot carries what the cluster
+// changed and nothing from the config file of one node, reaches the running
+// server and leaves the config that readers hold unchanged.
 func TestRestoreConfigSnapshot(t *testing.T) {
-	source := NewConfigManager(DefaultConfig(), "")
-	testutil.NoError(t, source.ApplyFromRaft("rest", map[string]string{"rateLimit": "77", "tokenTTL": "2h"}))
+	file := DefaultConfig()
+	file.Server.MaxConnections, file.Server.TLSKey = 12, "/source/server.key"
+	source := NewConfigManager(file, "")
+	testutil.NoError(t, source.ApplyFromRaft("REST", map[string]string{"rateLimit": "77", "tokenTTL": "2h"}))
 	testutil.NoError(t, source.ApplyFromRaft("server", map[string]string{"tlsCert": "/source/server.crt"}))
 	snapshot := testutil.Must(source.GetConfigSnapshot())(t)
 
@@ -111,8 +114,11 @@ func TestRestoreConfigSnapshot(t *testing.T) {
 	restored := waitForUpdate(t, updates)
 	testutil.Equal(t, "rate limit", restored.REST.RateLimit, 77)
 	testutil.Equal(t, "token TTL", restored.REST.TokenTTL, 2*time.Hour)
-	testutil.Equal(t, "certificate of this node", restored.Server.TLSCert, held.Server.TLSCert)
+	testutil.Equal(t, "certificate from the cluster", restored.Server.TLSCert, "/source/server.crt")
+	testutil.Equal(t, "key of this node", restored.Server.TLSKey, held.Server.TLSKey)
+	testutil.Equal(t, "connections of this node", restored.Server.MaxConnections, held.Server.MaxConnections)
 	testutil.Equal(t, "version", target.GetVersion(), source.GetVersion())
+	testutil.Equal(t, "next snapshot", string(testutil.Must(target.GetConfigSnapshot())(t)), string(snapshot))
 	if !reflect.DeepEqual(held, DefaultConfig()) {
 		t.Error("the restore changed the config that a reader holds")
 	}

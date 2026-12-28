@@ -228,15 +228,24 @@ type ACLSnapshot struct {
 	Version       uint64             `json:"version"`
 	DefaultPolicy string             `json:"defaultPolicy"`
 	Rules         []raft.ACLRuleData `json:"rules"`
+
+	// SingleChanges is the value of HasSingleChanges.
+	SingleChanges bool `json:"singleChanges,omitempty"`
 }
 
-// GetACLSnapshot returns the current ACL config as a snapshot for Raft.
+// GetACLSnapshot returns the rules that the cluster stored, as a snapshot for
+// Raft. It returns nil when the rules come only from the ACL file of this node.
 func (m *Manager) GetACLSnapshot() ([]byte, error) {
-	config := m.GetConfig()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if !m.replicated {
+		return nil, nil
+	}
 	return json.Marshal(&ACLSnapshot{
 		Version:       m.version.Load(),
-		DefaultPolicy: config.DefaultPolicy,
-		Rules:         rulesToData(config.Rules),
+		DefaultPolicy: m.config.DefaultPolicy,
+		Rules:         rulesToData(m.config.Rules),
+		SingleChanges: m.singleChanges,
 	})
 }
 
@@ -246,7 +255,7 @@ func (m *Manager) RestoreACLSnapshot(data []byte) error {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return fmt.Errorf("failed to unmarshal ACL snapshot: %w", err)
 	}
-	if err := m.applyFromRaft(replaceAll(snapshot.Rules, snapshot.DefaultPolicy), true); err != nil {
+	if err := m.applyFromRaft(replaceAll(snapshot.Rules, snapshot.DefaultPolicy), !snapshot.SingleChanges); err != nil {
 		return err
 	}
 	m.version.Store(snapshot.Version)

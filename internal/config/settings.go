@@ -13,9 +13,6 @@ type setting struct {
 	set func(c *Config, value string) error
 	// yaml returns the value in the form of the config file.
 	yaml func(c *Config) string
-	// nodeLocal keeps the value out of a Raft snapshot, because it names a file
-	// of one node.
-	nodeLocal bool
 }
 
 // sectionSettings holds the values that can change at runtime, by lowercase
@@ -29,8 +26,8 @@ var sectionSettings = map[string]map[string]setting{
 		"maxConnections": intSetting(func(c *Config) *int { return &c.Server.MaxConnections }),
 		"readTimeout":    durationSetting(func(c *Config) *time.Duration { return &c.Server.ReadTimeout }),
 		"writeTimeout":   durationSetting(func(c *Config) *time.Duration { return &c.Server.WriteTimeout }),
-		"tlsCert":        nodeLocal(stringSetting(func(c *Config) *string { return &c.Server.TLSCert })),
-		"tlsKey":         nodeLocal(stringSetting(func(c *Config) *string { return &c.Server.TLSKey })),
+		"tlsCert":        stringSetting(func(c *Config) *string { return &c.Server.TLSCert }),
+		"tlsKey":         stringSetting(func(c *Config) *string { return &c.Server.TLSKey }),
 	},
 	"security.ratelimit": {
 		"enabled":         boolSetting(func(c *Config) *bool { return &c.Security.RateLimit.Enabled }),
@@ -52,11 +49,6 @@ var sectionSettings = map[string]map[string]setting{
 		"tokenTTL":    durationSetting(func(c *Config) *time.Duration { return &c.REST.TokenTTL }),
 		"corsOrigins": listSetting(func(c *Config) *[]string { return &c.REST.CORSOrigins }),
 	},
-}
-
-func nodeLocal(s setting) setting {
-	s.nodeLocal = true
-	return s
 }
 
 func stringSetting(field func(*Config) *string) setting {
@@ -173,26 +165,26 @@ func (c *Config) withChanges(older, newer *Config) (*Config, error) {
 	return changed, nil
 }
 
-// snapshotSettings returns the replicated values, keyed by section and key.
-func (c *Config) snapshotSettings() map[string]string {
-	data := make(map[string]string)
-	for section, settings := range sectionSettings {
-		for key, s := range settings {
-			if !s.nodeLocal {
-				data[section+"."+key] = s.get(c)
-			}
+// settingNames returns data with the section before each key, which is the form
+// of withSnapshot. It leaves out keys that withSettings ignores.
+func settingNames(section string, data map[string]string) map[string]string {
+	section = strings.ToLower(section)
+	named := make(map[string]string, len(data))
+	for key, value := range data {
+		if _, ok := sectionSettings[section][key]; ok {
+			named[section+"."+key] = value
 		}
 	}
-	return data
+	return named
 }
 
-// withSnapshot returns a copy of c with the values of snapshotSettings set.
+// withSnapshot returns a copy of c with the named values set.
 func (c *Config) withSnapshot(data map[string]string) (*Config, error) {
 	changed := copyConfig(c)
 	for section, settings := range sectionSettings {
 		for key, s := range settings {
 			value, ok := data[section+"."+key]
-			if !ok || s.nodeLocal {
+			if !ok {
 				continue
 			}
 			if err := s.set(changed, value); err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -19,9 +20,10 @@ type ConfigManager struct {
 	load       func() (*Config, error)
 	version    atomic.Uint64 // Config version for Raft sync
 
-	mu       sync.RWMutex // guards config and onUpdate
-	config   *Config
-	onUpdate func(old, new *Config)
+	mu         sync.RWMutex // guards config, replicated and onUpdate
+	config     *Config
+	replicated map[string]string // the settings that came from Raft
+	onUpdate   func(old, new *Config)
 
 	fileMu     sync.Mutex // guards the config file and fileConfig
 	fileConfig *Config    // the last content of the file, to find an edit
@@ -35,6 +37,7 @@ func NewConfigManager(cfg *Config, configFile string) *ConfigManager {
 	return &ConfigManager{
 		configFile: configFile,
 		config:     cfg,
+		replicated: make(map[string]string),
 		fileConfig: cfg,
 		applied:    cfg,
 		load:       func() (*Config, error) { return loadValidConfig(configFile) },
@@ -487,6 +490,7 @@ func (m *ConfigManager) ApplyFromRaft(section string, data map[string]string) er
 		return err
 	}
 	m.config = newConfig
+	maps.Copy(m.replicated, settingNames(section, data))
 	m.version.Add(1)
 	go m.applyUpdates() // It logs, and in a cluster a log line waits for this Raft command.
 	return nil
@@ -498,14 +502,16 @@ type ConfigSnapshot struct {
 	Data    map[string]string `json:"data"`
 }
 
-// GetConfigSnapshot returns the current config as a snapshot for Raft.
+// GetConfigSnapshot returns the settings that the cluster changed. It stands for
+// the changes in the Raft log, so a setting that comes only from the config file
+// of this node is not in it.
 func (m *ConfigManager) GetConfigSnapshot() ([]byte, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	return json.Marshal(&ConfigSnapshot{
 		Version: m.version.Load(),
-		Data:    m.config.snapshotSettings(),
+		Data:    m.replicated,
 	})
 }
 
@@ -524,6 +530,7 @@ func (m *ConfigManager) RestoreConfigSnapshot(data []byte) error {
 		return fmt.Errorf("failed to restore config snapshot: %w", err)
 	}
 	m.config = newConfig
+	maps.Copy(m.replicated, snapshot.Data)
 	m.version.Store(snapshot.Version)
 	go m.applyUpdates() // As in ApplyFromRaft.
 	return nil
