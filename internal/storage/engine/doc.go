@@ -70,7 +70,7 @@
 //
 // Perform maintenance operations:
 //
-//	// Checkpoint WAL to data file
+//	// Replace the WAL with a compact copy of the committed entries
 //	eng.Checkpoint()
 //
 //	// Compact to reclaim space

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -312,6 +313,34 @@ func TestPeriodicCheckpointShrinksWAL(t *testing.T) {
 		}
 	}
 	checkContent(t, db, map[string][]byte{testDN: testPhoto(50_000, 'a')})
+}
+
+// A checkpoint that runs between two commits must not drop either of them.
+func TestCheckpointsKeepConcurrentCommits(t *testing.T) {
+	dir := t.TempDir()
+	db := openTestDB(t, dir, storage.DefaultEngineOptions().WithCheckpointInterval(time.Millisecond))
+
+	const writers, perWriter = 4, 20
+	want := make(map[string][]byte)
+	var group sync.WaitGroup
+	for w := range writers {
+		for i := range perWriter {
+			want[fmt.Sprintf("uid=w%d-%d,dc=example,dc=com", w, i)] = []byte("x")
+		}
+		group.Go(func() {
+			for i := range perWriter {
+				dn := fmt.Sprintf("uid=w%d-%d,dc=example,dc=com", w, i)
+				err := storage.Update(db, func(tx any) error {
+					return db.Put(tx, newPhotoEntry(dn, []byte("x")))
+				})
+				if err != nil {
+					t.Errorf("put %s: %v", dn, err)
+				}
+			}
+		})
+	}
+	group.Wait()
+	checkContent(t, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions()), want)
 }
 
 func TestClearAllSurvivesCrash(t *testing.T) {
