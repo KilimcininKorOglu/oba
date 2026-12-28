@@ -25,6 +25,8 @@ var (
 	ErrMessageTooLarge = errors.New("server: message too large")
 	// ErrTLSRequired is returned when TLS is required but not active
 	ErrTLSRequired = errors.New("server: TLS required for this operation")
+	// errEncodeResponse is returned when a response could not be encoded
+	errEncodeResponse = errors.New("server: failed to encode response")
 )
 
 // MaxMessageSize is the maximum size of an LDAP message (16 MB)
@@ -122,42 +124,13 @@ func (c *Connection) Handle() {
 		"client", c.conn.RemoteAddr().String(),
 		"tls", c.isTLS)
 
-	defer func() {
-		// Log connection closed (debug level - not audit relevant)
-		c.logger.Debug("connection closed",
-			"client", c.conn.RemoteAddr().String(),
-			"duration_ms", time.Since(c.startTime).Milliseconds())
-		c.Close()
-	}()
+	defer c.finish()
 
-	for {
-		// Check if connection is closed
-		c.mu.Lock()
-		if c.closed {
-			c.mu.Unlock()
-			return
-		}
-		c.mu.Unlock()
-
+	for !c.isClosed() {
 		// Read the next message
 		msg, err := c.ReadMessage()
 		if err != nil {
-			// Check for expected closure conditions
-			if err == io.EOF || errors.Is(err, net.ErrClosed) || c.isClosed() {
-				return
-			}
-			// Log error and continue or close based on severity
-			if errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidMessage) {
-				// Protocol error - close connection
-				c.logger.Warn("protocol error",
-					"error", err.Error(),
-					"client", c.conn.RemoteAddr().String())
-				return
-			}
-			// Network error - close connection
-			c.logger.Warn("network error",
-				"error", err.Error(),
-				"client", c.conn.RemoteAddr().String())
+			c.logReadError(err)
 			return
 		}
 
@@ -182,6 +155,34 @@ func (c *Connection) Handle() {
 			}
 		}
 	}
+}
+
+// finish closes the connection at the end of the message loop.
+func (c *Connection) finish() {
+	// Debug level - not audit relevant
+	c.logger.Debug("connection closed",
+		"client", c.conn.RemoteAddr().String(),
+		"duration_ms", time.Since(c.startTime).Milliseconds())
+	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		c.logger.Debug("connection close error",
+			"error", err.Error(),
+			"client", c.conn.RemoteAddr().String())
+	}
+}
+
+// logReadError logs why the message loop ends, unless the connection was
+// closed in the expected way.
+func (c *Connection) logReadError(err error) {
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || c.isClosed() {
+		return
+	}
+	reason := "network error"
+	if errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidMessage) {
+		reason = "protocol error"
+	}
+	c.logger.Warn(reason,
+		"error", err.Error(),
+		"client", c.conn.RemoteAddr().String())
 }
 
 // dispatchMessage dispatches a message to the appropriate handler.
@@ -623,6 +624,10 @@ func (c *Connection) readLength() (int, []byte, error) {
 
 // WriteMessage writes an LDAP message to the connection.
 func (c *Connection) WriteMessage(msg *ldap.LDAPMessage) error {
+	if msg == nil {
+		return errEncodeResponse
+	}
+
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()

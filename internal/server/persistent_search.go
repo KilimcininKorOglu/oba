@@ -3,6 +3,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
@@ -202,30 +204,12 @@ func (h *PersistentSearchHandler) Handle(
 		return
 	}
 
-	// Create watch filter based on search request
-	watchFilter := stream.WatchFilter{
-		BaseDN: req.BaseObject,
-		Scope:  int(req.Scope),
-	}
-
-	// Map change types to operations
-	var ops []stream.OperationType
-	if ctrl.ChangeTypes&ChangeTypeAdd != 0 {
-		ops = append(ops, stream.OpInsert)
-	}
-	if ctrl.ChangeTypes&ChangeTypeDelete != 0 {
-		ops = append(ops, stream.OpDelete)
-	}
-	if ctrl.ChangeTypes&ChangeTypeModify != 0 {
-		ops = append(ops, stream.OpUpdate)
-	}
-	if ctrl.ChangeTypes&ChangeTypeModDN != 0 {
-		ops = append(ops, stream.OpModifyDN)
-	}
-	watchFilter.Operations = ops
-
 	// Subscribe to changes
-	sub := h.backend.Watch(watchFilter)
+	sub := h.backend.Watch(stream.WatchFilter{
+		BaseDN:     req.BaseObject,
+		Scope:      int(req.Scope),
+		Operations: watchedOperations(ctrl.ChangeTypes),
+	})
 	if sub == nil {
 		h.sendSearchDone(conn, messageID, ldap.ResultUnwillingToPerform, "failed to subscribe")
 		return
@@ -254,30 +238,59 @@ func (h *PersistentSearchHandler) Handle(
 	// Send initial results if not changesOnly
 	if !ctrl.ChangesOnly {
 		if err := h.sendInitialResults(conn, req, messageID); err != nil {
+			h.sendSearchDone(conn, messageID, ldap.ResultOperationsError, err.Error())
 			return
 		}
 	}
 
-	// Stream changes
+	if err := h.streamChanges(ctx, conn, sub, messageID, ctrl.ReturnECs); err != nil {
+		h.sendSearchDone(conn, messageID, ldap.ResultOperationsError, err.Error())
+		return
+	}
+	h.sendSearchDone(conn, messageID, ldap.ResultSuccess, "")
+}
+
+// streamChanges sends change events until the subscription or ctx ends.
+func (h *PersistentSearchHandler) streamChanges(
+	ctx context.Context,
+	conn *Connection,
+	sub *stream.Subscriber,
+	messageID int,
+	returnECs bool,
+) error {
 	for {
 		select {
 		case event, ok := <-sub.Channel:
 			if !ok {
-				// Channel closed
-				h.sendSearchDone(conn, messageID, ldap.ResultSuccess, "")
-				return
+				return nil
 			}
-
-			// Send the change as a search result entry
-			if err := h.sendChangeEvent(conn, messageID, &event, ctrl.ReturnECs); err != nil {
-				return
+			if err := h.sendChangeEvent(conn, messageID, &event, returnECs); err != nil {
+				return err
 			}
 
 		case <-ctx.Done():
-			h.sendSearchDone(conn, messageID, ldap.ResultSuccess, "")
-			return
+			return nil
 		}
 	}
+}
+
+// watchedOperations maps the change types of the control to operations.
+func watchedOperations(changeTypes int) []stream.OperationType {
+	var ops []stream.OperationType
+	for _, m := range []struct {
+		changeType int
+		op         stream.OperationType
+	}{
+		{ChangeTypeAdd, stream.OpInsert},
+		{ChangeTypeDelete, stream.OpDelete},
+		{ChangeTypeModify, stream.OpUpdate},
+		{ChangeTypeModDN, stream.OpModifyDN},
+	} {
+		if changeTypes&m.changeType != 0 {
+			ops = append(ops, m.op)
+		}
+	}
+	return ops
 }
 
 // sendInitialResults sends the initial search results before streaming changes.
@@ -302,8 +315,7 @@ func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, req *ldap
 
 		// Build and send search entry
 		searchEntry := h.buildSearchEntry(entry, req.Attributes, req.TypesOnly)
-		msg := h.createSearchEntryResponse(messageID, searchEntry, nil)
-		if err := conn.WriteMessage(msg); err != nil {
+		if err := h.sendSearchEntry(conn, messageID, searchEntry, nil); err != nil {
 			return err
 		}
 		count++
@@ -330,8 +342,7 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 				ChangeNumber: event.Token,
 			}
 		}
-		msg := h.createSearchEntryResponse(messageID, searchEntry, ecn)
-		return conn.WriteMessage(msg)
+		return h.sendSearchEntry(conn, messageID, searchEntry, ecn)
 	}
 
 	// For other operations, send the entry
@@ -357,8 +368,7 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 		}
 	}
 
-	msg := h.createSearchEntryResponse(messageID, searchEntry, ecn)
-	return conn.WriteMessage(msg)
+	return h.sendSearchEntry(conn, messageID, searchEntry, ecn)
 }
 
 // buildSearchEntry builds a SearchEntry from a storage.Entry.
@@ -387,71 +397,37 @@ func (h *PersistentSearchHandler) buildSearchEntry(entry *storage.Entry, request
 	return searchEntry
 }
 
-// createSearchEntryResponse creates a SearchResultEntry message with optional ECN control.
-func (h *PersistentSearchHandler) createSearchEntryResponse(
+// sendSearchEntry sends a SearchResultEntry message with optional ECN control.
+func (h *PersistentSearchHandler) sendSearchEntry(
+	conn *Connection,
 	messageID int,
 	entry *SearchEntry,
 	ecn *EntryChangeNotification,
-) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(256)
-
-	// Write objectName (LDAPDN)
-	if err := encoder.WriteOctetString([]byte(entry.DN)); err != nil {
-		return nil
+) error {
+	msg := conn.createSearchEntryResponse(messageID, entry)
+	if msg == nil {
+		return errEncodeResponse
 	}
-
-	// Write attributes (SEQUENCE OF PartialAttribute)
-	attrListPos := encoder.BeginSequence()
-	for _, attr := range entry.Attributes {
-		attrPos := encoder.BeginSequence()
-		if err := encoder.WriteOctetString([]byte(attr.Type)); err != nil {
-			return nil
-		}
-		valSetPos := encoder.BeginSet()
-		for _, value := range attr.Values {
-			if err := encoder.WriteOctetString(value); err != nil {
-				return nil
-			}
-		}
-		encoder.EndSet(valSetPos)
-		encoder.EndSequence(attrPos)
-	}
-	encoder.EndSequence(attrListPos)
-
-	msg := &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationSearchResultEntry,
-			Data: encoder.Bytes(),
-		},
-	}
-
-	// Add ECN control if requested
 	if ecn != nil {
 		ctrl, err := ecn.ToLDAPControl()
-		if err == nil {
-			msg.Controls = append(msg.Controls, ctrl)
+		if err != nil {
+			return err
 		}
+		msg.Controls = append(msg.Controls, ctrl)
 	}
-
-	return msg
+	return conn.WriteMessage(msg)
 }
 
-// sendSearchDone sends a SearchResultDone message.
+// sendSearchDone sends a SearchResultDone message. The search is over in any
+// case, so a failed write is only logged. A client that closed the connection
+// expects no message.
 func (h *PersistentSearchHandler) sendSearchDone(conn *Connection, messageID int, resultCode ldap.ResultCode, message string) {
-	encoder := ber.NewBEREncoder(128)
-	encoder.WriteEnumerated(int64(resultCode))
-	encoder.WriteOctetString([]byte(""))
-	encoder.WriteOctetString([]byte(message))
-
-	msg := &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationSearchResultDone,
-			Data: encoder.Bytes(),
-		},
+	err := conn.WriteMessage(conn.createSearchDoneResponse(messageID, resultCode, "", message))
+	if err != nil && !errors.Is(err, ErrConnectionClosed) && !errors.Is(err, net.ErrClosed) {
+		conn.Logger().Warn("persistent search done write error",
+			"error", err.Error(),
+			"message_id", messageID)
 	}
-	conn.WriteMessage(msg)
 }
 
 // CancelSession cancels a persistent search session for a connection.

@@ -14,6 +14,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -53,7 +54,9 @@ func main() {
 	be := newSimpleBackend(cfg)
 
 	// Add some sample entries
-	addSampleEntries(be)
+	if err := addSampleEntries(be); err != nil {
+		log.Fatalf("Failed to add sample entries: %v", err)
+	}
 
 	// Create handler with custom bind and search handlers
 	handler := server.NewHandler()
@@ -102,7 +105,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to start listener: %v", err)
 	}
-	defer listener.Close()
 
 	logger.Info("LDAP server started",
 		"address", cfg.Server.Address,
@@ -116,7 +118,9 @@ func main() {
 	go func() {
 		<-sigChan
 		logger.Info("Shutting down...")
-		listener.Close()
+		if err := listener.Close(); err != nil {
+			log.Fatalf("Failed to close listener: %v", err)
+		}
 	}()
 
 	// Accept connections
@@ -124,7 +128,7 @@ func main() {
 		conn, err := listener.Accept()
 		if err != nil {
 			// Check if we're shutting down
-			if opErr, ok := err.(*net.OpError); ok && opErr.Err.Error() == "use of closed network connection" {
+			if errors.Is(err, net.ErrClosed) {
 				break
 			}
 			logger.Error("Accept error", "error", err)
@@ -184,27 +188,28 @@ func (b *simpleBackend) Add(entry *backend.Entry) error {
 	return nil
 }
 
-func addSampleEntries(be *simpleBackend) {
-	// Add base entry
+func addSampleEntries(be *simpleBackend) error {
 	base := backend.NewEntry("dc=example,dc=com")
 	base.SetAttribute("objectclass", "domain", "top")
 	base.SetAttribute("dc", "example")
-	be.Add(base)
 
-	// Add users OU
 	users := backend.NewEntry("ou=users,dc=example,dc=com")
 	users.SetAttribute("objectclass", "organizationalUnit", "top")
 	users.SetAttribute("ou", "users")
-	be.Add(users)
 
-	// Add sample user
 	alice := backend.NewEntry("uid=alice,ou=users,dc=example,dc=com")
 	alice.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
 	alice.SetAttribute("uid", "alice")
 	alice.SetAttribute("cn", "Alice Smith")
 	alice.SetAttribute("sn", "Smith")
 	alice.SetAttribute("mail", "alice@example.com")
-	be.Add(alice)
+
+	for _, entry := range []*backend.Entry{base, users, alice} {
+		if err := be.Add(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func convertFilter(f *ldap.SearchFilter) *filter.Filter {

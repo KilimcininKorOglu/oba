@@ -156,9 +156,7 @@ func (l *LDAPSListener) Stop() error {
 	close(l.done)
 
 	// Close the listener to unblock Accept()
-	if l.listener != nil {
-		l.listener.Close()
-	}
+	err := l.listener.Close()
 
 	l.mu.Unlock()
 
@@ -168,7 +166,7 @@ func (l *LDAPSListener) Stop() error {
 	l.logger.Info("LDAPS listener stopped",
 		"address", l.config.Address)
 
-	return nil
+	return err
 }
 
 // acceptLoop accepts incoming TLS connections.

@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
 
@@ -224,7 +225,7 @@ func HandleStartTLS(conn *TLSConnection, messageID int, req *ExtendedRequest, ha
 	if resp.Result.ResultCode == ldap.ResultSuccess {
 		if err := handler.UpgradeToTLS(conn); err != nil {
 			// Connection is in an undefined state after failed handshake
-			conn.Close()
+			fsutil.CloseInto(&err, conn)
 			return err
 		}
 	}
