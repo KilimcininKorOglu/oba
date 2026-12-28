@@ -91,6 +91,7 @@ func TestAdminOnlyMiddleware(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
 	adminToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken(cookieTestRootDN))(t))
+	spacedToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken("cn=admin, dc=example, dc=com"))(t))
 	userToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken(user))(t))
 
 	tests := []struct {
@@ -100,6 +101,7 @@ func TestAdminOnlyMiddleware(t *testing.T) {
 		status  int
 	}{
 		{"admin", "/config", adminToken, http.StatusNoContent},
+		{"admin who wrote spaces in the DN", "/config", spacedToken, http.StatusNoContent},
 		{"user", "/config", userToken, http.StatusForbidden},
 		{"user below an admin path", "/config/logging", userToken, http.StatusForbidden},
 		{"user on an excluded path", "/config/public", userToken, http.StatusNoContent},

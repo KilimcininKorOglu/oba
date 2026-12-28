@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 )
 
@@ -304,10 +305,11 @@ func AdminOnlyMiddleware(adminDNs []string, adminPaths []string, excludePaths []
 				return
 			}
 
-			// Check if user is admin
-			normalizedBindDN := strings.ToLower(bindDN)
+			// The login accepts every spelling of a DN, so compare DNs, not text.
+			matcher := acl.NewMatcher()
+			normalizedBindDN := matcher.NormalizeDN(bindDN)
 			isAdmin := slices.ContainsFunc(adminDNs, func(adminDN string) bool {
-				return strings.ToLower(adminDN) == normalizedBindDN
+				return matcher.NormalizeDN(adminDN) == normalizedBindDN
 			})
 			if !isAdmin {
 				writeError(w, http.StatusForbidden, "forbidden", "admin access required")
