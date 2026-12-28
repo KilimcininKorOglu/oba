@@ -84,29 +84,8 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// In cluster mode, route through Raft
 	if h.clusterBackend != nil {
-		if !h.clusterBackend.IsLeader() {
-			writeError(w, http.StatusServiceUnavailable, "not_leader",
-				"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
-			return
-		}
-
-		// Convert to string map for Raft serialization
-		stringData := config.ToStringMap(data)
-		version := h.configManager.GetVersion() + 1
-
-		if err := h.clusterBackend.ProposeConfigChange(section, stringData, version); err != nil {
-			writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
-			return
-		}
-
-		h.auditLog(r, "config updated via Raft", "section", section)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"message":    "config section updated and replicated",
-			"section":    section,
-			"replicated": true,
-		})
+		h.replicateConfigSection(w, r, section, data)
 		return
 	}
 
@@ -124,6 +103,37 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 		"message": "config section updated",
 		"section": section,
 		"config":  updated,
+	})
+}
+
+// replicateConfigSection writes a valid config change to the Raft log.
+func (h *Handlers) replicateConfigSection(w http.ResponseWriter, r *http.Request, section string, data map[string]interface{}) {
+	if !h.clusterBackend.IsLeader() {
+		writeError(w, http.StatusServiceUnavailable, "not_leader",
+			"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+		return
+	}
+
+	values, err := config.ToStringMap(data)
+	if err == nil {
+		err = h.configManager.CheckUpdate(section, values)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "update_failed", err.Error())
+		return
+	}
+
+	version := h.configManager.GetVersion() + 1
+	if err := h.clusterBackend.ProposeConfigChange(section, values, version); err != nil {
+		writeError(w, http.StatusInternalServerError, "replication_failed", err.Error())
+		return
+	}
+
+	h.auditLog(r, "config updated via Raft", "section", section)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message":    "config section updated and replicated",
+		"section":    section,
+		"replicated": true,
 	})
 }
 

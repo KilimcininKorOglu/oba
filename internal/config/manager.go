@@ -3,11 +3,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
@@ -18,7 +16,7 @@ type ConfigManager struct {
 	configFile string
 	mu         sync.RWMutex
 	onUpdate   func(old, new *Config)
-	version    uint64 // Config version for Raft sync
+	version    atomic.Uint64 // Config version for Raft sync
 }
 
 // NewConfigManager creates a new config manager.
@@ -135,243 +133,154 @@ type StorageConfigJSON struct {
 
 // ToJSON returns config as JSON-serializable struct with sensitive data masked.
 func (m *ConfigManager) ToJSON() *ConfigJSON {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	c := m.GetConfig()
 
 	return &ConfigJSON{
-		Server: ServerConfigJSON{
-			Address:        m.config.Server.Address,
-			TLSAddress:     m.config.Server.TLSAddress,
-			MaxConnections: m.config.Server.MaxConnections,
-			ReadTimeout:    m.config.Server.ReadTimeout.String(),
-			WriteTimeout:   m.config.Server.WriteTimeout.String(),
-			TLSCert:        m.config.Server.TLSCert,
-			TLSKey:         maskPath(m.config.Server.TLSKey),
-		},
+		Server: serverJSON(&c.Server),
 		Directory: DirectoryConfigJSON{
-			BaseDN: m.config.Directory.BaseDN,
-			RootDN: m.config.Directory.RootDN,
+			BaseDN: c.Directory.BaseDN,
+			RootDN: c.Directory.RootDN,
 		},
-		Logging: LogConfigJSON{
-			Level:  m.config.Logging.Level,
-			Format: m.config.Logging.Format,
-			Output: m.config.Logging.Output,
-		},
-		Security: SecurityConfigJSON{
-			RateLimit: RateLimitConfigJSON{
-				Enabled:         m.config.Security.RateLimit.Enabled,
-				MaxAttempts:     m.config.Security.RateLimit.MaxAttempts,
-				LockoutDuration: m.config.Security.RateLimit.LockoutDuration.String(),
-			},
-			PasswordPolicy: PasswordPolicyConfigJSON{
-				Enabled:          m.config.Security.PasswordPolicy.Enabled,
-				MinLength:        m.config.Security.PasswordPolicy.MinLength,
-				RequireUppercase: m.config.Security.PasswordPolicy.RequireUppercase,
-				RequireLowercase: m.config.Security.PasswordPolicy.RequireLowercase,
-				RequireDigit:     m.config.Security.PasswordPolicy.RequireDigit,
-				RequireSpecial:   m.config.Security.PasswordPolicy.RequireSpecial,
-				MaxAge:           m.config.Security.PasswordPolicy.MaxAge.String(),
-				HistoryCount:     m.config.Security.PasswordPolicy.HistoryCount,
-			},
-			Encryption: EncryptionConfigJSON{
-				Enabled: m.config.Security.Encryption.Enabled,
-				KeyFile: maskPath(m.config.Security.Encryption.KeyFile),
-			},
-		},
-		REST: RESTConfigJSON{
-			Enabled:        m.config.REST.Enabled,
-			Address:        m.config.REST.Address,
-			RateLimit:      m.config.REST.RateLimit,
-			TokenTTL:       m.config.REST.TokenTTL.String(),
-			CORSOrigins:    m.config.REST.CORSOrigins,
-			JWTSecret:      "********",
-			InternalSecret: "********",
-		},
-		Storage: StorageConfigJSON{
-			DataDir:            m.config.Storage.DataDir,
-			PageSize:           m.config.Storage.PageSize,
-			BufferPoolSize:     m.config.Storage.BufferPoolSize,
-			CheckpointInterval: m.config.Storage.CheckpointInterval.String(),
-		},
+		Logging:  loggingJSON(&c.Logging),
+		Security: securityJSON(&c.Security),
+		REST:     restJSON(&c.REST),
+		Storage:  storageJSON(&c.Storage),
 	}
 }
 
 // GetSection returns a specific config section.
-func (m *ConfigManager) GetSection(section string) (interface{}, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+func (m *ConfigManager) GetSection(section string) (any, error) {
+	c := m.GetConfig()
 
 	switch strings.ToLower(section) {
 	case "server":
-		return ServerConfigJSON{
-			Address:        m.config.Server.Address,
-			TLSAddress:     m.config.Server.TLSAddress,
-			MaxConnections: m.config.Server.MaxConnections,
-			ReadTimeout:    m.config.Server.ReadTimeout.String(),
-			WriteTimeout:   m.config.Server.WriteTimeout.String(),
-			TLSCert:        m.config.Server.TLSCert,
-			TLSKey:         maskPath(m.config.Server.TLSKey),
-		}, nil
+		return serverJSON(&c.Server), nil
 	case "logging":
-		return LogConfigJSON{
-			Level:  m.config.Logging.Level,
-			Format: m.config.Logging.Format,
-			Output: m.config.Logging.Output,
-		}, nil
+		return loggingJSON(&c.Logging), nil
 	case "security":
-		return SecurityConfigJSON{
-			RateLimit: RateLimitConfigJSON{
-				Enabled:         m.config.Security.RateLimit.Enabled,
-				MaxAttempts:     m.config.Security.RateLimit.MaxAttempts,
-				LockoutDuration: m.config.Security.RateLimit.LockoutDuration.String(),
-			},
-			PasswordPolicy: PasswordPolicyConfigJSON{
-				Enabled:          m.config.Security.PasswordPolicy.Enabled,
-				MinLength:        m.config.Security.PasswordPolicy.MinLength,
-				RequireUppercase: m.config.Security.PasswordPolicy.RequireUppercase,
-				RequireLowercase: m.config.Security.PasswordPolicy.RequireLowercase,
-				RequireDigit:     m.config.Security.PasswordPolicy.RequireDigit,
-				RequireSpecial:   m.config.Security.PasswordPolicy.RequireSpecial,
-				MaxAge:           m.config.Security.PasswordPolicy.MaxAge.String(),
-				HistoryCount:     m.config.Security.PasswordPolicy.HistoryCount,
-			},
-			Encryption: EncryptionConfigJSON{
-				Enabled: m.config.Security.Encryption.Enabled,
-				KeyFile: maskPath(m.config.Security.Encryption.KeyFile),
-			},
-		}, nil
+		return securityJSON(&c.Security), nil
 	case "rest":
-		return RESTConfigJSON{
-			Enabled:        m.config.REST.Enabled,
-			Address:        m.config.REST.Address,
-			RateLimit:      m.config.REST.RateLimit,
-			TokenTTL:       m.config.REST.TokenTTL.String(),
-			CORSOrigins:    m.config.REST.CORSOrigins,
-			JWTSecret:      "********",
-			InternalSecret: "********",
-		}, nil
+		return restJSON(&c.REST), nil
 	case "storage":
-		return StorageConfigJSON{
-			DataDir:            m.config.Storage.DataDir,
-			PageSize:           m.config.Storage.PageSize,
-			BufferPoolSize:     m.config.Storage.BufferPoolSize,
-			CheckpointInterval: m.config.Storage.CheckpointInterval.String(),
-		}, nil
+		return storageJSON(&c.Storage), nil
 	default:
 		return nil, fmt.Errorf("unknown section: %s", section)
 	}
 }
 
-// UpdateSection updates a config section with hot-reload support.
-func (m *ConfigManager) UpdateSection(section string, data map[string]interface{}) error {
+func serverJSON(c *ServerConfig) ServerConfigJSON {
+	return ServerConfigJSON{
+		Address:        c.Address,
+		TLSAddress:     c.TLSAddress,
+		MaxConnections: c.MaxConnections,
+		ReadTimeout:    c.ReadTimeout.String(),
+		WriteTimeout:   c.WriteTimeout.String(),
+		TLSCert:        c.TLSCert,
+		TLSKey:         c.TLSKey,
+	}
+}
+
+func loggingJSON(c *LogConfig) LogConfigJSON {
+	return LogConfigJSON{
+		Level:  c.Level,
+		Format: c.Format,
+		Output: c.Output,
+	}
+}
+
+func securityJSON(c *SecurityConfig) SecurityConfigJSON {
+	return SecurityConfigJSON{
+		RateLimit: RateLimitConfigJSON{
+			Enabled:         c.RateLimit.Enabled,
+			MaxAttempts:     c.RateLimit.MaxAttempts,
+			LockoutDuration: c.RateLimit.LockoutDuration.String(),
+		},
+		PasswordPolicy: PasswordPolicyConfigJSON{
+			Enabled:          c.PasswordPolicy.Enabled,
+			MinLength:        c.PasswordPolicy.MinLength,
+			RequireUppercase: c.PasswordPolicy.RequireUppercase,
+			RequireLowercase: c.PasswordPolicy.RequireLowercase,
+			RequireDigit:     c.PasswordPolicy.RequireDigit,
+			RequireSpecial:   c.PasswordPolicy.RequireSpecial,
+			MaxAge:           c.PasswordPolicy.MaxAge.String(),
+			HistoryCount:     c.PasswordPolicy.HistoryCount,
+		},
+		Encryption: EncryptionConfigJSON{
+			Enabled: c.Encryption.Enabled,
+			KeyFile: c.Encryption.KeyFile,
+		},
+	}
+}
+
+func restJSON(c *RESTConfig) RESTConfigJSON {
+	return RESTConfigJSON{
+		Enabled:        c.Enabled,
+		Address:        c.Address,
+		RateLimit:      c.RateLimit,
+		TokenTTL:       c.TokenTTL.String(),
+		CORSOrigins:    c.CORSOrigins,
+		JWTSecret:      "********",
+		InternalSecret: "********",
+	}
+}
+
+func storageJSON(c *StorageConfig) StorageConfigJSON {
+	return StorageConfigJSON{
+		DataDir:            c.DataDir,
+		PageSize:           c.PageSize,
+		BufferPoolSize:     c.BufferPoolSize,
+		CheckpointInterval: c.CheckpointInterval.String(),
+	}
+}
+
+// UpdateSection updates a config section with hot-reload support. It changes
+// nothing when one of the values is invalid.
+func (m *ConfigManager) UpdateSection(section string, data map[string]any) error {
+	values, err := ToStringMap(data)
+	if err != nil {
+		return err
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	oldConfig := m.config
-	newConfig := copyConfig(oldConfig)
-
-	switch strings.ToLower(section) {
-	case "logging":
-		if v, ok := data["level"].(string); ok {
-			newConfig.Logging.Level = v
-		}
-		if v, ok := data["format"].(string); ok {
-			newConfig.Logging.Format = v
-		}
-	case "server":
-		if v, ok := data["maxConnections"].(float64); ok {
-			newConfig.Server.MaxConnections = int(v)
-		}
-		if v, ok := data["readTimeout"].(string); ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Server.ReadTimeout = d
-			}
-		}
-		if v, ok := data["writeTimeout"].(string); ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Server.WriteTimeout = d
-			}
-		}
-		if v, ok := data["tlsCert"].(string); ok {
-			newConfig.Server.TLSCert = v
-		}
-		if v, ok := data["tlsKey"].(string); ok {
-			newConfig.Server.TLSKey = v
-		}
-	case "security.ratelimit":
-		if v, ok := data["enabled"].(bool); ok {
-			newConfig.Security.RateLimit.Enabled = v
-		}
-		if v, ok := data["maxAttempts"].(float64); ok {
-			newConfig.Security.RateLimit.MaxAttempts = int(v)
-		}
-		if v, ok := data["lockoutDuration"].(string); ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Security.RateLimit.LockoutDuration = d
-			}
-		}
-	case "security.passwordpolicy":
-		if v, ok := data["enabled"].(bool); ok {
-			newConfig.Security.PasswordPolicy.Enabled = v
-		}
-		if v, ok := data["minLength"].(float64); ok {
-			newConfig.Security.PasswordPolicy.MinLength = int(v)
-		}
-		if v, ok := data["requireUppercase"].(bool); ok {
-			newConfig.Security.PasswordPolicy.RequireUppercase = v
-		}
-		if v, ok := data["requireLowercase"].(bool); ok {
-			newConfig.Security.PasswordPolicy.RequireLowercase = v
-		}
-		if v, ok := data["requireDigit"].(bool); ok {
-			newConfig.Security.PasswordPolicy.RequireDigit = v
-		}
-		if v, ok := data["requireSpecial"].(bool); ok {
-			newConfig.Security.PasswordPolicy.RequireSpecial = v
-		}
-		if v, ok := data["maxAge"].(string); ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Security.PasswordPolicy.MaxAge = d
-			}
-		}
-		if v, ok := data["historyCount"].(float64); ok {
-			newConfig.Security.PasswordPolicy.HistoryCount = int(v)
-		}
-	case "rest":
-		if v, ok := data["rateLimit"].(float64); ok {
-			newConfig.REST.RateLimit = int(v)
-		}
-		if v, ok := data["tokenTTL"].(string); ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.REST.TokenTTL = d
-			}
-		}
-		if v, ok := data["corsOrigins"].([]interface{}); ok {
-			origins := make([]string, len(v))
-			for i, o := range v {
-				if s, ok := o.(string); ok {
-					origins[i] = s
-				}
-			}
-			newConfig.REST.CORSOrigins = origins
-		}
-	default:
-		return fmt.Errorf("unknown or read-only section: %s", section)
+	newConfig, err := m.validUpdate(section, values)
+	if err != nil {
+		return err
 	}
+	m.replaceConfig(newConfig)
+	return nil
+}
 
-	// Validate new config
+// CheckUpdate reports why a change of a section is invalid. The Raft leader calls
+// it before it writes the change to the log.
+func (m *ConfigManager) CheckUpdate(section string, data map[string]string) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, err := m.validUpdate(section, data)
+	return err
+}
+
+// validUpdate returns the config after a change. The caller holds mu.
+func (m *ConfigManager) validUpdate(section string, data map[string]string) (*Config, error) {
+	newConfig, err := m.config.withSettings(section, data)
+	if err != nil {
+		return nil, err
+	}
 	if errs := ValidateConfig(newConfig); len(errs) > 0 {
-		return fmt.Errorf("validation failed: %v", errs[0])
+		return nil, fmt.Errorf("validation failed: %w", errs[0])
 	}
+	return newConfig, nil
+}
 
+// replaceConfig makes newConfig current and starts the update callback. The
+// caller holds mu.
+func (m *ConfigManager) replaceConfig(newConfig *Config) {
+	oldConfig := m.config
 	m.config = newConfig
-
-	// Trigger callback
 	if m.onUpdate != nil {
 		go m.onUpdate(oldConfig, newConfig)
 	}
-
-	return nil
 }
 
 // Reload reloads config from file.
@@ -386,19 +295,12 @@ func (m *ConfigManager) Reload() error {
 	}
 
 	if errs := ValidateConfig(newConfig); len(errs) > 0 {
-		return fmt.Errorf("validation failed: %v", errs[0])
+		return fmt.Errorf("validation failed: %w", errs[0])
 	}
 
 	m.mu.Lock()
-	oldConfig := m.config
-	m.config = newConfig
-	onUpdate := m.onUpdate
-	m.mu.Unlock()
-
-	if onUpdate != nil {
-		go onUpdate(oldConfig, newConfig)
-	}
-
+	defer m.mu.Unlock()
+	m.replaceConfig(newConfig)
 	return nil
 }
 
@@ -492,137 +394,29 @@ func copyConfig(c *Config) *Config {
 	return &newConfig
 }
 
-// maskPath masks sensitive file paths (shows path but indicates it's sensitive).
-func maskPath(path string) string {
-	if path == "" {
-		return ""
-	}
-	return path
-}
-
 // GetVersion returns the current config version for Raft sync.
 func (m *ConfigManager) GetVersion() uint64 {
-	return atomic.LoadUint64(&m.version)
+	return m.version.Load()
 }
 
 // IncrementVersion increments and returns the new config version.
 func (m *ConfigManager) IncrementVersion() uint64 {
-	return atomic.AddUint64(&m.version, 1)
+	return m.version.Add(1)
 }
 
-// ApplyFromRaft applies a config change received from Raft replication.
-// This bypasses validation since leader already validated.
+// ApplyFromRaft applies a config change received from Raft replication. It
+// depends only on the change and not on the other settings of this node, so every
+// node accepts or refuses the same change. The leader does the full validation.
 func (m *ConfigManager) ApplyFromRaft(section string, data map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	oldConfig := m.config
-	newConfig := copyConfig(oldConfig)
-
-	switch strings.ToLower(section) {
-	case "logging":
-		if v, ok := data["level"]; ok {
-			newConfig.Logging.Level = v
-		}
-		if v, ok := data["format"]; ok {
-			newConfig.Logging.Format = v
-		}
-	case "server":
-		if v, ok := data["maxConnections"]; ok {
-			if i, err := strconv.Atoi(v); err == nil {
-				newConfig.Server.MaxConnections = i
-			}
-		}
-		if v, ok := data["readTimeout"]; ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Server.ReadTimeout = d
-			}
-		}
-		if v, ok := data["writeTimeout"]; ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Server.WriteTimeout = d
-			}
-		}
-		if v, ok := data["tlsCert"]; ok {
-			newConfig.Server.TLSCert = v
-		}
-		if v, ok := data["tlsKey"]; ok {
-			newConfig.Server.TLSKey = v
-		}
-	case "security.ratelimit":
-		if v, ok := data["enabled"]; ok {
-			newConfig.Security.RateLimit.Enabled = v == "true"
-		}
-		if v, ok := data["maxAttempts"]; ok {
-			if i, err := strconv.Atoi(v); err == nil {
-				newConfig.Security.RateLimit.MaxAttempts = i
-			}
-		}
-		if v, ok := data["lockoutDuration"]; ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Security.RateLimit.LockoutDuration = d
-			}
-		}
-	case "security.passwordpolicy":
-		if v, ok := data["enabled"]; ok {
-			newConfig.Security.PasswordPolicy.Enabled = v == "true"
-		}
-		if v, ok := data["minLength"]; ok {
-			if i, err := strconv.Atoi(v); err == nil {
-				newConfig.Security.PasswordPolicy.MinLength = i
-			}
-		}
-		if v, ok := data["requireUppercase"]; ok {
-			newConfig.Security.PasswordPolicy.RequireUppercase = v == "true"
-		}
-		if v, ok := data["requireLowercase"]; ok {
-			newConfig.Security.PasswordPolicy.RequireLowercase = v == "true"
-		}
-		if v, ok := data["requireDigit"]; ok {
-			newConfig.Security.PasswordPolicy.RequireDigit = v == "true"
-		}
-		if v, ok := data["requireSpecial"]; ok {
-			newConfig.Security.PasswordPolicy.RequireSpecial = v == "true"
-		}
-		if v, ok := data["maxAge"]; ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.Security.PasswordPolicy.MaxAge = d
-			}
-		}
-		if v, ok := data["historyCount"]; ok {
-			if i, err := strconv.Atoi(v); err == nil {
-				newConfig.Security.PasswordPolicy.HistoryCount = i
-			}
-		}
-	case "rest":
-		if v, ok := data["rateLimit"]; ok {
-			if i, err := strconv.Atoi(v); err == nil {
-				newConfig.REST.RateLimit = i
-			}
-		}
-		if v, ok := data["tokenTTL"]; ok {
-			if d, err := time.ParseDuration(v); err == nil {
-				newConfig.REST.TokenTTL = d
-			}
-		}
-		if v, ok := data["corsOrigins"]; ok {
-			// corsOrigins is stored as comma-separated string
-			if v != "" {
-				newConfig.REST.CORSOrigins = strings.Split(v, ",")
-			}
-		}
-	default:
-		return fmt.Errorf("unknown or read-only section: %s", section)
+	newConfig, err := m.config.withSettings(section, data)
+	if err != nil {
+		return err
 	}
-
-	m.config = newConfig
-	atomic.AddUint64(&m.version, 1)
-
-	// Trigger callback (async)
-	if m.onUpdate != nil {
-		go m.onUpdate(oldConfig, newConfig)
-	}
-
+	m.replaceConfig(newConfig)
+	m.version.Add(1)
 	return nil
 }
 
@@ -637,33 +431,10 @@ func (m *ConfigManager) GetConfigSnapshot() ([]byte, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	snapshot := &ConfigSnapshot{
-		Version: atomic.LoadUint64(&m.version),
-		Data:    make(map[string]string),
-	}
-
-	// Serialize hot-reloadable config sections
-	snapshot.Data["logging.level"] = m.config.Logging.Level
-	snapshot.Data["logging.format"] = m.config.Logging.Format
-	snapshot.Data["server.maxConnections"] = strconv.Itoa(m.config.Server.MaxConnections)
-	snapshot.Data["server.readTimeout"] = m.config.Server.ReadTimeout.String()
-	snapshot.Data["server.writeTimeout"] = m.config.Server.WriteTimeout.String()
-	snapshot.Data["security.ratelimit.enabled"] = strconv.FormatBool(m.config.Security.RateLimit.Enabled)
-	snapshot.Data["security.ratelimit.maxAttempts"] = strconv.Itoa(m.config.Security.RateLimit.MaxAttempts)
-	snapshot.Data["security.ratelimit.lockoutDuration"] = m.config.Security.RateLimit.LockoutDuration.String()
-	snapshot.Data["security.passwordpolicy.enabled"] = strconv.FormatBool(m.config.Security.PasswordPolicy.Enabled)
-	snapshot.Data["security.passwordpolicy.minLength"] = strconv.Itoa(m.config.Security.PasswordPolicy.MinLength)
-	snapshot.Data["security.passwordpolicy.requireUppercase"] = strconv.FormatBool(m.config.Security.PasswordPolicy.RequireUppercase)
-	snapshot.Data["security.passwordpolicy.requireLowercase"] = strconv.FormatBool(m.config.Security.PasswordPolicy.RequireLowercase)
-	snapshot.Data["security.passwordpolicy.requireDigit"] = strconv.FormatBool(m.config.Security.PasswordPolicy.RequireDigit)
-	snapshot.Data["security.passwordpolicy.requireSpecial"] = strconv.FormatBool(m.config.Security.PasswordPolicy.RequireSpecial)
-	snapshot.Data["security.passwordpolicy.maxAge"] = m.config.Security.PasswordPolicy.MaxAge.String()
-	snapshot.Data["security.passwordpolicy.historyCount"] = strconv.Itoa(m.config.Security.PasswordPolicy.HistoryCount)
-	snapshot.Data["rest.rateLimit"] = strconv.Itoa(m.config.REST.RateLimit)
-	snapshot.Data["rest.tokenTTL"] = m.config.REST.TokenTTL.String()
-	snapshot.Data["rest.corsOrigins"] = strings.Join(m.config.REST.CORSOrigins, ",")
-
-	return json.Marshal(snapshot)
+	return json.Marshal(&ConfigSnapshot{
+		Version: m.version.Load(),
+		Data:    m.config.snapshotSettings(),
+	})
 }
 
 // RestoreConfigSnapshot restores config from a Raft snapshot.
@@ -676,115 +447,11 @@ func (m *ConfigManager) RestoreConfigSnapshot(data []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Apply snapshot data to config
-	if v, ok := snapshot.Data["logging.level"]; ok {
-		m.config.Logging.Level = v
+	newConfig, err := m.config.withSnapshot(snapshot.Data)
+	if err != nil {
+		return fmt.Errorf("failed to restore config snapshot: %w", err)
 	}
-	if v, ok := snapshot.Data["logging.format"]; ok {
-		m.config.Logging.Format = v
-	}
-	if v, ok := snapshot.Data["server.maxConnections"]; ok {
-		if i, err := strconv.Atoi(v); err == nil {
-			m.config.Server.MaxConnections = i
-		}
-	}
-	if v, ok := snapshot.Data["server.readTimeout"]; ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			m.config.Server.ReadTimeout = d
-		}
-	}
-	if v, ok := snapshot.Data["server.writeTimeout"]; ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			m.config.Server.WriteTimeout = d
-		}
-	}
-	if v, ok := snapshot.Data["security.ratelimit.enabled"]; ok {
-		m.config.Security.RateLimit.Enabled = v == "true"
-	}
-	if v, ok := snapshot.Data["security.ratelimit.maxAttempts"]; ok {
-		if i, err := strconv.Atoi(v); err == nil {
-			m.config.Security.RateLimit.MaxAttempts = i
-		}
-	}
-	if v, ok := snapshot.Data["security.ratelimit.lockoutDuration"]; ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			m.config.Security.RateLimit.LockoutDuration = d
-		}
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.enabled"]; ok {
-		m.config.Security.PasswordPolicy.Enabled = v == "true"
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.minLength"]; ok {
-		if i, err := strconv.Atoi(v); err == nil {
-			m.config.Security.PasswordPolicy.MinLength = i
-		}
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.requireUppercase"]; ok {
-		m.config.Security.PasswordPolicy.RequireUppercase = v == "true"
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.requireLowercase"]; ok {
-		m.config.Security.PasswordPolicy.RequireLowercase = v == "true"
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.requireDigit"]; ok {
-		m.config.Security.PasswordPolicy.RequireDigit = v == "true"
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.requireSpecial"]; ok {
-		m.config.Security.PasswordPolicy.RequireSpecial = v == "true"
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.maxAge"]; ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			m.config.Security.PasswordPolicy.MaxAge = d
-		}
-	}
-	if v, ok := snapshot.Data["security.passwordpolicy.historyCount"]; ok {
-		if i, err := strconv.Atoi(v); err == nil {
-			m.config.Security.PasswordPolicy.HistoryCount = i
-		}
-	}
-	if v, ok := snapshot.Data["rest.rateLimit"]; ok {
-		if i, err := strconv.Atoi(v); err == nil {
-			m.config.REST.RateLimit = i
-		}
-	}
-	if v, ok := snapshot.Data["rest.tokenTTL"]; ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			m.config.REST.TokenTTL = d
-		}
-	}
-	if v, ok := snapshot.Data["rest.corsOrigins"]; ok && v != "" {
-		m.config.REST.CORSOrigins = strings.Split(v, ",")
-	}
-
-	atomic.StoreUint64(&m.version, snapshot.Version)
-
+	m.replaceConfig(newConfig)
+	m.version.Store(snapshot.Version)
 	return nil
-}
-
-// ToStringMap converts interface{} map to string map for Raft serialization.
-func ToStringMap(data map[string]interface{}) map[string]string {
-	result := make(map[string]string)
-	for k, v := range data {
-		switch val := v.(type) {
-		case string:
-			result[k] = val
-		case float64:
-			result[k] = strconv.FormatFloat(val, 'f', -1, 64)
-		case bool:
-			result[k] = strconv.FormatBool(val)
-		case int:
-			result[k] = strconv.Itoa(val)
-		case []interface{}:
-			// Convert slice to comma-separated string
-			strs := make([]string, len(val))
-			for i, item := range val {
-				if s, ok := item.(string); ok {
-					strs[i] = s
-				}
-			}
-			result[k] = strings.Join(strs, ",")
-		default:
-			result[k] = fmt.Sprintf("%v", v)
-		}
-	}
-	return result
 }

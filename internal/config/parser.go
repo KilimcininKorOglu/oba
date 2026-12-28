@@ -17,6 +17,8 @@ var (
 	ErrUnexpectedToken   = errors.New("unexpected token")
 	ErrInvalidDuration   = errors.New("invalid duration format")
 	ErrInvalidNumber     = errors.New("invalid number format")
+	ErrInvalidBool       = errors.New("invalid boolean format")
+	ErrInvalidValueType  = errors.New("value must be a string, a number, a boolean or a list of strings")
 	ErrFileNotFound      = errors.New("configuration file not found")
 	ErrInvalidListItem   = errors.New("invalid list item format")
 	ErrMissingConfigFile = errors.New("config file path is required")

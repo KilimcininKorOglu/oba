@@ -25,6 +25,14 @@ func Must[T any](value T, err error) func(t testing.TB) T {
 	}
 }
 
+// Equal reports an error when got is not want. Name says what is compared.
+func Equal[T comparable](t testing.TB, name string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s = %v, want %v", name, got, want)
+	}
+}
+
 // Close closes c and reports an error. Use it with defer.
 func Close(t testing.TB, c io.Closer) {
 	t.Helper()
