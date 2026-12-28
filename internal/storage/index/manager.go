@@ -20,6 +20,7 @@ var (
 	ErrManagerClosed      = errors.New("index manager is closed")
 	ErrInvalidPageManager = errors.New("invalid page manager")
 	ErrMetadataCorrupted  = errors.New("index metadata corrupted")
+	ErrMetadataFull       = errors.New("index metadata page is full")
 )
 
 // Metadata page constants.
@@ -180,7 +181,17 @@ func (im *IndexManager) parseMetadataPage(page *storage.Page) error {
 	return nil
 }
 
-// saveMetadata saves index metadata to the metadata page.
+// metadataFits tells whether the metadata page has space for one more index.
+func (im *IndexManager) metadataFits(attr string) bool {
+	size := 1 + 2 + MetadataEntryHeaderSize + len(attr)
+	for name := range im.indexes {
+		size += MetadataEntryHeaderSize + len(name)
+	}
+	return size <= storage.PageSize-storage.PageHeaderSize
+}
+
+// saveMetadata saves index metadata to the metadata page. createIndexInternal
+// refuses an index that does not fit the page.
 func (im *IndexManager) saveMetadata() error {
 	page, err := im.pageManager.ReadPage(im.metadataPageID)
 	if err != nil {
@@ -200,13 +211,13 @@ func (im *IndexManager) saveMetadata() error {
 	offset++
 
 	// Write number of indexes
-	binary.LittleEndian.PutUint16(page.Data[offset:], uint16(len(im.indexes)))
+	binary.LittleEndian.PutUint16(page.Data[offset:], uint16(len(im.indexes))) // #nosec G115 -- the metadata fits one page
 	offset += 2
 
 	// Write each index metadata
 	for attr, idx := range im.indexes {
 		// Write index type
-		page.Data[offset] = byte(idx.Type)
+		page.Data[offset] = byte(idx.Type) // #nosec G115 -- one of three constants
 		offset++
 
 		// Write root page ID
@@ -217,7 +228,7 @@ func (im *IndexManager) saveMetadata() error {
 
 		// Write attribute name length
 		attrBytes := []byte(attr)
-		binary.LittleEndian.PutUint16(page.Data[offset:], uint16(len(attrBytes)))
+		binary.LittleEndian.PutUint16(page.Data[offset:], uint16(len(attrBytes))) // #nosec G115 -- at most MaxAttributeNameLength
 		offset += 2
 
 		// Write attribute name
@@ -225,7 +236,7 @@ func (im *IndexManager) saveMetadata() error {
 		offset += len(attrBytes)
 	}
 
-	page.Header.ItemCount = uint16(len(im.indexes))
+	page.Header.ItemCount = uint16(len(im.indexes)) // #nosec G115 -- the metadata fits one page
 
 	return im.pageManager.WritePage(page)
 }
@@ -269,6 +280,10 @@ func (im *IndexManager) createIndexInternal(attr string, indexType IndexType) er
 	// Check if index already exists
 	if _, exists := im.indexes[attr]; exists {
 		return ErrIndexExists
+	}
+
+	if !im.metadataFits(attr) {
+		return ErrMetadataFull
 	}
 
 	// Create a new B+ Tree for this index
@@ -452,39 +467,9 @@ func (im *IndexManager) addToIndexes(entry *Entry) error {
 	ref := entry.EntryRef()
 
 	for attr, idx := range im.indexes {
-		values := entry.GetAttribute(attr)
-		if len(values) == 0 {
-			continue
-		}
-
-		for _, value := range values {
-			if len(value) == 0 {
-				continue
-			}
-
-			// For equality indexes, use the value as the key
-			if idx.Type == IndexEquality {
-				if err := idx.Tree.Insert(value, ref); err != nil {
-					return err
-				}
-			}
-
-			// For presence indexes, use a marker
-			if idx.Type == IndexPresence {
-				if err := idx.Tree.Insert(PresenceMarker, ref); err != nil {
-					return err
-				}
-				break // Only need one entry for presence
-			}
-
-			// For substring indexes, create multiple entries for substrings
-			if idx.Type == IndexSubstring {
-				substrings := generateSubstrings(value)
-				for _, substr := range substrings {
-					if err := idx.Tree.Insert(substr, ref); err != nil {
-						return err
-					}
-				}
+		for _, key := range indexKeys(idx.Type, entry.GetAttribute(attr)) {
+			if err := idx.Tree.Insert(key, ref); err != nil {
+				return err
 			}
 		}
 	}
@@ -501,39 +486,34 @@ func (im *IndexManager) removeFromIndexes(entry *Entry) error {
 	ref := entry.EntryRef()
 
 	for attr, idx := range im.indexes {
-		values := entry.GetAttribute(attr)
-		if len(values) == 0 {
-			continue
-		}
-
-		for _, value := range values {
-			if len(value) == 0 {
-				continue
-			}
-
-			// For equality indexes, delete the value
-			if idx.Type == IndexEquality {
-				// Ignore not found errors during deletion
-				_ = idx.Tree.Delete(value, ref)
-			}
-
-			// For presence indexes, delete the marker
-			if idx.Type == IndexPresence {
-				_ = idx.Tree.Delete(PresenceMarker, ref)
-				break
-			}
-
-			// For substring indexes, delete all substrings
-			if idx.Type == IndexSubstring {
-				substrings := generateSubstrings(value)
-				for _, substr := range substrings {
-					_ = idx.Tree.Delete(substr, ref)
-				}
+		for _, key := range indexKeys(idx.Type, entry.GetAttribute(attr)) {
+			// A value that repeats a substring has the same key more than once.
+			if err := idx.Tree.Delete(key, ref); err != nil && !errors.Is(err, btree.ErrKeyNotFound) {
+				return err
 			}
 		}
 	}
 
 	return nil
+}
+
+// indexKeys returns the keys that an index holds for the values of an attribute.
+func indexKeys(indexType IndexType, values [][]byte) [][]byte {
+	var keys [][]byte
+	for _, value := range values {
+		if len(value) == 0 {
+			continue
+		}
+		switch indexType {
+		case IndexEquality:
+			keys = append(keys, value)
+		case IndexPresence:
+			return [][]byte{PresenceMarker} // One key for the whole entry
+		case IndexSubstring:
+			keys = append(keys, generateSubstrings(value)...)
+		}
+	}
+	return keys
 }
 
 // generateSubstrings generates all substrings of a value for substring indexing.
