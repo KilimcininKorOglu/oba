@@ -45,6 +45,7 @@ func TestProtectPasswordKeepsHashes(t *testing.T) {
 func TestProtectPasswordRefusesUnusableHashes(t *testing.T) {
 	for _, value := range []string{
 		"",
+		"{CLEARTEXT}",
 		"{SSHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g=",
 		"{CRYPT}$6$salt$hash",
 		"{SHA256}not-base64",

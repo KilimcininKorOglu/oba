@@ -35,8 +35,16 @@ type ExtendedResponse struct {
 	Result OperationResult
 	// OID is the optional response OID
 	OID string
-	// Value is the optional response value
+	// Value is the optional response value. An empty one that is not nil is sent.
 	Value []byte
+	// afterSend runs when the client has the response. An error closes the
+	// connection.
+	afterSend func() error
+}
+
+// RefuseExtended returns a response without a value for a request that failed.
+func RefuseExtended(code ldap.ResultCode, message string) *ExtendedResponse {
+	return &ExtendedResponse{Result: OperationResult{ResultCode: code, DiagnosticMessage: message}}
 }
 
 // ExtendedHandlerFunc is a function that handles extended requests.
@@ -125,7 +133,7 @@ func createExtendedResponse(messageID int, resp *ExtendedResponse) *ldap.LDAPMes
 	}
 
 	// Write optional responseValue [11] OCTET STRING
-	if len(resp.Value) > 0 {
+	if resp.Value != nil {
 		if err := encoder.WriteTaggedValue(11, false, resp.Value); err != nil {
 			return nil
 		}

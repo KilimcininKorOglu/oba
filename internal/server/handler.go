@@ -70,6 +70,13 @@ type Handler struct {
 	compareHandler CompareHandler
 	// userCheck tells if a logged-in user may still work, nil for no check
 	userCheck UserCheck
+	// extended holds the extended operations
+	extended *ExtendedDispatcher
+}
+
+// Extended returns the extended operations. The root DSE shows them.
+func (h *Handler) Extended() *ExtendedDispatcher {
+	return h.extended
 }
 
 // UserCheck returns nil while the user who logged in as bindDN may work, or else
@@ -91,6 +98,7 @@ func NewHandler() *Handler {
 		modifyHandler:   defaultModifyHandler,
 		modifyDNHandler: defaultModifyDNHandler,
 		compareHandler:  defaultCompareHandler,
+		extended:        NewExtendedDispatcher(),
 	}
 }
 

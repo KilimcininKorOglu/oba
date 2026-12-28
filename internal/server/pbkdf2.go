@@ -34,10 +34,10 @@ var pbkdf2Encoding = base64.NewEncoding(
 // text and keeps a value that already is a hash which VerifyPassword can check.
 // It refuses every other value with a scheme, because nobody could log in with it.
 func ProtectPassword(value string) (string, error) {
-	if value == "" {
-		return "", ErrInvalidPasswordFormat
-	}
 	if plain, ok := PlainPassword(value); ok {
+		if plain == "" {
+			return "", ErrInvalidPasswordFormat
+		}
 		return HashPassword(plain, SchemePBKDF2SHA512)
 	}
 	// The comparison of a hash that can be checked ends without a match.

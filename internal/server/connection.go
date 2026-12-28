@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
@@ -66,6 +67,8 @@ type Connection struct {
 	clientCert *x509.Certificate
 	// persistentSearchHandler handles persistent search requests
 	persistentSearchHandler *PersistentSearchHandler
+	// searches counts the persistent searches that run beside the message loop
+	searches atomic.Int32
 	// done is closed when the connection is closed
 	done chan struct{}
 }
@@ -222,28 +225,25 @@ func (c *Connection) dispatchMessage(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultUnwillingToPerform, "no handler configured")
 	}
 
-	// Dispatch based on operation type
-	switch msg.OperationType() {
-	case ldap.OperationType(ldap.ApplicationBindRequest):
-		return c.handleBind(msg)
-	case ldap.OperationType(ldap.ApplicationSearchRequest):
-		return c.handleSearch(msg)
-	case ldap.OperationType(ldap.ApplicationAddRequest):
-		return c.handleAdd(msg)
-	case ldap.OperationType(ldap.ApplicationDelRequest):
-		return c.handleDelete(msg)
-	case ldap.OperationType(ldap.ApplicationModifyRequest):
-		return c.handleModify(msg)
-	case ldap.OperationType(ldap.ApplicationModifyDNRequest):
-		return c.handleModifyDN(msg)
-	case ldap.OperationType(ldap.ApplicationCompareRequest):
-		return c.handleCompare(msg)
-	case ldap.OperationType(ldap.ApplicationAbandonRequest):
-		// Abandon requests don't get a response
-		return nil
-	default:
+	handle, known := operations[msg.OperationType()]
+	if !known {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
+	return handle(c, msg)
+}
+
+// operations holds the function for each request that keeps the connection open.
+var operations = map[ldap.OperationType]func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage{
+	ldap.ApplicationBindRequest:     (*Connection).handleBind,
+	ldap.ApplicationSearchRequest:   (*Connection).handleSearch,
+	ldap.ApplicationAddRequest:      (*Connection).handleAdd,
+	ldap.ApplicationDelRequest:      (*Connection).handleDelete,
+	ldap.ApplicationModifyRequest:   (*Connection).handleModify,
+	ldap.ApplicationModifyDNRequest: (*Connection).handleModifyDN,
+	ldap.ApplicationCompareRequest:  (*Connection).handleCompare,
+	ldap.ApplicationExtendedRequest: (*Connection).handleExtended,
+	// An abandon request gets no response.
+	ldap.ApplicationAbandonRequest: func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage { return nil },
 }
 
 // setUser sets the user whose rights the next operations have.
@@ -332,7 +332,11 @@ func (c *Connection) handleSearch(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 					"scope", req.Scope.String(),
 					"changes_only", psCtrl.ChangesOnly,
 					"message_id", msg.MessageID)
-				go c.persistentSearchHandler.Handle(c, req, psCtrl, msg.MessageID)
+				c.searches.Add(1)
+				go func() {
+					defer c.searches.Add(-1)
+					c.persistentSearchHandler.Handle(c, req, psCtrl, msg.MessageID)
+				}()
 				return nil // Response will be sent by the handler
 			}
 			// Persistent search not configured
@@ -566,6 +570,44 @@ func (c *Connection) handleCompare(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	}
 
 	return c.createCompareResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+}
+
+// handleExtended handles an extended request. The log gets no value of a request,
+// because it can hold a password.
+func (c *Connection) handleExtended(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+	start := time.Now()
+	req, err := ParseExtendedRequest(msg.Operation.Data)
+	if err != nil {
+		c.logger.Warn("extended request parse error", "error", err.Error(), "message_id", msg.MessageID)
+		return createExtendedResponse(msg.MessageID, RefuseExtended(ldap.ResultProtocolError, "invalid extended request"))
+	}
+
+	resp, err := c.handler.extended.Handle(c, req)
+	if resp == nil {
+		c.logger.Error("extended operation error", "oid", req.OID, "error", err)
+		resp = RefuseExtended(ldap.ResultOther, "internal error")
+	}
+	if resp.Result.ResultCode == ldap.ResultSuccess {
+		c.logger.Info("extended operation successful", "oid", req.OID, "duration_ms", time.Since(start).Milliseconds())
+	} else {
+		c.logger.Warn("extended operation failed",
+			"oid", req.OID,
+			"result_code", resp.Result.ResultCode.String(),
+			"error", resp.Result.DiagnosticMessage,
+			"duration_ms", time.Since(start).Milliseconds())
+	}
+
+	answer := createExtendedResponse(msg.MessageID, resp)
+	if resp.afterSend == nil {
+		return answer
+	}
+	if err = c.WriteMessage(answer); err == nil {
+		err = resp.afterSend()
+	}
+	if err != nil {
+		c.logger.Warn("connection ended", "oid", req.OID, "error", errors.Join(err, c.Close()).Error())
+	}
+	return nil
 }
 
 // ReadMessage reads the next LDAP message from the connection.

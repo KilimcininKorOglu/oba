@@ -153,19 +153,28 @@ ldapcompare -x -H ldap://localhost:389 \
 
 #### Password Modify (RFC 3062)
 
-Change a user's password using the Password Modify extended operation:
+Change a user's password using the Password Modify extended operation. The connection must use TLS, through LDAPS or StartTLS (`-ZZ`), so the server needs a certificate. See [TLS Configuration](security.md#tls-configuration). Without TLS the server answers `confidentialityRequired` and changes nothing.
 
 ```bash
-# Change own password
-ldappasswd -x -H ldap://localhost:389 \
-  -D "uid=alice,ou=users,dc=example,dc=com" -W \
-  -S "uid=alice,ou=users,dc=example,dc=com"
+# Change own password. -A asks for the old password, -S for the new one
+ldappasswd -x -H ldap://localhost:389 -ZZ \
+  -D "uid=alice,ou=users,dc=example,dc=com" -W -A -S
 
 # Admin changes user password
-ldappasswd -x -H ldap://localhost:389 \
+ldappasswd -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   -S "uid=alice,ou=users,dc=example,dc=com"
+
+# Admin resets user password. The server generates and shows a new one
+ldappasswd -x -H ldap://localhost:389 -ZZ \
+  -D "cn=admin,dc=example,dc=com" -W \
+  "uid=alice,ou=users,dc=example,dc=com"
 ```
+
+- The user needs the `write` right on `userPassword`, and the password policy applies.
+- When the client sends the old password, it must be right. A wrong one counts as a failed login.
+- The new password replaces all passwords of the user.
+- `rootDN` has its password in the configuration file, so this operation cannot change it.
 
 #### Who Am I (RFC 4532)
 

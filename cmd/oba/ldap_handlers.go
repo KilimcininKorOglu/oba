@@ -22,10 +22,11 @@ type ldapHandlers struct {
 
 // setupHandlers configures the LDAP operation handlers with backend integration.
 // baseDN is the naming context that the root DSE shows.
-func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
+func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) error {
 	handlers := &ldapHandlers{backend: be}
 	rootDSE := server.NewRootDSEProvider(server.NewRootDSEConfig().
 		WithNamingContexts(baseDN).
+		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID))
 
@@ -43,6 +44,50 @@ func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
 	h.SetModifyHandler(handlers.modify)
 	h.SetModifyDNHandler(handlers.modifyDN)
 	h.SetCompareHandler(handlers.compare)
+	return errors.Join(
+		h.Extended().Register(server.NewWhoAmIHandler()),
+		h.Extended().RegisterFunc(server.PasswordModifyOID, handlers.changePassword),
+	)
+}
+
+// changePassword serves the Password Modify operation (RFC 3062). The operation
+// does not protect the passwords by itself, so it needs a TLS connection.
+func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.ExtendedRequest) (*server.ExtendedResponse, error) {
+	if !conn.IsTLS() {
+		return server.RefuseExtended(ldap.ResultConfidentialityRequired, "a password change needs a TLS connection"), nil
+	}
+	if conn.BindDN() == "" {
+		return server.RefuseExtended(ldap.ResultUnwillingToPerform, "a password change needs a login"), nil
+	}
+	change, err := server.ParsePasswordModifyRequest(req.Value)
+	if err != nil {
+		return server.RefuseExtended(ldap.ResultProtocolError, "invalid password modify request"), nil
+	}
+
+	dn := conn.BindDN()
+	if change.UserIdentity != nil {
+		dn = string(change.UserIdentity)
+	}
+	generated, err := h.backend.As(conn.BindDN()).ChangePassword(dn, optional(change.OldPassword), optional(change.NewPassword))
+	if err != nil {
+		code, message := backend.LDAPResult(err)
+		return server.RefuseExtended(code, message), nil
+	}
+	response := &server.ExtendedResponse{Result: *operationResult(nil)}
+	if generated != "" {
+		response.Value, err = server.EncodeGeneratedPassword(generated)
+	}
+	return response, err
+}
+
+// optional returns the text of a field, or nil for one that the client did not
+// send.
+func optional(field []byte) *string {
+	if field == nil {
+		return nil
+	}
+	text := string(field)
+	return &text
 }
 
 // operationResult returns the LDAP result for a backend error, or success for

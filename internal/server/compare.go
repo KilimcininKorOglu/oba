@@ -74,7 +74,7 @@ func (h *CompareHandlerImpl) Handle(conn *Connection, req *ldap.CompareRequest) 
 	}
 
 	// Step 3: Normalize the DN
-	dn := normalizeDNForCompare(req.DN)
+	dn := strings.ToLower(strings.TrimSpace(req.DN))
 
 	// Step 4: Check if entry exists
 	entry, err := h.config.Backend.GetEntry(dn)

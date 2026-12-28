@@ -29,7 +29,7 @@ ldapsearch -x -H ldap://localhost:389 -ZZ \
 
 The `-ZZ` flag requires StartTLS to succeed. Use `-Z` to attempt StartTLS but continue if it fails.
 
-**Note:** StartTLS is automatically supported when TLS certificates are configured. No additional configuration is required.
+**Note:** StartTLS is automatically supported when TLS certificates are configured. No additional configuration is required. The root DSE then lists `1.3.6.1.4.1.1466.20037` in `supportedExtension`. A user who logged in before StartTLS stays logged in.
 
 ### Generating Self-Signed Certificates
 

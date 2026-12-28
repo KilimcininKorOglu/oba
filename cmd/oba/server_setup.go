@@ -186,12 +186,12 @@ func (s *LDAPServer) setupDirectory() error {
 	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(persistentSearchView{s.backend})
 	s.handler = server.NewHandler()
-	setupHandlers(s.handler, s.backend, s.config.Directory.BaseDN)
-	return nil
+	return setupHandlers(s.handler, s.backend, s.config.Directory.BaseDN)
 }
 
 // setupTLS loads the certificate, if there is one. Each handshake asks for the
-// certificate, because ReloadTLSCert replaces it while the server runs.
+// certificate, because ReloadTLSCert replaces it while the server runs. A server
+// with a certificate offers StartTLS too.
 func (s *LDAPServer) setupTLS() error {
 	certFile, keyFile := s.config.Server.TLSCert, s.config.Server.TLSKey
 	if certFile == "" || keyFile == "" {
@@ -205,7 +205,7 @@ func (s *LDAPServer) setupTLS() error {
 	tlsConfig.Certificates = nil
 	tlsConfig.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return s.tlsCert.Load(), nil }
 	s.tlsConfig = tlsConfig
-	return nil
+	return s.handler.Extended().Register(server.NewStartTLSHandler(tlsConfig))
 }
 
 // setupACL loads the ACL and makes the backend obey it. Without rules the

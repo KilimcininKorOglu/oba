@@ -43,7 +43,7 @@ func exampleRules() []config.ACLRuleConfig {
 }
 
 // newDirectoryServer returns a server with the users alice and bob.
-func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig) *LDAPServer {
+func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig, options ...func(*config.Config)) *LDAPServer {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Directory.BaseDN = "dc=example,dc=com"
@@ -52,6 +52,9 @@ func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig) *LDAPServer 
 	cfg.Security.PasswordPolicy.Enabled = false
 	cfg.Logging.Level = "error"
 	cfg.ACL.Rules = rules
+	for _, option := range options {
+		option(cfg)
+	}
 	srv := testutil.Must(newOfflineServer(cfg, t.TempDir()))(t)
 	t.Cleanup(func() { testutil.NoError(t, srv.discard()) })
 

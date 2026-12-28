@@ -18,6 +18,16 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
+// closeConn closes the TCP connection below conn. It sends no TLS close
+// message, because that fails when the peer has left already.
+func closeConn(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		conn = tlsConn.NetConn()
+	}
+	testutil.Close(t, conn)
+}
+
 // generateLDAPSTestCertificate creates a self-signed certificate for testing.
 func generateLDAPSTestCertificate() (certPEM, keyPEM []byte, err error) {
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
