@@ -45,6 +45,11 @@ func TestDefaultConfig(t *testing.T) {
 		}
 	})
 
+}
+
+func TestDefaultConfigLoggingAndACL(t *testing.T) {
+	config := DefaultConfig()
+
 	t.Run("logging defaults", func(t *testing.T) {
 		if config.Logging.Level != "info" {
 			t.Errorf("expected log level 'info', got %q", config.Logging.Level)
@@ -105,6 +110,9 @@ server:
 		}
 	})
 
+}
+
+func TestParseConfigDirectory(t *testing.T) {
 	t.Run("parse directory config", func(t *testing.T) {
 		yaml := `
 directory:
@@ -127,6 +135,9 @@ directory:
 		}
 	})
 
+}
+
+func TestParseConfigStorage(t *testing.T) {
 	t.Run("parse storage config", func(t *testing.T) {
 		yaml := `
 storage:
@@ -157,6 +168,9 @@ storage:
 		}
 	})
 
+}
+
+func TestParseConfigLogging(t *testing.T) {
 	t.Run("parse logging config", func(t *testing.T) {
 		yaml := `
 logging:
@@ -179,6 +193,9 @@ logging:
 		}
 	})
 
+}
+
+func TestParseConfigSecurity(t *testing.T) {
 	t.Run("parse security config", func(t *testing.T) {
 		yaml := `
 security:
@@ -226,6 +243,9 @@ security:
 		}
 	})
 
+}
+
+func TestParseConfigSyntax(t *testing.T) {
 	t.Run("parse acl config", func(t *testing.T) {
 		yaml := `
 acl:
@@ -274,6 +294,9 @@ server:
 		}
 	})
 
+}
+
+func TestParseConfigMergesWithDefaults(t *testing.T) {
 	t.Run("partial config merges with defaults", func(t *testing.T) {
 		yaml := `
 server:
@@ -348,6 +371,9 @@ server:
 		}
 	})
 
+}
+
+func TestEnvironmentVariableSubstitutionOfSeveralValues(t *testing.T) {
 	t.Run("multiple substitutions", func(t *testing.T) {
 		t.Setenv("TEST_OBA_ADDR", ":6389")
 		t.Setenv("TEST_OBA_TLS", ":6636")
@@ -524,55 +550,22 @@ acl:
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Verify all nested values
-	if config.Server.Address != ":8389" {
-		t.Errorf("server.address: expected ':8389', got %q", config.Server.Address)
-	}
-	if config.Server.TLSAddress != ":8636" {
-		t.Errorf("server.tlsAddress: expected ':8636', got %q", config.Server.TLSAddress)
-	}
-	if config.Server.MaxConnections != 1000 {
-		t.Errorf("server.maxConnections: expected 1000, got %d", config.Server.MaxConnections)
-	}
-	if config.Server.ReadTimeout != 15*time.Second {
-		t.Errorf("server.readTimeout: expected 15s, got %v", config.Server.ReadTimeout)
-	}
-	if config.Server.WriteTimeout != 20*time.Second {
-		t.Errorf("server.writeTimeout: expected 20s, got %v", config.Server.WriteTimeout)
-	}
-	if config.Directory.BaseDN != "dc=test,dc=com" {
-		t.Errorf("directory.baseDN: expected 'dc=test,dc=com', got %q", config.Directory.BaseDN)
-	}
-	if config.Directory.RootDN != "cn=admin,dc=test,dc=com" {
-		t.Errorf("directory.rootDN: expected 'cn=admin,dc=test,dc=com', got %q", config.Directory.RootDN)
-	}
-	if config.Storage.DataDir != "/tmp/oba" {
-		t.Errorf("storage.dataDir: expected '/tmp/oba', got %q", config.Storage.DataDir)
-	}
-	if config.Storage.PageSize != 4096 {
-		t.Errorf("storage.pageSize: expected 4096, got %d", config.Storage.PageSize)
-	}
-	if config.Logging.Level != "debug" {
-		t.Errorf("logging.level: expected 'debug', got %q", config.Logging.Level)
-	}
-	if config.Logging.Format != "text" {
-		t.Errorf("logging.format: expected 'text', got %q", config.Logging.Format)
-	}
-	if !config.Security.PasswordPolicy.Enabled {
-		t.Error("security.passwordPolicy.enabled: expected true")
-	}
-	if config.Security.PasswordPolicy.MinLength != 10 {
-		t.Errorf("security.passwordPolicy.minLength: expected 10, got %d", config.Security.PasswordPolicy.MinLength)
-	}
-	if !config.Security.RateLimit.Enabled {
-		t.Error("security.rateLimit.enabled: expected true")
-	}
-	if config.Security.RateLimit.MaxAttempts != 5 {
-		t.Errorf("security.rateLimit.maxAttempts: expected 5, got %d", config.Security.RateLimit.MaxAttempts)
-	}
-	if config.ACL.DefaultPolicy != "deny" {
-		t.Errorf("acl.defaultPolicy: expected 'deny', got %q", config.ACL.DefaultPolicy)
-	}
+	testutil.Equal(t, "server.address", config.Server.Address, ":8389")
+	testutil.Equal(t, "server.tlsAddress", config.Server.TLSAddress, ":8636")
+	testutil.Equal(t, "server.maxConnections", config.Server.MaxConnections, 1000)
+	testutil.Equal(t, "server.readTimeout", config.Server.ReadTimeout, 15*time.Second)
+	testutil.Equal(t, "server.writeTimeout", config.Server.WriteTimeout, 20*time.Second)
+	testutil.Equal(t, "directory.baseDN", config.Directory.BaseDN, "dc=test,dc=com")
+	testutil.Equal(t, "directory.rootDN", config.Directory.RootDN, "cn=admin,dc=test,dc=com")
+	testutil.Equal(t, "storage.dataDir", config.Storage.DataDir, "/tmp/oba")
+	testutil.Equal(t, "storage.pageSize", config.Storage.PageSize, 4096)
+	testutil.Equal(t, "logging.level", config.Logging.Level, "debug")
+	testutil.Equal(t, "logging.format", config.Logging.Format, "text")
+	testutil.Equal(t, "security.passwordPolicy.enabled", config.Security.PasswordPolicy.Enabled, true)
+	testutil.Equal(t, "security.passwordPolicy.minLength", config.Security.PasswordPolicy.MinLength, 10)
+	testutil.Equal(t, "security.rateLimit.enabled", config.Security.RateLimit.Enabled, true)
+	testutil.Equal(t, "security.rateLimit.maxAttempts", config.Security.RateLimit.MaxAttempts, 5)
+	testutil.Equal(t, "acl.defaultPolicy", config.ACL.DefaultPolicy, "deny")
 }
 
 func TestInvalidYAML(t *testing.T) {

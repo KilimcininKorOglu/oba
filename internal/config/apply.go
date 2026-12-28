@@ -1,0 +1,274 @@
+package config
+
+import (
+	"strconv"
+	"time"
+)
+
+// yamlSetter stores the value of a YAML node in the config.
+type yamlSetter func(node *yamlNode) error
+
+// applyFields calls the setter of each child node. Unknown keys are ignored.
+func applyFields(node *yamlNode, fields map[string]yamlSetter) error {
+	for _, child := range node.children {
+		set, ok := fields[child.key]
+		if !ok {
+			continue
+		}
+		if err := set(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// section returns a setter that applies a nested node to target.
+func section[T any](apply func(*yamlNode, *T) error, target *T) yamlSetter {
+	return func(node *yamlNode) error { return apply(node, target) }
+}
+
+// parsed returns a setter that keeps the current value of target when the node
+// has no value.
+func parsed[T any](target *T, parse func(string) (T, error)) yamlSetter {
+	return func(node *yamlNode) error {
+		if node.value == "" {
+			return nil
+		}
+		value, err := parse(node.value)
+		if err != nil {
+			return err
+		}
+		*target = value
+		return nil
+	}
+}
+
+func setString(target *string) yamlSetter {
+	return parsed(target, func(s string) (string, error) { return s, nil })
+}
+
+func setInt(target *int) yamlSetter {
+	return parsed(target, func(s string) (int, error) {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, ErrInvalidNumber
+		}
+		return n, nil
+	})
+}
+
+func setUint(target *uint64) yamlSetter {
+	return parsed(target, func(s string) (uint64, error) {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return 0, ErrInvalidNumber
+		}
+		return n, nil
+	})
+}
+
+func setDuration(target *time.Duration) yamlSetter {
+	return parsed(target, parseDuration)
+}
+
+func setBool(target *bool) yamlSetter {
+	return func(node *yamlNode) error {
+		*target = parseBool(node.value)
+		return nil
+	}
+}
+
+// setList accepts an inline array or list items.
+func setList(target *[]string) yamlSetter {
+	return func(node *yamlNode) error {
+		if items := parseInlineArray(node.value); items != nil {
+			*target = items
+		} else if len(node.listItems) > 0 {
+			*target = node.listItems
+		}
+		return nil
+	}
+}
+
+// applyConfig applies parsed YAML nodes to the config struct.
+func applyConfig(root *yamlNode, config *Config) error {
+	return applyFields(root, map[string]yamlSetter{
+		"server":    section(applyServerConfig, &config.Server),
+		"directory": section(applyDirectoryConfig, &config.Directory),
+		"storage":   section(applyStorageConfig, &config.Storage),
+		"logging":   section(applyLogConfig, &config.Logging),
+		"security":  section(applySecurityConfig, &config.Security),
+		"acl":       section(applyACLConfig, &config.ACL),
+		"aclFile":   setString(&config.ACLFile),
+		"rest":      section(applyRESTConfig, &config.REST),
+		"cluster":   section(applyClusterConfig, &config.Cluster),
+	})
+}
+
+func applyServerConfig(node *yamlNode, config *ServerConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"address":        setString(&config.Address),
+		"tlsAddress":     setString(&config.TLSAddress),
+		"tlsCert":        setString(&config.TLSCert),
+		"tlsKey":         setString(&config.TLSKey),
+		"maxConnections": setInt(&config.MaxConnections),
+		"readTimeout":    setDuration(&config.ReadTimeout),
+		"writeTimeout":   setDuration(&config.WriteTimeout),
+		"pidFile":        setString(&config.PIDFile),
+	})
+}
+
+func applyDirectoryConfig(node *yamlNode, config *DirectoryConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"baseDN":       setString(&config.BaseDN),
+		"rootDN":       setString(&config.RootDN),
+		"rootPassword": setString(&config.RootPassword),
+	})
+}
+
+func applyStorageConfig(node *yamlNode, config *StorageConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"dataDir":            setString(&config.DataDir),
+		"walDir":             setString(&config.WALDir),
+		"pageSize":           setInt(&config.PageSize),
+		"bufferPoolSize":     setString(&config.BufferPoolSize),
+		"checkpointInterval": setDuration(&config.CheckpointInterval),
+	})
+}
+
+func applyLogConfig(node *yamlNode, config *LogConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"level":  setString(&config.Level),
+		"format": setString(&config.Format),
+		"output": setString(&config.Output),
+		"store":  section(applyLogStoreConfig, &config.Store),
+	})
+}
+
+func applyLogStoreConfig(node *yamlNode, config *LogStoreConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled":    setBool(&config.Enabled),
+		"dbPath":     setString(&config.DBPath),
+		"maxEntries": setInt(&config.MaxEntries),
+		"maxAge":     setDuration(&config.MaxAge),
+		"archiveDir": setString(&config.ArchiveDir),
+		"compress":   setBool(&config.Compress),
+		"retainDays": setInt(&config.RetainDays),
+	})
+}
+
+func applySecurityConfig(node *yamlNode, config *SecurityConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"passwordPolicy": section(applyPasswordPolicyConfig, &config.PasswordPolicy),
+		"rateLimit":      section(applyRateLimitConfig, &config.RateLimit),
+		"encryption":     section(applyEncryptionConfig, &config.Encryption),
+	})
+}
+
+func applyPasswordPolicyConfig(node *yamlNode, config *PasswordPolicyConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled":          setBool(&config.Enabled),
+		"minLength":        setInt(&config.MinLength),
+		"requireUppercase": setBool(&config.RequireUppercase),
+		"requireLowercase": setBool(&config.RequireLowercase),
+		"requireDigit":     setBool(&config.RequireDigit),
+		"requireSpecial":   setBool(&config.RequireSpecial),
+		"maxAge":           setDuration(&config.MaxAge),
+		"historyCount":     setInt(&config.HistoryCount),
+	})
+}
+
+func applyRateLimitConfig(node *yamlNode, config *RateLimitConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled":         setBool(&config.Enabled),
+		"maxAttempts":     setInt(&config.MaxAttempts),
+		"lockoutDuration": setDuration(&config.LockoutDuration),
+	})
+}
+
+func applyEncryptionConfig(node *yamlNode, config *EncryptionConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled": setBool(&config.Enabled),
+		"keyFile": setString(&config.KeyFile),
+	})
+}
+
+func applyACLConfig(node *yamlNode, config *ACLConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"defaultPolicy": setString(&config.DefaultPolicy),
+		"rules":         section(applyACLRules, &config.Rules),
+	})
+}
+
+func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
+	*rules = nil
+	for _, child := range node.children {
+		var rule ACLRuleConfig
+		err := applyFields(child, map[string]yamlSetter{
+			"target":     setString(&rule.Target),
+			"subject":    setString(&rule.Subject),
+			"rights":     setList(&rule.Rights),
+			"attributes": setList(&rule.Attributes),
+		})
+		if err != nil {
+			return err
+		}
+		*rules = append(*rules, rule)
+	}
+	return nil
+}
+
+func applyRESTConfig(node *yamlNode, config *RESTConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled":        setBool(&config.Enabled),
+		"address":        setString(&config.Address),
+		"tlsAddress":     setString(&config.TLSAddress),
+		"jwtSecret":      setString(&config.JWTSecret),
+		"internalSecret": setString(&config.InternalSecret),
+		"tokenTTL":       setDuration(&config.TokenTTL),
+		"rateLimit":      setInt(&config.RateLimit),
+		"corsOrigins":    setList(&config.CORSOrigins),
+	})
+}
+
+func applyClusterConfig(node *yamlNode, config *ClusterConfig) error {
+	return applyFields(node, map[string]yamlSetter{
+		"enabled":          setBool(&config.Enabled),
+		"nodeID":           setUint(&config.NodeID),
+		"raftAddr":         setString(&config.RaftAddr),
+		"peers":            section(applyClusterPeers, &config.Peers),
+		"electionTimeout":  setDuration(&config.ElectionTimeout),
+		"heartbeatTimeout": setDuration(&config.HeartbeatTimeout),
+		"snapshotInterval": setUint(&config.SnapshotInterval),
+		"dataDir":          setString(&config.DataDir),
+	})
+}
+
+// setPeerID refuses an empty ID, because a peer has no default ID.
+func setPeerID(target *uint64) yamlSetter {
+	set := setUint(target)
+	return func(node *yamlNode) error {
+		if node.value == "" {
+			return ErrInvalidNumber
+		}
+		return set(node)
+	}
+}
+
+func applyClusterPeers(node *yamlNode, peers *[]PeerConfig) error {
+	*peers = nil
+	for _, child := range node.children {
+		var peer PeerConfig
+		err := applyFields(child, map[string]yamlSetter{
+			"id":   setPeerID(&peer.ID),
+			"addr": setString(&peer.Addr),
+		})
+		if err != nil {
+			return err
+		}
+		if peer.ID > 0 || peer.Addr != "" {
+			*peers = append(*peers, peer)
+		}
+	}
+	return nil
+}

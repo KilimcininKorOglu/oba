@@ -22,63 +22,25 @@ type Config struct {
 // ResolvePaths resolves relative paths in the configuration to absolute paths.
 // This should be called after loading the configuration and before using it.
 func (c *Config) ResolvePaths() error {
-	var err error
-
-	// Resolve data directory
-	if c.Storage.DataDir != "" {
-		c.Storage.DataDir, err = filepath.Abs(c.Storage.DataDir)
+	paths := []*string{
+		&c.Storage.DataDir,
+		&c.Storage.WALDir,
+		&c.Server.TLSCert,
+		&c.Server.TLSKey,
+		&c.Security.Encryption.KeyFile,
+		&c.ACLFile,
+		&c.Server.PIDFile,
+	}
+	for _, path := range paths {
+		if *path == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(*path)
 		if err != nil {
 			return err
 		}
+		*path = absolute
 	}
-
-	// Resolve WAL directory
-	if c.Storage.WALDir != "" {
-		c.Storage.WALDir, err = filepath.Abs(c.Storage.WALDir)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Resolve TLS certificate paths
-	if c.Server.TLSCert != "" {
-		c.Server.TLSCert, err = filepath.Abs(c.Server.TLSCert)
-		if err != nil {
-			return err
-		}
-	}
-
-	if c.Server.TLSKey != "" {
-		c.Server.TLSKey, err = filepath.Abs(c.Server.TLSKey)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Resolve encryption key file path
-	if c.Security.Encryption.KeyFile != "" {
-		c.Security.Encryption.KeyFile, err = filepath.Abs(c.Security.Encryption.KeyFile)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Resolve ACL file path
-	if c.ACLFile != "" {
-		c.ACLFile, err = filepath.Abs(c.ACLFile)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Resolve PID file path
-	if c.Server.PIDFile != "" {
-		c.Server.PIDFile, err = filepath.Abs(c.Server.PIDFile)
-		if err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 

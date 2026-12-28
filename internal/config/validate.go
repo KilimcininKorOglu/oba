@@ -70,21 +70,30 @@ func validateServerConfig(config *ServerConfig) []error {
 		}
 	}
 
-	// Validate TLS certificate and key
-	if config.TLSCert != "" || config.TLSKey != "" {
-		if config.TLSCert == "" {
-			errs = append(errs, ValidationError{
-				Field:   "server.tlsCert",
-				Message: "TLS certificate is required when TLS key is specified",
-			})
-		}
-		if config.TLSKey == "" {
-			errs = append(errs, ValidationError{
-				Field:   "server.tlsKey",
-				Message: "TLS key is required when TLS certificate is specified",
-			})
-		}
+	errs = append(errs, validateTLSPair(config)...)
+	return append(errs, validateServerLimits(config)...)
+}
+
+// validateTLSPair checks that a certificate and its key come together.
+func validateTLSPair(config *ServerConfig) []error {
+	switch {
+	case config.TLSCert == "" && config.TLSKey != "":
+		return []error{ValidationError{
+			Field:   "server.tlsCert",
+			Message: "TLS certificate is required when TLS key is specified",
+		}}
+	case config.TLSCert != "" && config.TLSKey == "":
+		return []error{ValidationError{
+			Field:   "server.tlsKey",
+			Message: "TLS key is required when TLS certificate is specified",
+		}}
+	default:
+		return nil
 	}
+}
+
+func validateServerLimits(config *ServerConfig) []error {
+	var errs []error
 
 	// Validate max connections
 	if config.MaxConnections < 0 {
