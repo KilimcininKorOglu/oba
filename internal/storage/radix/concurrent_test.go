@@ -2,9 +2,9 @@ package radix
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -15,43 +15,35 @@ func TestSearchDuringWrites(t *testing.T) {
 	pm, cleanup := createTestPageManager(t)
 	defer cleanup()
 	tree := testutil.Must(NewRadixTree(pm))(t)
-	const (
-		parent = "dc=example,dc=com"
-		dn     = "ou=users," + parent
-		pageID = storage.PageID(7)
-		slotID = uint16(3)
-	)
+	const parent = "dc=example,dc=com"
+	want := IteratorEntry{DN: "ou=users," + parent, PageID: 7, SlotID: 3}
 	testutil.NoError(t, tree.Insert(parent, 1, 0))
 
 	var searches sync.WaitGroup
-	stop := make(chan struct{})
-	for base, scopes := range map[string][]Scope{dn: {ScopeBase, ScopeSubtree}, parent: {ScopeOneLevel}} {
-		for _, scope := range scopes {
-			searches.Go(func() {
-				for {
-					select {
-					case <-stop:
-						return
-					default:
-					}
-					iterator, err := tree.Iterator(base, scope)
-					if err != nil {
-						t.Errorf("search %s: %v", scope, err)
-						return
-					}
-					for _, entry := range iterator.Collect() {
-						if entry.DN != dn || entry.PageID != pageID || entry.SlotID != slotID {
-							t.Errorf("search %s found %+v", scope, entry)
-						}
-					}
-				}
-			})
-		}
+	var stop atomic.Bool
+	for scope, base := range map[Scope]string{ScopeBase: want.DN, ScopeSubtree: want.DN, ScopeOneLevel: parent} {
+		searches.Go(func() {
+			for !stop.Load() {
+				searchFor(t, tree, base, scope, want)
+			}
+		})
 	}
 	for range 300 {
-		testutil.NoError(t, tree.Insert(dn, pageID, slotID))
-		testutil.NoError(t, tree.Delete(dn))
+		testutil.NoError(t, tree.Insert(want.DN, want.PageID, want.SlotID))
+		testutil.NoError(t, tree.Delete(want.DN))
 	}
-	close(stop)
+	stop.Store(true)
 	searches.Wait()
+}
+
+// searchFor reports each entry that the search finds and that is not want.
+func searchFor(t *testing.T, tree *RadixTree, base string, scope Scope, want IteratorEntry) {
+	iterator, err := tree.Iterator(base, scope)
+	if err != nil {
+		t.Errorf("search %s: %v", scope, err)
+		return
+	}
+	for _, entry := range iterator.Collect() {
+		testutil.Equal(t, "entry of the search "+scope.String(), entry, want)
+	}
 }
