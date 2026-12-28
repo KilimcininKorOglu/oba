@@ -9,6 +9,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
 // ldapHandlers answers LDAP operations from the backend. Its interface holds no
@@ -126,6 +127,34 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 		}
 	}
 	return operationResult(h.backend.As(conn.BindDN()).Modify(req.Object, changes))
+}
+
+// persistentSearchView gives a persistent search the same view of the directory
+// that the user of the connection has in a normal search.
+type persistentSearchView struct {
+	backend *backend.ObaBackend
+}
+
+func (v persistentSearchView) Watch(filter stream.WatchFilter) *stream.Subscriber {
+	return v.backend.Watch(filter)
+}
+
+func (v persistentSearchView) Unwatch(id stream.SubscriberID) { v.backend.Unwatch(id) }
+
+func (v persistentSearchView) Search(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+	return (&ldapHandlers{backend: v.backend}).search(conn, req)
+}
+
+func (v persistentSearchView) Show(conn *server.Connection, req *ldap.SearchRequest, stored *storage.Entry) *server.SearchEntry {
+	entry := v.backend.As(conn.BindDN()).Show(stored, convertSearchFilter(req.Filter))
+	if entry == nil {
+		return nil
+	}
+	return searchEntry(entry, server.NewAttributeSelector(req.Attributes), req.TypesOnly)
+}
+
+func (v persistentSearchView) CanFind(conn *server.Connection, dn string) bool {
+	return v.backend.As(conn.BindDN()).CanFind(dn)
 }
 
 // toStrings converts attribute values to strings.

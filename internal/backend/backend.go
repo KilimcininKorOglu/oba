@@ -608,6 +608,7 @@ func wrapStorageError(err error) error {
 // Watch creates a new change stream subscription with the given filter.
 // Returns a Subscriber that receives matching events on its Channel.
 func (b *ObaBackend) Watch(filter stream.WatchFilter) *stream.Subscriber {
+	filter.BaseDN = normalizeDN(filter.BaseDN)
 	return b.changeStream.Subscribe(filter)
 }
 
@@ -646,26 +647,7 @@ func (b *ObaBackend) Close() {
 	}
 }
 
-// SearchByDN searches for entries by DN with the given scope.
 // Returns an iterator over matching entries.
-func (b *ObaBackend) SearchByDN(baseDN string, scope storage.Scope) storage.Iterator {
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return &errorIterator{err: wrapStorageError(err)}
-	}
-	return storage.NewTxIterator(b.engine, txn, b.engine.SearchByDN(txn, baseDN, scope))
-}
-
-// errorIterator returns an error on first access.
-type errorIterator struct {
-	err error
-}
-
-func (it *errorIterator) Next() bool            { return false }
-func (it *errorIterator) Entry() *storage.Entry { return nil }
-func (it *errorIterator) Error() error          { return it.err }
-func (it *errorIterator) Close()                {}
-
 // Ensure ObaBackend implements Backend interface.
 var _ Backend = (*ObaBackend)(nil)
 

@@ -161,15 +161,19 @@ func (ecn *EntryChangeNotification) ToLDAPControl() (ldap.Control, error) {
 }
 
 // PersistentSearchBackend defines the interface for persistent search operations.
+// Search, Show and CanFind apply the access rights of the user of the connection.
 type PersistentSearchBackend interface {
 	// Watch creates a change stream subscription.
 	Watch(filter stream.WatchFilter) *stream.Subscriber
 	// Unwatch removes a subscription.
 	Unwatch(id stream.SubscriberID)
-	// GetEntry retrieves an entry by DN.
-	GetEntry(dn string) (*storage.Entry, error)
-	// SearchByDN searches for entries by DN with the given scope.
-	SearchByDN(baseDN string, scope storage.Scope) storage.Iterator
+	// Search returns the entries that match the request.
+	Search(conn *Connection, req *ldap.SearchRequest) *SearchResult
+	// Show returns the search result for a changed entry, or nil when the user
+	// may not find the entry or the request does not match it.
+	Show(conn *Connection, req *ldap.SearchRequest, entry *storage.Entry) *SearchEntry
+	// CanFind tells if the user may know that an entry with this DN exists.
+	CanFind(conn *Connection, dn string) bool
 }
 
 // PersistentSearchHandler handles persistent search requests.
@@ -238,13 +242,13 @@ func (h *PersistentSearchHandler) Handle(
 
 	// Send initial results if not changesOnly
 	if !ctrl.ChangesOnly {
-		if err := h.sendInitialResults(conn, req, messageID); err != nil {
-			h.sendSearchDone(conn, messageID, ldap.ResultOperationsError, err.Error())
+		if result := h.sendInitialResults(conn, req, messageID); result.ResultCode != ldap.ResultSuccess {
+			h.sendSearchDone(conn, messageID, result.ResultCode, result.DiagnosticMessage)
 			return
 		}
 	}
 
-	if err := h.streamChanges(ctx, conn, sub, messageID, ctrl.ReturnECs); err != nil {
+	if err := h.streamChanges(ctx, conn, req, sub, messageID, ctrl.ReturnECs); err != nil {
 		h.sendSearchDone(conn, messageID, ldap.ResultOperationsError, err.Error())
 		return
 	}
@@ -255,6 +259,7 @@ func (h *PersistentSearchHandler) Handle(
 func (h *PersistentSearchHandler) streamChanges(
 	ctx context.Context,
 	conn *Connection,
+	req *ldap.SearchRequest,
 	sub *stream.Subscriber,
 	messageID int,
 	returnECs bool,
@@ -265,7 +270,7 @@ func (h *PersistentSearchHandler) streamChanges(
 			if !ok {
 				return nil
 			}
-			if err := h.sendChangeEvent(conn, messageID, &event, returnECs); err != nil {
+			if err := h.sendChangeEvent(conn, req, messageID, &event, returnECs); err != nil {
 				return err
 			}
 
@@ -295,45 +300,31 @@ func watchedOperations(changeTypes int) []stream.OperationType {
 }
 
 // sendInitialResults sends the initial search results before streaming changes.
-func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, req *ldap.SearchRequest, messageID int) error {
-	iter := h.backend.SearchByDN(req.BaseObject, storage.Scope(req.Scope))
-	if iter == nil {
-		return nil
+// Any result other than success ends the search.
+func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, req *ldap.SearchRequest, messageID int) OperationResult {
+	result := h.backend.Search(conn, req)
+	for _, entry := range result.Entries {
+		if err := h.sendSearchEntry(conn, messageID, entry, nil); err != nil {
+			return OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
+		}
 	}
-	defer iter.Close()
-
-	count := 0
-	for iter.Next() {
-		entry := iter.Entry()
-		if entry == nil {
-			continue
-		}
-
-		// Check size limit
-		if req.SizeLimit > 0 && count >= int(req.SizeLimit) {
-			break
-		}
-
-		// Build and send search entry
-		searchEntry := h.buildSearchEntry(entry, req.Attributes, req.TypesOnly)
-		if err := h.sendSearchEntry(conn, messageID, searchEntry, nil); err != nil {
-			return err
-		}
-		count++
-	}
-
-	return iter.Error()
+	return result.OperationResult
 }
 
-// sendChangeEvent sends a change event as a search result entry.
+// sendChangeEvent sends a change event as a search result entry, if the user of
+// the connection may see it.
 func (h *PersistentSearchHandler) sendChangeEvent(
 	conn *Connection,
+	req *ldap.SearchRequest,
 	messageID int,
 	event *stream.ChangeEvent,
 	returnECs bool,
 ) error {
-	// For delete operations, we can't send the entry (it's gone)
+	// For delete operations, we can't send the entry or apply the filter (it's gone)
 	if event.Operation == stream.OpDelete {
+		if !h.backend.CanFind(conn, event.DN) {
+			return nil
+		}
 		// Send a minimal entry with just the DN
 		searchEntry := &SearchEntry{DN: event.DN}
 		var ecn *EntryChangeNotification
@@ -351,51 +342,34 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 		return nil
 	}
 
-	searchEntry := h.buildSearchEntry(event.Entry, nil, false)
+	searchEntry := h.backend.Show(conn, req, event.Entry)
+	if searchEntry == nil {
+		return nil
+	}
 
 	var ecn *EntryChangeNotification
 	if returnECs {
-		ecn = &EntryChangeNotification{
-			ChangeNumber: event.Token,
-		}
-		switch event.Operation {
-		case stream.OpInsert:
-			ecn.ChangeType = ChangeTypeAdd
-		case stream.OpUpdate:
-			ecn.ChangeType = ChangeTypeModify
-		case stream.OpModifyDN:
-			ecn.ChangeType = ChangeTypeModDN
-			ecn.PreviousDN = event.OldDN
-		}
+		ecn = h.changeNotification(conn, event)
 	}
-
 	return h.sendSearchEntry(conn, messageID, searchEntry, ecn)
 }
 
-// buildSearchEntry builds a SearchEntry from a storage.Entry.
-func (h *PersistentSearchHandler) buildSearchEntry(entry *storage.Entry, requestedAttrs []string, typesOnly bool) *SearchEntry {
-	searchEntry := &SearchEntry{DN: entry.DN}
-
-	// Select attributes
-	attrs := entry.Attributes
-	if len(requestedAttrs) > 0 {
-		attrs = make(map[string][][]byte)
-		for _, name := range requestedAttrs {
-			if values, ok := entry.Attributes[name]; ok {
-				attrs[name] = values
-			}
+// changeNotification describes the change of an entry that still exists. It names
+// the previous DN only to a user who may find it.
+func (h *PersistentSearchHandler) changeNotification(conn *Connection, event *stream.ChangeEvent) *EntryChangeNotification {
+	ecn := &EntryChangeNotification{ChangeNumber: event.Token}
+	switch event.Operation {
+	case stream.OpInsert:
+		ecn.ChangeType = ChangeTypeAdd
+	case stream.OpUpdate:
+		ecn.ChangeType = ChangeTypeModify
+	case stream.OpModifyDN:
+		ecn.ChangeType = ChangeTypeModDN
+		if h.backend.CanFind(conn, event.OldDN) {
+			ecn.PreviousDN = event.OldDN
 		}
 	}
-
-	for name, values := range attrs {
-		attr := ldap.Attribute{Type: name}
-		if !typesOnly {
-			attr.Values = values
-		}
-		searchEntry.Attributes = append(searchEntry.Attributes, attr)
-	}
-
-	return searchEntry
+	return ecn
 }
 
 // sendSearchEntry sends a SearchResultEntry message with optional ECN control.

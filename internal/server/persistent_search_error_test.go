@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
@@ -10,14 +9,8 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
-// failingIterator returns no entry and an error, as a damaged store does.
-type failingIterator struct{}
-
-func (failingIterator) Next() bool            { return false }
-func (failingIterator) Entry() *storage.Entry { return nil }
-func (failingIterator) Error() error          { return errors.New("page is damaged") }
-func (failingIterator) Close()                {}
-
+// failingSearchBackend finds no entry and reports an error, as a damaged store
+// does.
 type failingSearchBackend struct {
 	unwatched bool
 }
@@ -28,13 +21,17 @@ func (b *failingSearchBackend) Watch(stream.WatchFilter) *stream.Subscriber {
 
 func (b *failingSearchBackend) Unwatch(stream.SubscriberID) { b.unwatched = true }
 
-func (b *failingSearchBackend) GetEntry(string) (*storage.Entry, error) {
-	return nil, errors.New("not used")
+func (b *failingSearchBackend) Search(*Connection, *ldap.SearchRequest) *SearchResult {
+	return &SearchResult{OperationResult: OperationResult{
+		ResultCode: ldap.ResultOperationsError, DiagnosticMessage: "page is damaged",
+	}}
 }
 
-func (b *failingSearchBackend) SearchByDN(string, storage.Scope) storage.Iterator {
-	return failingIterator{}
+func (b *failingSearchBackend) Show(*Connection, *ldap.SearchRequest, *storage.Entry) *SearchEntry {
+	return nil
 }
+
+func (b *failingSearchBackend) CanFind(*Connection, string) bool { return false }
 
 // RFC 4511 section 4.5.2: a search ends with a SearchResultDone. Without it the
 // client waits forever.

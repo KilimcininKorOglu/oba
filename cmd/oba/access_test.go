@@ -6,6 +6,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -191,6 +192,77 @@ func TestSearchSizeLimit(t *testing.T) {
 		testutil.Equal(t, "entries", len(entries), want.entries)
 		testutil.Equal(t, "result", code, want.code)
 	}
+}
+
+// receiveChanges reads n search results and fails on any other message.
+func (c *ldapClient) receiveChanges(n int) []foundEntry {
+	c.t.Helper()
+	changes := make([]foundEntry, n)
+	for i := range changes {
+		changes[i] = parseEntry(c.t, c.receive())
+	}
+	return changes
+}
+
+// A persistent search shows a client only what a normal search shows it: the
+// allowed entries that match the filter, with the allowed and requested
+// attributes.
+func TestPersistentSearchObeysAccessRules(t *testing.T) {
+	srv := newDirectoryServer(t, append(exampleRules(), config.ACLRuleConfig{
+		Target: "ou=groups,dc=example,dc=com", Subject: "anonymous", Rights: []string{"read", "search"},
+		Attributes: []string{"cn"},
+	}))
+	control := ldap.Control{OID: server.PersistentSearchOID, Criticality: true}
+	root := connectAs(t, srv, rootDN, rootPW)
+
+	alice := connectAs(t, srv, aliceDN, userSecret)
+	alice.send(ldap.ApplicationSearchRequest,
+		searchOptions{attributes: []string{"mail", "userPassword"}, equal: [2]string{"sn", "Smith"}}.encode(), control)
+	for _, entry := range alice.receiveChanges(2) {
+		if got := entry.names(); !slices.Equal(got, []string{"mail"}) {
+			t.Errorf("first results: attributes of %s = %v, want mail", entry.dn, got)
+		}
+	}
+
+	anonymous := connect(t, srv)
+	anonymous.send(ldap.ApplicationSearchRequest, searchOptions{equal: [2]string{"cn", "staff"}}.encode(), control)
+
+	// The group does not match the filter of alice, and carol not the one of the
+	// anonymous client. Each client gets only its own entry.
+	waitFor(t, "both searches run", func() bool { return srv.persistentSearchHandler.ActiveSessions() == 2 })
+	groupDN := "cn=staff,ou=groups,dc=example,dc=com"
+	testutil.Equal(t, "add group", root.add(groupDN, map[string]string{
+		"objectClass": "groupOfNames", "cn": "staff", "member": aliceDN,
+	}), ldap.ResultSuccess)
+	testutil.Equal(t, "add carol", root.add(carolDN, userAttributes("carol")), ldap.ResultSuccess)
+
+	carol := alice.receiveChanges(1)[0]
+	testutil.Equal(t, "change for alice", carol.dn, carolDN)
+	if got := carol.names(); !slices.Equal(got, []string{"mail"}) {
+		t.Errorf("change: attributes = %v, want mail", got)
+	}
+	group := anonymous.receiveChanges(1)[0]
+	testutil.Equal(t, "change for the anonymous client", group.dn, groupDN)
+	if got := group.names(); !slices.Equal(got, []string{"cn"}) {
+		t.Errorf("change: attributes = %v, want cn", got)
+	}
+}
+
+func TestPersistentSearchHidesDeletedEntries(t *testing.T) {
+	srv := newDirectoryServer(t, []config.ACLRuleConfig{
+		{Target: bobDN, Subject: aliceDN, Rights: []string{"search"}},
+	})
+	root := connectAs(t, srv, rootDN, rootPW)
+	testutil.Equal(t, "add carol", root.add(carolDN, userAttributes("carol")), ldap.ResultSuccess)
+
+	alice := connectAs(t, srv, aliceDN, userSecret)
+	alice.send(ldap.ApplicationSearchRequest, searchOptions{}.encode(),
+		ldap.Control{OID: server.PersistentSearchOID, Criticality: true})
+	testutil.Equal(t, "first result", alice.receiveChanges(1)[0].dn, bobDN)
+
+	testutil.Equal(t, "delete carol", root.delete(carolDN), ldap.ResultSuccess)
+	testutil.Equal(t, "delete bob", root.delete(bobDN), ldap.ResultSuccess)
+	testutil.Equal(t, "deleted entry", alice.receiveChanges(1)[0].dn, bobDN)
 }
 
 func TestDeleteOfNonLeafIsRefused(t *testing.T) {
