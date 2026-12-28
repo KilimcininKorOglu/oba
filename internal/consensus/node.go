@@ -365,6 +365,12 @@ func (n *Node) AddMember(ctx context.Context, id uint64, addr string) error {
 	return err
 }
 
+// SetAddress changes the address of a member.
+func (n *Node) SetAddress(ctx context.Context, id uint64, addr string) error {
+	_, _, err := n.order(ctx, func() (Position, error) { return n.core.SetAddress(id, addr) })
+	return err
+}
+
 // RemoveMember removes a member. A leader cannot remove itself: it hands over
 // and returns ErrNotLeader, and the caller asks the new leader.
 func (n *Node) RemoveMember(ctx context.Context, id uint64) error {

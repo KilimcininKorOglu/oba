@@ -142,6 +142,24 @@ func TestMembersJoinAndLeave(t *testing.T) {
 	s.settle()
 }
 
+// A member that moves to another address keeps its vote.
+func TestAddressOfAMemberChanges(t *testing.T) {
+	s := quietSim(t, 3)
+	leader := s.leader()
+	_, err := leader.core.SetAddress(2, "new")
+	testutil.NoError(t, err)
+	s.work(leader)
+	s.deliverAll()
+	for id, n := range s.nodes {
+		member, _ := n.core.Status().Members.Find(2)
+		if want := (Member{ID: 2, Addr: "new"}); member != want {
+			t.Errorf("node %d has the member %+v, want %+v", id, member, want)
+		}
+		testutil.Equal(t, "members", len(n.core.Status().Members), 3)
+	}
+	s.settle()
+}
+
 func TestInvalidMemberChangesAreRefused(t *testing.T) {
 	s := quietSim(t, 3)
 	leader := s.leader()
@@ -156,6 +174,8 @@ func TestInvalidMemberChangesAreRefused(t *testing.T) {
 		"add a member":          add(leader.core, 2, "sim"),
 		"add without an ID":     add(leader.core, 0, "sim"),
 		"add without address":   add(leader.core, 4, ""),
+		"move an unknown":       change(leader.core.SetAddress(9, "new")),
+		"move to no address":    change(leader.core.SetAddress(2, "")),
 		"promote a voter":       change(leader.core.Promote(2)),
 		"promote an unknown":    change(leader.core.Promote(9)),
 		"remove an unknown":     change(leader.core.Remove(9)),

@@ -113,6 +113,19 @@ func (c *Core) AddLearner(id uint64, addr string) (Position, error) {
 	return c.changeMembers(c.log.current().members.with(Member{ID: id, Addr: addr, Learner: true}))
 }
 
+// SetAddress changes the address of a member.
+func (c *Core) SetAddress(id uint64, addr string) (Position, error) {
+	if err := c.canPropose(); err != nil {
+		return Position{}, err
+	}
+	member, exists := c.log.current().members.Find(id)
+	if !exists || addr == "" {
+		return Position{}, fmt.Errorf("%w: node %d is no member or gets no address", ErrInvalidChange, id)
+	}
+	member.Addr = addr
+	return c.changeMembers(c.log.current().members.with(member))
+}
+
 // Promote gives a member its vote. The member must have caught up, because the
 // cluster can need its answer at once.
 func (c *Core) Promote(id uint64) (Position, error) {
