@@ -57,28 +57,6 @@ func generateTestTLSCertificate() (tls.Certificate, error) {
 	return cert, nil
 }
 
-// mockTLSConn implements net.Conn for testing TLS connections
-type mockTLSConn struct {
-	*mockConn
-	state tls.ConnectionState
-}
-
-func newMockTLSConn(version uint16, cipherSuite uint16, peerCerts []*x509.Certificate) *mockTLSConn {
-	return &mockTLSConn{
-		mockConn: newMockConn(),
-		state: tls.ConnectionState{
-			Version:          version,
-			CipherSuite:      cipherSuite,
-			PeerCertificates: peerCerts,
-			ServerName:       "test.example.com",
-		},
-	}
-}
-
-func (m *mockTLSConn) ConnectionState() tls.ConnectionState {
-	return m.state
-}
-
 func TestDefaultSecurityPolicy(t *testing.T) {
 	policy := DefaultSecurityPolicy()
 

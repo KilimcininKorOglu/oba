@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // mockExtendedHandler is a test implementation of ExtendedHandler.
@@ -130,13 +131,13 @@ func TestExtendedDispatcher_Register_Replace(t *testing.T) {
 
 	// Create a mock connection for testing
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	req := &ExtendedRequest{OID: "1.2.3.4"}
 
-	resp, _ := d.Handle(conn, req)
+	resp := testutil.Must(d.Handle(conn, req))(t)
 	if resp.Result.ResultCode != ldap.ResultOperationsError {
 		t.Error("expected handler2 to be used after replacement")
 	}
@@ -185,8 +186,8 @@ func TestExtendedDispatcher_Handle_Success(t *testing.T) {
 	}
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	req := &ExtendedRequest{
@@ -221,8 +222,8 @@ func TestExtendedDispatcher_Handle_UnknownOID(t *testing.T) {
 	d := NewExtendedDispatcher()
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	req := &ExtendedRequest{OID: "1.2.3.4.5.6"}
@@ -262,8 +263,8 @@ func TestExtendedDispatcher_Handle_HandlerError(t *testing.T) {
 	}
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	req := &ExtendedRequest{OID: "1.2.3.4"}
@@ -359,8 +360,8 @@ func TestExtendedDispatcher_RegisterFunc(t *testing.T) {
 	}
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	req := &ExtendedRequest{OID: "1.2.3.4"}
@@ -433,12 +434,14 @@ func TestExtendedDispatcher_Concurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			client, server := net.Pipe()
-			defer client.Close()
-			defer server.Close()
+			defer testutil.Close(t, client)
+			defer testutil.Close(t, server)
 
 			conn := NewConnection(server, nil)
 			req := &ExtendedRequest{OID: "1.2.3.4"}
-			d.Handle(conn, req)
+			if _, err := d.Handle(conn, req); err != nil {
+				t.Errorf("Handle: %v", err)
+			}
 		}()
 	}
 

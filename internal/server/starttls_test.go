@@ -14,7 +14,18 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
+
+// closeConn closes the TCP connection below conn. It sends no TLS close
+// message, because that fails when the peer has left already.
+func closeConn(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		conn = tlsConn.NetConn()
+	}
+	testutil.Close(t, conn)
+}
 
 // generateStartTLSTestCertificate creates a self-signed certificate for testing.
 func generateStartTLSTestCertificate() (certPEM, keyPEM []byte, err error) {
@@ -118,8 +129,8 @@ func TestStartTLSHandler_Handle_InvalidOID(t *testing.T) {
 
 	// Create a mock connection
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -144,8 +155,8 @@ func TestStartTLSHandler_Handle_NoTLSConfig(t *testing.T) {
 
 	// Create a mock connection
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -171,8 +182,8 @@ func TestStartTLSHandler_Handle_Success(t *testing.T) {
 
 	// Create a mock connection
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -199,8 +210,8 @@ func TestStartTLSHandler_Handle_Success(t *testing.T) {
 func TestTLSConnection_IsTLS(t *testing.T) {
 	// Test with plain connection
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -219,7 +230,7 @@ func TestTLSConnection_IsTLS_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create TLS listener: %v", err)
 	}
-	defer listener.Close()
+	defer testutil.Close(t, listener)
 
 	// Channel to signal errors
 	errChan := make(chan error, 1)
@@ -234,7 +245,7 @@ func TestTLSConnection_IsTLS_AlreadyTLS(t *testing.T) {
 			errChan <- err
 			return
 		}
-		defer clientConn.Close()
+		defer closeConn(t, clientConn)
 		// Keep connection alive briefly
 		time.Sleep(50 * time.Millisecond)
 		errChan <- nil
@@ -245,7 +256,7 @@ func TestTLSConnection_IsTLS_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to accept connection: %v", err)
 	}
-	defer serverConn.Close()
+	defer closeConn(t, serverConn)
 
 	// Perform TLS handshake on server side
 	tlsServerConn := serverConn.(*tls.Conn)
@@ -276,7 +287,7 @@ func TestStartTLSHandler_Handle_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create TLS listener: %v", err)
 	}
-	defer listener.Close()
+	defer testutil.Close(t, listener)
 
 	// Channel to signal errors
 	errChan := make(chan error, 1)
@@ -291,7 +302,7 @@ func TestStartTLSHandler_Handle_AlreadyTLS(t *testing.T) {
 			errChan <- err
 			return
 		}
-		defer clientConn.Close()
+		defer closeConn(t, clientConn)
 		time.Sleep(50 * time.Millisecond)
 		errChan <- nil
 	}()
@@ -301,7 +312,7 @@ func TestStartTLSHandler_Handle_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to accept connection: %v", err)
 	}
-	defer serverConn.Close()
+	defer closeConn(t, serverConn)
 
 	// Perform TLS handshake on server side
 	tlsServerConn := serverConn.(*tls.Conn)
@@ -340,7 +351,7 @@ func TestTLSConnection_UpgradeToTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create listener: %v", err)
 	}
-	defer listener.Close()
+	defer testutil.Close(t, listener)
 
 	// Channel to signal completion
 	done := make(chan error, 1)
@@ -352,7 +363,7 @@ func TestTLSConnection_UpgradeToTLS(t *testing.T) {
 			done <- err
 			return
 		}
-		defer clientConn.Close()
+		defer closeConn(t, clientConn)
 
 		// Wait a bit for server to be ready
 		time.Sleep(50 * time.Millisecond)
@@ -377,7 +388,7 @@ func TestTLSConnection_UpgradeToTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to accept connection: %v", err)
 	}
-	defer serverConn.Close()
+	defer closeConn(t, serverConn)
 
 	conn := NewConnection(serverConn, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -418,7 +429,7 @@ func TestTLSConnection_UpgradeToTLS_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create TLS listener: %v", err)
 	}
-	defer listener.Close()
+	defer testutil.Close(t, listener)
 
 	// Channel to signal errors
 	errChan := make(chan error, 1)
@@ -433,7 +444,7 @@ func TestTLSConnection_UpgradeToTLS_AlreadyTLS(t *testing.T) {
 			errChan <- err
 			return
 		}
-		defer clientConn.Close()
+		defer closeConn(t, clientConn)
 		time.Sleep(50 * time.Millisecond)
 		errChan <- nil
 	}()
@@ -443,7 +454,7 @@ func TestTLSConnection_UpgradeToTLS_AlreadyTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to accept connection: %v", err)
 	}
-	defer serverConn.Close()
+	defer closeConn(t, serverConn)
 
 	// Perform TLS handshake on server side
 	tlsServerConn := serverConn.(*tls.Conn)
@@ -469,8 +480,8 @@ func TestTLSConnection_UpgradeToTLS_AlreadyTLS(t *testing.T) {
 // TestTLSConnection_GetTLSConnectionState_NotTLS tests getting state from non-TLS connection.
 func TestTLSConnection_GetTLSConnectionState_NotTLS(t *testing.T) {
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -627,7 +638,7 @@ func TestHandleStartTLS_FullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create listener: %v", err)
 	}
-	defer listener.Close()
+	defer testutil.Close(t, listener)
 
 	// Channel to signal completion
 	done := make(chan error, 1)
@@ -639,7 +650,7 @@ func TestHandleStartTLS_FullFlow(t *testing.T) {
 			done <- err
 			return
 		}
-		defer clientConn.Close()
+		defer closeConn(t, clientConn)
 
 		// Read the extended response (we'll just read some bytes)
 		buf := make([]byte, 256)
@@ -669,7 +680,7 @@ func TestHandleStartTLS_FullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to accept connection: %v", err)
 	}
-	defer serverConn.Close()
+	defer closeConn(t, serverConn)
 
 	conn := NewConnection(serverConn, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -711,8 +722,8 @@ func TestStartTLSHandler_UpgradeToTLS_NoConfig(t *testing.T) {
 	handler := NewStartTLSHandler(nil)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)
@@ -726,8 +737,8 @@ func TestStartTLSHandler_UpgradeToTLS_NoConfig(t *testing.T) {
 // TestTLSConnection_WriteExtendedResponse tests writing an extended response.
 func TestTLSConnection_WriteExtendedResponse(t *testing.T) {
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	tlsConn := NewTLSConnection(conn)

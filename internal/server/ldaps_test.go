@@ -15,6 +15,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // generateLDAPSTestCertificate creates a self-signed certificate for testing.
@@ -241,7 +242,7 @@ func TestLDAPSListener_AcceptConnection(t *testing.T) {
 	if err := listener.Start(); err != nil {
 		t.Fatalf("failed to start listener: %v", err)
 	}
-	defer listener.Stop()
+	defer testutil.Run(t, listener.Stop)
 
 	// Connect with TLS client
 	clientConfig := &tls.Config{
@@ -252,7 +253,7 @@ func TestLDAPSListener_AcceptConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer closeConn(t, conn)
 
 	// Verify TLS handshake completed
 	state := conn.ConnectionState()
@@ -310,7 +311,7 @@ func TestLDAPSListener_RejectInvalidCertificate(t *testing.T) {
 	if err := listener.Start(); err != nil {
 		t.Fatalf("failed to start listener: %v", err)
 	}
-	defer listener.Stop()
+	defer testutil.Run(t, listener.Stop)
 
 	// Try to connect without client certificate
 	// The connection will be established but any data exchange should fail
@@ -323,7 +324,7 @@ func TestLDAPSListener_RejectInvalidCertificate(t *testing.T) {
 		// Connection failed during dial - this is expected behavior
 		return
 	}
-	defer conn.Close()
+	defer closeConn(t, conn)
 
 	// If we got here, try to send data - it should fail
 	// because the server will reject the connection during handshake
@@ -335,7 +336,7 @@ func TestLDAPSListener_RejectInvalidCertificate(t *testing.T) {
 
 	// Try to read - should fail
 	buf := make([]byte, 1024)
-	conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+	testutil.NoError(t, conn.SetReadDeadline(time.Now().Add(1*time.Second)))
 	_, err = conn.Read(buf)
 	if err == nil {
 		t.Error("expected read to fail without client certificate")
@@ -377,7 +378,7 @@ func TestLDAPSListener_LDAPOperations(t *testing.T) {
 	if err := listener.Start(); err != nil {
 		t.Fatalf("failed to start listener: %v", err)
 	}
-	defer listener.Stop()
+	defer testutil.Run(t, listener.Stop)
 
 	// Connect with TLS client
 	clientConfig := &tls.Config{
@@ -388,7 +389,7 @@ func TestLDAPSListener_LDAPOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer closeConn(t, conn)
 
 	// Send an anonymous bind request
 	bindReq := createAnonymousBindRequest(1)
@@ -546,7 +547,7 @@ func TestLDAPSListener_MultipleConnections(t *testing.T) {
 	if err := listener.Start(); err != nil {
 		t.Fatalf("failed to start listener: %v", err)
 	}
-	defer listener.Stop()
+	defer testutil.Run(t, listener.Stop)
 
 	// Connect multiple clients
 	numClients := 5
@@ -574,7 +575,7 @@ func TestLDAPSListener_MultipleConnections(t *testing.T) {
 
 	// Close all connections
 	for _, conn := range conns {
-		conn.Close()
+		closeConn(t, conn)
 	}
 }
 
@@ -649,7 +650,7 @@ func TestLDAPSListener_TLSVersions(t *testing.T) {
 			if err := listener.Start(); err != nil {
 				t.Fatalf("failed to start listener: %v", err)
 			}
-			defer listener.Stop()
+			defer testutil.Run(t, listener.Stop)
 
 			clientConfig := &tls.Config{
 				InsecureSkipVerify: true,
@@ -660,7 +661,7 @@ func TestLDAPSListener_TLSVersions(t *testing.T) {
 			conn, err := tls.Dial("tcp", listener.Address(), clientConfig)
 			if tt.expectError {
 				if err == nil {
-					conn.Close()
+					closeConn(t, conn)
 					t.Error("expected connection to fail")
 				}
 				return
@@ -669,7 +670,7 @@ func TestLDAPSListener_TLSVersions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to connect: %v", err)
 			}
-			defer conn.Close()
+			defer closeConn(t, conn)
 
 			state := conn.ConnectionState()
 			if state.Version != tt.expectVersion {

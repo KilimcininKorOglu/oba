@@ -5,9 +5,10 @@ import (
 	"net"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/password"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // mockPasswordBackend is a mock implementation of PasswordBackend for testing.
@@ -85,8 +86,8 @@ func TestPasswordModifyHandler_Handle_Anonymous(t *testing.T) {
 	handler := NewPasswordModifyHandler(nil)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	// Connection is anonymous by default (bindDN is empty)
@@ -123,8 +124,8 @@ func TestPasswordModifyHandler_Handle_SelfChange(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -169,8 +170,8 @@ func TestPasswordModifyHandler_Handle_SelfChangeWithoutOldPassword(t *testing.T)
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -211,8 +212,8 @@ func TestPasswordModifyHandler_Handle_AdminReset(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -262,8 +263,8 @@ func TestPasswordModifyHandler_Handle_NonAdminCannotResetOthers(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -306,8 +307,8 @@ func TestPasswordModifyHandler_Handle_WrongOldPassword(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -347,8 +348,8 @@ func TestPasswordModifyHandler_Handle_GeneratePassword(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -405,8 +406,8 @@ func TestPasswordModifyHandler_Handle_PolicyValidation(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -586,8 +587,8 @@ func TestPasswordModifyHandler_Handle_RequireTLS(t *testing.T) {
 	handler := NewPasswordModifyHandler(config)
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -645,7 +646,7 @@ func TestPasswordModifyHandler_isAdmin(t *testing.T) {
 
 // encodePasswordModifyRequestForTest creates a BER-encoded password modify request for testing.
 func encodePasswordModifyRequestForTest(userIdentity, oldPassword, newPassword []byte) []byte {
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	seqPos := encoder.BeginSequence()
 

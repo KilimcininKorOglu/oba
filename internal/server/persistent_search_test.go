@@ -3,13 +3,13 @@ package server
 import (
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 func TestParsePersistentSearchControl(t *testing.T) {
 	// Create a valid Persistent Search Control value
-	encoder := ber.NewBEREncoder(32)
+	encoder := bertest.NewEncoder(32)
 	seqPos := encoder.BeginSequence()
 	encoder.WriteInteger(15)   // changeTypes: all (1+2+4+8)
 	encoder.WriteBoolean(true) // changesOnly
@@ -86,7 +86,7 @@ func TestParsePersistentSearchControlEmptyValue(t *testing.T) {
 }
 
 func TestFindPersistentSearchControl(t *testing.T) {
-	encoder := ber.NewBEREncoder(32)
+	encoder := bertest.NewEncoder(32)
 	seqPos := encoder.BeginSequence()
 	encoder.WriteInteger(1) // changeTypes: add only
 	encoder.WriteBoolean(false)

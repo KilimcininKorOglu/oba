@@ -206,12 +206,7 @@ func TestLoadCertificateFromPEM(t *testing.T) {
 
 // TestLoadCertificate tests loading certificates from files.
 func TestLoadCertificate(t *testing.T) {
-	// Create temp directory
-	tempDir, err := os.MkdirTemp("", "tls_test")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	// Generate test certificate
 	certPEM, keyPEM, err := generateTestCertificate()
@@ -421,12 +416,7 @@ func TestLoadTLSConfig(t *testing.T) {
 
 // TestLoadTLSConfigWithFiles tests loading TLS config from files.
 func TestLoadTLSConfigWithFiles(t *testing.T) {
-	// Create temp directory
-	tempDir, err := os.MkdirTemp("", "tls_test")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	// Generate and write test certificate
 	certPEM, keyPEM, err := generateTestCertificate()

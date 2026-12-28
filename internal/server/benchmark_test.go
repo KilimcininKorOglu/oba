@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // BenchmarkSearchBase benchmarks base-scope search operations.
@@ -331,8 +332,8 @@ func BenchmarkConnectionCreate(b *testing.B) {
 
 	// Create a mock connection pair
 	client, serverConn := net.Pipe()
-	defer client.Close()
-	defer serverConn.Close()
+	defer testutil.Close(b, client)
+	defer testutil.Close(b, serverConn)
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -448,7 +449,9 @@ func BenchmarkAttributeSelection(b *testing.B) {
 func createBenchmarkConnection(handler *Handler) *Connection {
 	// Create a mock connection using a pipe
 	client, serverConn := net.Pipe()
-	defer client.Close()
+	if err := client.Close(); err != nil {
+		panic(err)
+	}
 
 	server := &Server{
 		Handler: handler,
@@ -672,8 +675,8 @@ func BenchmarkConcurrentSearches(b *testing.B) {
 // BenchmarkConnectionTimeout benchmarks connection timeout handling.
 func BenchmarkConnectionTimeout(b *testing.B) {
 	client, serverConn := net.Pipe()
-	defer client.Close()
-	defer serverConn.Close()
+	defer testutil.Close(b, client)
+	defer testutil.Close(b, serverConn)
 
 	b.ResetTimer()
 	b.ReportAllocs()

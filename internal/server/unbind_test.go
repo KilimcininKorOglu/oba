@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 func TestParseUnbindRequest(t *testing.T) {
@@ -271,14 +271,6 @@ func TestServerContinuesAfterUnbind(t *testing.T) {
 	}
 }
 
-func TestUnbindRequestStruct(t *testing.T) {
-	// Verify UnbindRequest struct exists and can be instantiated
-	req := &UnbindRequest{}
-	if req == nil {
-		t.Error("UnbindRequest should not be nil")
-	}
-}
-
 func TestUnbindConcurrentAccess(t *testing.T) {
 	processor := NewUnbindProcessor()
 
@@ -362,7 +354,7 @@ func (m *unbindMockConn) isClosed() bool {
 
 // createUnbindMessage creates an unbind request message
 func createUnbindMessage(messageID int) []byte {
-	msgEncoder := ber.NewBEREncoder(64)
+	msgEncoder := bertest.NewEncoder(64)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	// UnbindRequest is APPLICATION 2 with NULL content
@@ -376,7 +368,7 @@ func createUnbindMessage(messageID int) []byte {
 // createBindMessage creates a bind request message
 func createBindMessage(messageID int, version int, dn string, password string) []byte {
 	// Create bind request content
-	bindEncoder := ber.NewBEREncoder(128)
+	bindEncoder := bertest.NewEncoder(128)
 	bindEncoder.WriteInteger(int64(version))
 	bindEncoder.WriteOctetString([]byte(dn))
 	// Simple auth: context tag [0] with password
@@ -384,7 +376,7 @@ func createBindMessage(messageID int, version int, dn string, password string) [
 	bindData := bindEncoder.Bytes()
 
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(256)
+	msgEncoder := bertest.NewEncoder(256)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	appPos := msgEncoder.WriteApplicationTag(ldap.ApplicationBindRequest, true)

@@ -108,10 +108,6 @@ func (l *testLogger) getOutput() string {
 	return l.buf.String()
 }
 
-func (l *testLogger) reset() {
-	l.buf.Reset()
-}
-
 func TestConnectionLoggingOnEstablish(t *testing.T) {
 	mockConn := newMockConn()
 	logger := newTestLogger()

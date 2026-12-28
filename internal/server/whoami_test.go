@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestWhoAmIOID tests that the OID constant is correct.
@@ -37,8 +38,8 @@ func TestWhoAmIHandler_Handle_Anonymous(t *testing.T) {
 
 	// Create a mock connection (anonymous - no bind DN)
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	// Connection is anonymous by default (bindDN is empty)
@@ -73,8 +74,8 @@ func TestWhoAmIHandler_Handle_Authenticated(t *testing.T) {
 
 	// Create a mock connection
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 
@@ -149,8 +150,8 @@ func TestWhoAmIHandler_Handle_DifferentDNs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client, server := net.Pipe()
-			defer client.Close()
-			defer server.Close()
+			defer testutil.Close(t, client)
+			defer testutil.Close(t, server)
 
 			conn := NewConnection(server, nil)
 			conn.mu.Lock()
@@ -219,8 +220,8 @@ func TestWhoAmIHandler_DispatcherIntegration(t *testing.T) {
 	// Test anonymous connection through dispatcher
 	t.Run("Anonymous via dispatcher", func(t *testing.T) {
 		client, server := net.Pipe()
-		defer client.Close()
-		defer server.Close()
+		defer testutil.Close(t, client)
+		defer testutil.Close(t, server)
 
 		conn := NewConnection(server, nil)
 		req := &ExtendedRequest{OID: WhoAmIOID}
@@ -242,8 +243,8 @@ func TestWhoAmIHandler_DispatcherIntegration(t *testing.T) {
 	// Test authenticated connection through dispatcher
 	t.Run("Authenticated via dispatcher", func(t *testing.T) {
 		client, server := net.Pipe()
-		defer client.Close()
-		defer server.Close()
+		defer testutil.Close(t, client)
+		defer testutil.Close(t, server)
 
 		conn := NewConnection(server, nil)
 		conn.mu.Lock()
@@ -274,8 +275,8 @@ func TestWhoAmIHandler_ResponseEncoding(t *testing.T) {
 	handler := NewWhoAmIHandler()
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()
@@ -326,8 +327,8 @@ func TestWhoAmIHandler_NilRequest(t *testing.T) {
 	handler := NewWhoAmIHandler()
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 
@@ -352,8 +353,8 @@ func TestWhoAmIHandler_RequestWithValue(t *testing.T) {
 	handler := NewWhoAmIHandler()
 
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer testutil.Close(t, client)
+	defer testutil.Close(t, server)
 
 	conn := NewConnection(server, nil)
 	conn.mu.Lock()

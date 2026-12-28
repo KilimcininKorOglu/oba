@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // mockConn implements net.Conn for testing
@@ -81,7 +82,7 @@ func (m *mockConn) getWrittenData() []byte {
 // Helper function to create a bind request message
 func createBindRequestMessage(messageID int, version int, dn string, password string) []byte {
 	// Create bind request content
-	bindEncoder := ber.NewBEREncoder(128)
+	bindEncoder := bertest.NewEncoder(128)
 	bindEncoder.WriteInteger(int64(version))
 	bindEncoder.WriteOctetString([]byte(dn))
 	// Simple auth: context tag [0] with password
@@ -89,7 +90,7 @@ func createBindRequestMessage(messageID int, version int, dn string, password st
 	bindData := bindEncoder.Bytes()
 
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(256)
+	msgEncoder := bertest.NewEncoder(256)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	appPos := msgEncoder.WriteApplicationTag(ldap.ApplicationBindRequest, true)
@@ -102,7 +103,7 @@ func createBindRequestMessage(messageID int, version int, dn string, password st
 
 // Helper function to create an unbind request message
 func createUnbindRequestMessage(messageID int) []byte {
-	msgEncoder := ber.NewBEREncoder(64)
+	msgEncoder := bertest.NewEncoder(64)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	// UnbindRequest is APPLICATION 2 with NULL content
@@ -116,7 +117,7 @@ func createUnbindRequestMessage(messageID int) []byte {
 // Helper function to create a search request message
 func createSearchRequestMessage(messageID int, baseDN string) []byte {
 	// Create search request content
-	searchEncoder := ber.NewBEREncoder(256)
+	searchEncoder := bertest.NewEncoder(256)
 	searchEncoder.WriteOctetString([]byte(baseDN))                  // baseObject
 	searchEncoder.WriteEnumerated(0)                                // scope: baseObject
 	searchEncoder.WriteEnumerated(0)                                // derefAliases: neverDerefAliases
@@ -129,7 +130,7 @@ func createSearchRequestMessage(messageID int, baseDN string) []byte {
 	searchData := searchEncoder.Bytes()
 
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(512)
+	msgEncoder := bertest.NewEncoder(512)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	appPos := msgEncoder.WriteApplicationTag(ldap.ApplicationSearchRequest, true)
@@ -143,7 +144,7 @@ func createSearchRequestMessage(messageID int, baseDN string) []byte {
 // Helper function to create an add request message
 func createAddRequestMessage(messageID int, dn string) []byte {
 	// Create add request content
-	addEncoder := ber.NewBEREncoder(256)
+	addEncoder := bertest.NewEncoder(256)
 	addEncoder.WriteOctetString([]byte(dn)) // entry DN
 
 	// Attributes sequence
@@ -160,7 +161,7 @@ func createAddRequestMessage(messageID int, dn string) []byte {
 	addData := addEncoder.Bytes()
 
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(512)
+	msgEncoder := bertest.NewEncoder(512)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	appPos := msgEncoder.WriteApplicationTag(ldap.ApplicationAddRequest, true)
@@ -174,7 +175,7 @@ func createAddRequestMessage(messageID int, dn string) []byte {
 // Helper function to create a delete request message
 func createDeleteRequestMessage(messageID int, dn string) []byte {
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(256)
+	msgEncoder := bertest.NewEncoder(256)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	// DelRequest is APPLICATION 10 with DN as primitive content
@@ -189,7 +190,7 @@ func createDeleteRequestMessage(messageID int, dn string) []byte {
 // Helper function to create a modify request message
 func createModifyRequestMessage(messageID int, dn string) []byte {
 	// Create modify request content
-	modEncoder := ber.NewBEREncoder(256)
+	modEncoder := bertest.NewEncoder(256)
 	modEncoder.WriteOctetString([]byte(dn)) // object DN
 
 	// Changes sequence
@@ -210,7 +211,7 @@ func createModifyRequestMessage(messageID int, dn string) []byte {
 	modData := modEncoder.Bytes()
 
 	// Create the full message
-	msgEncoder := ber.NewBEREncoder(512)
+	msgEncoder := bertest.NewEncoder(512)
 	seqPos := msgEncoder.BeginSequence()
 	msgEncoder.WriteInteger(int64(messageID))
 	appPos := msgEncoder.WriteApplicationTag(ldap.ApplicationModifyRequest, true)
@@ -320,8 +321,7 @@ func TestConnectionWriteMessageClosed(t *testing.T) {
 	mockConn := newMockConn()
 	conn := NewConnection(mockConn, nil)
 
-	// Close the connection
-	conn.Close()
+	testutil.NoError(t, conn.Close())
 
 	msg := &ldap.LDAPMessage{
 		MessageID: 1,
