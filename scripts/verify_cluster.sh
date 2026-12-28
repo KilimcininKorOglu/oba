@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
+# Checks the promises of docs/cluster-design.md on the running Docker cluster. It
+# kills servers and cuts their network while it writes, and removes its entries at
+# the end.
 set -euo pipefail
 
 BASE_DN="${BASE_DN:-dc=example,dc=com}"
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.cluster.yml}"
-NODES=(8081 8082 8083)
-FOLLOWER_SERVICE=""
+ADMIN_DN="${ADMIN_DN:-cn=admin,${BASE_DN}}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin}"
+COMPOSE=(docker compose -f "${COMPOSE_FILE:-docker-compose.cluster.yml}")
+NODES=(1 2 3)
+MARKER="verify-$(date +%s)-$$"
+WORK="$(mktemp -d)"
+TOKEN=""
+WRITER=""
+CUT=""
 
-log() {
-  printf '[verify-cluster] %s\n' "$*"
-}
+log() { printf '[verify-cluster] %s\n' "$*"; }
 
 fail() {
   printf '[verify-cluster] ERROR: %s\n' "$*" >&2
@@ -16,371 +23,208 @@ fail() {
 }
 
 cleanup() {
-  # Never leave the cluster half-down if the script exits early.
-  docker compose -f "$COMPOSE_FILE" up -d oba-node1 oba-node2 oba-node3 >/dev/null 2>&1 || true
-  if [[ -n "$FOLLOWER_SERVICE" ]]; then
-    docker compose -f "$COMPOSE_FILE" start "$FOLLOWER_SERVICE" >/dev/null 2>&1 || true
-  fi
+  local code=$?
+  touch "$WORK/stop"
+  [[ -z "$WRITER" ]] || wait "$WRITER" || true
+  [[ -z "$CUT" ]] || connect "$CUT" || log "server $CUT has no network"
+  "${COMPOSE[@]}" start oba-node1 oba-node2 oba-node3 >/dev/null 2>&1 || log "not all servers run"
+  rm -rf "$WORK"
+  exit "$code"
 }
-
 trap cleanup EXIT
 
-require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
-}
-
-urlenc() {
-  jq -rn --arg v "$1" '$v|@uri'
-}
-
-service_for_port() {
-  case "$1" in
-    8081) echo "oba-node1" ;;
-    8082) echo "oba-node2" ;;
-    8083) echo "oba-node3" ;;
-    *) fail "unknown node port: $1" ;;
-  esac
-}
-
+# api METHOD NODE PATH [BODY] prints the answer and then the HTTP status in a line
+# of its own. The status is 000 when the server does not answer.
 api() {
-  local method="$1"
-  local path="$2"
-  local body="${3:-}"
-  local port="${4:-8081}"
-  TOKEN="$TOKEN" scripts/cluster_api.sh "$method" "$path" "$body" "$port"
+  local args=(-sS -m 15 -X "$1" -H "Authorization: Bearer $TOKEN" -w '\n%{http_code}')
+  [[ $# -lt 4 ]] || args+=(-H 'Content-Type: application/json' -d "$4")
+  curl "${args[@]}" "http://localhost:808$2/api/v1$3" 2>/dev/null || true
 }
 
-api_write_on_current_leader() {
-  local method="$1"
-  local path="$2"
-  local body="$3"
-  local retries="${4:-20}"
-  local i
-  local lp
-  local payload
-  local err_code
+# ok METHOD NODE PATH [BODY] prints the answer of a request that must succeed.
+ok() {
+  local answer
+  answer="$(api "$@")"
+  [[ "${answer##*$'\n'}" == 2* ]] || fail "$1 $3 on server $2: ${answer}"
+  printf '%s' "${answer%$'\n'*}"
+}
 
-  for i in $(seq 1 "$retries"); do
-    lp="$(leader_port || true)"
-    if [[ -z "$lp" ]]; then
-      sleep 1
-      continue
-    fi
+urlenc() { jq -rn --arg v "$1" '$v|@uri'; }
 
-    TOKEN="$(scripts/cluster_api.sh auth "$lp")"
-    payload="$(api "$method" "$path" "$body" "$lp")"
-    err_code="$(jq -r '.error // empty' <<<"$payload" 2>/dev/null || true)"
+user_dn() { printf 'uid=%s,ou=users,%s' "$1" "$BASE_DN"; }
 
-    if [[ "$err_code" == "not_leader" || "$err_code" == "no_leader" ]]; then
-      sleep 1
-      continue
-    fi
+user_body() {
+  jq -nc --arg dn "$(user_dn "$1")" --arg uid "$1" \
+    '{dn:$dn,attributes:{objectClass:["inetOrgPerson"],uid:[$uid],cn:[$uid],sn:["Test"],mail:[$uid+"@example.com"]}}'
+}
 
-    printf '%s' "$payload"
-    return 0
+# wait_for TEXT COMMAND... repeats the command for a minute.
+wait_for() {
+  local what="$1" i
+  shift
+  for ((i = 0; i < 120; i++)); do
+    if "$@"; then return 0; fi
+    sleep 0.5
   done
-
-  fail "failed to execute write on current leader after ${retries} retries: ${method} ${path}"
+  fail "timeout: $what"
 }
 
-assert_no_error() {
-  local payload="$1"
-  local context="$2"
-  local code
-  local msg
-  code="$(jq -r '.error // empty' <<<"$payload" 2>/dev/null || true)"
-  msg="$(jq -r '.message // empty' <<<"$payload" 2>/dev/null || true)"
-  if [[ -n "$code" ]]; then
-    fail "$context failed: $code ${msg}"
+is_ready() { [[ "$(api GET "$1" /cluster/ready | tail -n 1)" == 200 ]]; }
+
+wait_ready() {
+  local node
+  for node in "$@"; do wait_for "server $node is ready" is_ready "$node"; done
+}
+
+# leader_of NODE prints the leader that a ready server knows, or 0.
+leader_of() {
+  local answer
+  answer="$(api GET "$1" /cluster/ready)"
+  if [[ "${answer##*$'\n'}" == 200 ]]; then
+    jq -r .leaderId <<<"${answer%$'\n'*}"
+  else
+    echo 0
   fi
 }
 
-extract_total_count() {
-  local payload="$1"
-  jq -r '(.totalCount // .total_count // 0)' <<<"$payload"
+others() {
+  local node
+  for node in "${NODES[@]}"; do [[ "$node" == "$1" ]] || echo "$node"; done
 }
 
-wait_node() {
-  local port="$1"
-  local retries="${2:-40}"
-  local i
-  for i in $(seq 1 "$retries"); do
-    if curl -sS --max-time 3 "http://localhost:${port}/api/v1/health" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
+# new_leader NODE tells if another server than NODE leads.
+new_leader() {
+  local node leader
+  for node in $(others "$1"); do
+    leader="$(leader_of "$node")"
+    [[ "$leader" == 0 || "$leader" == "$1" ]] || return 0
   done
   return 1
 }
 
-leader_port() {
-  local p
-  local status
-  local state
-  for p in "${NODES[@]}"; do
-    status="$(scripts/cluster_api.sh GET /api/v1/cluster/status "" "$p" 2>/dev/null || true)"
-    state="$(jq -r '.state // empty' <<<"$status" 2>/dev/null || true)"
-    if [[ "$state" == "leader" ]]; then
-      echo "$p"
-      return 0
-    fi
-  done
-  return 1
+network() { docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$("${COMPOSE[@]}" ps -q haproxy)"; }
+
+connect() {
+  docker network connect --alias "oba-node$1" "$(network)" "$("${COMPOSE[@]}" ps -q "oba-node$1")"
 }
 
-check_raft_lag() {
-  local p
-  local status
-  local commit
-  local applied
-  local lag
-  for p in "${NODES[@]}"; do
-    status="$(scripts/cluster_api.sh GET /api/v1/cluster/status "" "$p")"
-    commit="$(jq -r '.commitIndex // 0' <<<"$status")"
-    applied="$(jq -r '.lastApplied // 0' <<<"$status")"
-    lag=$((commit - applied))
-    log "node ${p} raft lag: commit=${commit} applied=${applied} lag=${lag}"
-    if (( lag < 0 || lag > 2 )); then
-      fail "node ${p} raft lag too high: ${lag}"
-    fi
+# content NODE prints all entries of a server in a fixed order.
+content() {
+  ok GET "$1" "/search?baseDN=$(urlenc "$BASE_DN")&scope=sub&filter=$(urlenc '(objectClass=*)')&limit=100000" |
+    jq -cS '.entries | sort_by(.dn) | .[]'
+}
+
+same_content() {
+  local node
+  for node in "${NODES[@]}"; do content "$node" >"$WORK/content-$node"; done
+  [[ -s "$WORK/content-1" ]] && cmp -s "$WORK/content-1" "$WORK/content-2" && cmp -s "$WORK/content-1" "$WORK/content-3"
+}
+
+# write_until_stopped adds users through all servers in turn and records each one
+# that a server confirmed.
+write_until_stopped() {
+  local i=0 uid status
+  while [[ ! -e "$WORK/stop" ]]; do
+    i=$((i + 1))
+    uid="$MARKER-load-$i"
+    status="$(api POST "$((i % 3 + 1))" /entries "$(user_body "$uid")" | tail -n 1)"
+    if [[ "$status" == 201 ]]; then echo "$uid" >>"$WORK/confirmed"; fi
   done
 }
 
-snapshot_ldap() {
-  local port="$1"
-  local out="$2"
-  local path
-  local payload
-  path="/api/v1/search?baseDN=$(urlenc "$BASE_DN")&scope=sub&filter=$(urlenc "(objectClass=*)")&limit=10000"
-  payload="$(api GET "$path" "" "$port")"
-  assert_no_error "$payload" "ldap snapshot node ${port}"
-  jq -r '.entries[]? | .dn' <<<"$payload" | sort >"$out"
-}
+confirmed() { wc -l <"$WORK/confirmed" | tr -d ' '; }
 
-snapshot_uid_index() {
-  local port="$1"
-  local out="$2"
-  local path
-  local payload
-  path="/api/v1/search?baseDN=$(urlenc "ou=users,$BASE_DN")&scope=sub&filter=$(urlenc "(uid=*)")&limit=10000"
-  payload="$(api GET "$path" "" "$port")"
-  assert_no_error "$payload" "uid snapshot node ${port}"
-  jq -r '.entries[]? | [(.dn // ""), ((.attributes.uid[0] // "") | ascii_downcase)] | @tsv' <<<"$payload" | sort >"$out"
-}
+# more_writes COUNT tells if servers confirmed new users since there were COUNT.
+more_writes() { (($(confirmed) > $1 + 5)); }
 
-snapshot_logs_marker() {
-  local port="$1"
-  local marker="$2"
-  local out="$3"
-  local path
-  local payload
-  path="/api/v1/logs?limit=5000"
-  payload="$(api GET "$path" "" "$port")"
-  assert_no_error "$payload" "log snapshot node ${port}"
-  jq -r --arg marker "$marker" '
-    .entries[]?
-    | select((.message // "" | ascii_downcase | contains($marker | ascii_downcase))
-      or ((.fields // {} | tojson | ascii_downcase | contains($marker | ascii_downcase))))
-    | [(.level // ""), (.source // ""), (.message // ""), (.fields.dn // ""), (.fields.path // ""), ((.fields.status // "")|tostring)]
-    | @tsv
-  ' <<<"$payload" | sort >"$out"
-}
+writes_continue() { wait_for "writes work $1" more_writes "$(confirmed)"; }
 
-compare_marker_logs() {
-  local marker="$1"
-  local prefix="$2"
-  local retries="${3:-30}"
-  local i
-
-  for i in $(seq 1 "$retries"); do
-    snapshot_logs_marker 8081 "$marker" "/tmp/${prefix}_8081.txt"
-    snapshot_logs_marker 8082 "$marker" "/tmp/${prefix}_8082.txt"
-    snapshot_logs_marker 8083 "$marker" "/tmp/${prefix}_8083.txt"
-
-    if cmp -s "/tmp/${prefix}_8081.txt" "/tmp/${prefix}_8082.txt" &&
-      cmp -s "/tmp/${prefix}_8081.txt" "/tmp/${prefix}_8083.txt"; then
-      return 0
-    fi
-
-    sleep 2
+check_each_server() {
+  local node uid found
+  for node in "${NODES[@]}"; do
+    uid="$MARKER-$node"
+    ok POST "$node" /entries "$(user_body "$uid")" >/dev/null
+    ok PATCH "$node" "/entries/$(urlenc "$(user_dn "$uid")")" \
+      '{"changes":[{"operation":"replace","attribute":"telephoneNumber","values":["555-0101"]}]}' >/dev/null
+    found="$(ok GET "$node" "/entries/$(urlenc "$(user_dn "$uid")")" | jq -r '.attributes | with_entries(.key |= ascii_downcase) | .telephonenumber[0]')"
+    [[ "$found" == 555-0101 ]] || fail "server $node does not show its own change: $found"
   done
-
-  fail "marker log snapshot mismatch after ${retries} retries"
+  wait_for "all servers have the same content" same_content
 }
 
-compare_all_nodes() {
-  local label="$1"
-  local prefix="$2"
-  local snapshot_fn="$3"
-  local retries="${4:-30}"
-  local base="/tmp/${prefix}_8081.txt"
-  local i
-
-  for i in $(seq 1 "$retries"); do
-    "$snapshot_fn" 8081 "$base"
-    "$snapshot_fn" 8082 "/tmp/${prefix}_8082.txt"
-    "$snapshot_fn" 8083 "/tmp/${prefix}_8083.txt"
-
-    if cmp -s "$base" "/tmp/${prefix}_8082.txt" && cmp -s "$base" "/tmp/${prefix}_8083.txt"; then
-      return 0
-    fi
-
-    sleep 2
+check_logs() {
+  local node want="" got
+  for node in "${NODES[@]}"; do
+    got="$(ok GET "$node" "/logs?limit=1000&search=$MARKER" | jq -cS '[.missing_nodes, ([.entries[] | {node, id}] | sort)]')"
+    [[ "$(jq -c '[.[1][].node] | unique' <<<"$got")" == '[1,2,3]' ]] || fail "server $node does not show the logs of all servers: $got"
+    [[ -z "$want" || "$got" == "$want" ]] || fail "server $node shows other logs than server 1"
+    want="$got"
   done
-
-  fail "${label} mismatch after ${retries} retries"
 }
 
-require_cmd jq
-require_cmd docker
-require_cmd scripts/cluster_api.sh
+kill_server() {
+  log "kill -9 of server $1 ($2)"
+  "${COMPOSE[@]}" kill -s KILL "oba-node$1" >/dev/null 2>&1
+  wait_for "another leader" new_leader "$1"
+  writes_continue "without server $1"
+  "${COMPOSE[@]}" start "oba-node$1" >/dev/null 2>&1
+  wait_ready "$1"
+}
 
-for port in "${NODES[@]}"; do
-  wait_node "$port" 50 || fail "node ${port} is not healthy"
+cut_network() {
+  log "network cut of server $1 (leader)"
+  docker network disconnect "$(network)" "$("${COMPOSE[@]}" ps -q "oba-node$1")"
+  CUT="$1"
+  wait_for "another leader" new_leader "$1"
+  writes_continue "without the network of server $1"
+  connect "$1"
+  CUT=""
+  wait_ready "$1"
+}
+
+check_confirmed() {
+  local missing
+  wait_for "all servers have the same content" same_content
+  jq -r '.dn' "$WORK/content-1" | sed -n "s/^uid=\($MARKER-load-[0-9]*\),.*/\1/p" | sort >"$WORK/stored"
+  missing="$(sort "$WORK/confirmed" | comm -23 - "$WORK/stored")"
+  [[ -z "$missing" ]] || fail "confirmed but lost: $missing"
+}
+
+remove_entries() {
+  local uid
+  sed -n "s/.*\"dn\":\"uid=\($MARKER-[^,]*\),.*/\1/p" "$WORK/content-1" >"$WORK/mine"
+  while read -r uid; do
+    ok DELETE 1 "/entries/$(urlenc "$(user_dn "$uid")")" >/dev/null
+  done <"$WORK/mine"
+  wait_for "all servers have the same content" same_content
+}
+
+for tool in curl docker jq; do
+  command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
 done
 
-LEADER_PORT="$(leader_port || true)"
-[[ -n "$LEADER_PORT" ]] || fail "leader not found"
-TOKEN="$(scripts/cluster_api.sh auth "$LEADER_PORT")"
-[[ -n "$TOKEN" ]] || fail "auth token empty"
-log "leader detected on port ${LEADER_PORT}"
+wait_ready "${NODES[@]}"
+TOKEN="$(ok POST 1 /auth/bind "$(jq -nc --arg dn "$ADMIN_DN" --arg password "$ADMIN_PASSWORD" '{$dn,$password}')" | jq -r .token)"
+log "all servers are ready, server $(leader_of 1) leads"
 
-check_raft_lag
+log "writes on each server, with a login on server 1"
+check_each_server
+log "logs of all servers on each server"
+check_logs
 
-TS="$(date +%s)-$RANDOM"
-MARKER="e2e-${TS}"
-GROUP1="grp-${MARKER}-a"
-GROUP2="grp-${MARKER}-b"
-USER1="usr-${MARKER}-a"
-USER2="usr-${MARKER}-b"
-USER_DEL="usr-${MARKER}-del"
-USER_DOWNUP="usr-${MARKER}-downup"
+: >"$WORK/confirmed"
+write_until_stopped &
+WRITER=$!
+writes_continue "with all servers"
+kill_server "$(leader_of 1)" leader
+kill_server "$(others "$(leader_of 1)" | head -n 1)" follower
+cut_network "$(leader_of 1)"
+writes_continue "with all servers again"
+touch "$WORK/stop"
+wait "$WRITER"
+WRITER=""
 
-GROUP1_DN="cn=${GROUP1},ou=groups,${BASE_DN}"
-GROUP2_DN="cn=${GROUP2},ou=groups,${BASE_DN}"
-USER1_DN="uid=${USER1},ou=users,${BASE_DN}"
-USER2_DN="uid=${USER2},ou=users,${BASE_DN}"
-USER_DEL_DN="uid=${USER_DEL},ou=users,${BASE_DN}"
-USER_DOWNUP_DN="uid=${USER_DOWNUP},ou=users,${BASE_DN}"
-ADMIN_DN="cn=admin,${BASE_DN}"
-
-log "creating groups and users"
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$GROUP1_DN" --arg cn "$GROUP1" --arg admin "$ADMIN_DN" '{dn:$dn,attributes:{objectClass:["groupOfNames","top"],cn:[$cn],member:[$admin],description:["cluster verification group"]}}')" "$LEADER_PORT")"
-assert_no_error "$resp" "add group1"
-
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$GROUP2_DN" --arg cn "$GROUP2" --arg admin "$ADMIN_DN" '{dn:$dn,attributes:{objectClass:["groupOfNames","top"],cn:[$cn],member:[$admin],description:["cluster verification group"]}}')" "$LEADER_PORT")"
-assert_no_error "$resp" "add group2"
-
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$USER1_DN" --arg uid "$USER1" --arg marker "$MARKER" '{dn:$dn,attributes:{objectClass:["inetOrgPerson","organizationalPerson","person","top"],uid:[$uid],givenName:["Node"],sn:["One"],cn:["Node One"],mail:[($uid+"@example.com")],description:["verify "+$marker],userPassword:["admin"]}}')" "$LEADER_PORT")"
-assert_no_error "$resp" "add user1"
-
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$USER2_DN" --arg uid "$USER2" --arg marker "$MARKER" '{dn:$dn,attributes:{objectClass:["inetOrgPerson","organizationalPerson","person","top"],uid:[$uid],givenName:["Node"],sn:["Two"],cn:["Node Two"],mail:[($uid+"@example.com")],description:["verify "+$marker],userPassword:["admin"]}}')" "$LEADER_PORT")"
-assert_no_error "$resp" "add user2"
-
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$USER_DEL_DN" --arg uid "$USER_DEL" --arg marker "$MARKER" '{dn:$dn,attributes:{objectClass:["inetOrgPerson","organizationalPerson","person","top"],uid:[$uid],givenName:["Delete"],sn:["Me"],cn:["Delete Me"],mail:[($uid+"@example.com")],description:["verify "+$marker],userPassword:["admin"]}}')" "$LEADER_PORT")"
-assert_no_error "$resp" "add user_del"
-
-log "assigning users to groups"
-resp="$(api PATCH "/api/v1/entries/$(urlenc "$GROUP1_DN")" "$(jq -nc --arg admin "$ADMIN_DN" --arg u1 "$USER1_DN" '{changes:[{operation:"replace",attribute:"member",values:[$admin,$u1]}]}')" "$LEADER_PORT")"
-assert_no_error "$resp" "assign group1 members"
-
-resp="$(api PATCH "/api/v1/entries/$(urlenc "$GROUP2_DN")" "$(jq -nc --arg admin "$ADMIN_DN" --arg u2 "$USER2_DN" '{changes:[{operation:"replace",attribute:"member",values:[$admin,$u2]}]}')" "$LEADER_PORT")"
-assert_no_error "$resp" "assign group2 members"
-
-log "modifying user attributes"
-resp="$(api PATCH "/api/v1/entries/$(urlenc "$USER1_DN")" "$(jq -nc --arg marker "$MARKER" '{changes:[{operation:"replace",attribute:"mail",values:["updated-"+$marker+"@example.com"]},{operation:"replace",attribute:"telephoneNumber",values:["555-0101"]}] }')" "$LEADER_PORT")"
-assert_no_error "$resp" "modify user1"
-
-log "deleting one user"
-resp="$(api DELETE "/api/v1/entries/$(urlenc "$USER_DEL_DN")" "" "$LEADER_PORT")"
-assert_no_error "$resp" "delete user_del"
-
-log "duplicate uid test"
-DUP_DN="uid=${USER1}-dup,ou=users,${BASE_DN}"
-resp="$(api POST /api/v1/entries "$(jq -nc --arg dn "$DUP_DN" --arg uid "$USER1" '{dn:$dn,attributes:{objectClass:["inetOrgPerson","organizationalPerson","person","top"],uid:[$uid],givenName:["Dup"],sn:["Dup"],cn:["Duplicate"],userPassword:["admin"]}}')" "$LEADER_PORT")"
-dup_err="$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)"
-if [[ "$dup_err" != "uid_not_unique" ]]; then
-  fail "duplicate uid test failed: expected uid_not_unique, got payload: $resp"
-fi
-
-log "verifying ldap sync across all nodes"
-compare_all_nodes "LDAP snapshot" "ldap_snapshot" snapshot_ldap
-compare_all_nodes "UID index snapshot" "uid_snapshot" snapshot_uid_index
-
-log "verifying marker logs across all nodes"
-compare_marker_logs "$MARKER" "log_snapshot"
-
-check_raft_lag
-
-LEADER_PORT="$(leader_port || true)"
-[[ -n "$LEADER_PORT" ]] || fail "leader not found before down/up test"
-FOLLOWER_PORT=""
-for p in "${NODES[@]}"; do
-  if [[ "$p" != "$LEADER_PORT" ]]; then
-    FOLLOWER_PORT="$p"
-    break
-  fi
-done
-[[ -n "$FOLLOWER_PORT" ]] || fail "no follower found for down/up test"
-FOLLOWER_SERVICE="$(service_for_port "$FOLLOWER_PORT")"
-
-log "down/up follower test on ${FOLLOWER_SERVICE} (port ${FOLLOWER_PORT})"
-docker compose -f "$COMPOSE_FILE" stop "$FOLLOWER_SERVICE" >/dev/null
-sleep 2
-
-resp="$(api_write_on_current_leader POST /api/v1/entries "$(jq -nc --arg dn "$USER_DOWNUP_DN" --arg uid "$USER_DOWNUP" --arg marker "$MARKER" '{dn:$dn,attributes:{objectClass:["inetOrgPerson","organizationalPerson","person","top"],uid:[$uid],givenName:["Downup"],sn:["Test"],cn:["Downup Test"],description:["verify "+$marker],userPassword:["admin"]}}')" 25)"
-downup_err="$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)"
-if [[ -n "$downup_err" && "$downup_err" != "entry_exists" ]]; then
-  assert_no_error "$resp" "add downup user while follower down"
-fi
-
-docker compose -f "$COMPOSE_FILE" start "$FOLLOWER_SERVICE" >/dev/null
-wait_node "$FOLLOWER_PORT" 60 || fail "follower ${FOLLOWER_PORT} did not recover"
-sleep 2
-
-TOKEN="$(scripts/cluster_api.sh auth "$FOLLOWER_PORT")"
-search_path="/api/v1/search?baseDN=$(urlenc "ou=users,$BASE_DN")&scope=sub&filter=$(urlenc "(uid=$USER_DOWNUP)")&limit=5"
-downup_count="0"
-for _ in $(seq 1 45); do
-  resp="$(api GET "$search_path" "" "$FOLLOWER_PORT")"
-  assert_no_error "$resp" "search downup user on recovered follower"
-  downup_count="$(extract_total_count "$resp")"
-  if [[ "$downup_count" == "1" ]]; then
-    break
-  fi
-  sleep 2
-done
-if [[ "$downup_count" != "1" ]]; then
-  fail "recovered follower missing downup user after catch-up window: count=${downup_count}"
-fi
-
-log "full cluster restart test"
-docker compose -f "$COMPOSE_FILE" restart oba-node1 oba-node2 oba-node3 >/dev/null
-for port in "${NODES[@]}"; do
-  wait_node "$port" 80 || fail "node ${port} did not recover after restart"
-done
-
-LEADER_PORT="$(leader_port || true)"
-[[ -n "$LEADER_PORT" ]] || fail "leader not found after restart"
-TOKEN="$(scripts/cluster_api.sh auth "$LEADER_PORT")"
-
-compare_all_nodes "LDAP snapshot after restart" "ldap_snapshot_after_restart" snapshot_ldap
-compare_all_nodes "UID index snapshot after restart" "uid_snapshot_after_restart" snapshot_uid_index
-compare_marker_logs "$MARKER" "log_snapshot_restart"
-
-search_path="/api/v1/search?baseDN=$(urlenc "ou=users,$BASE_DN")&scope=sub&filter=$(urlenc "(uid=$USER_DOWNUP)")&limit=5"
-resp="$(api GET "$search_path" "" "$LEADER_PORT")"
-assert_no_error "$resp" "search downup user after full restart"
-downup_count="$(extract_total_count "$resp")"
-if [[ "$downup_count" != "1" ]]; then
-  fail "downup user not persistent after restart: count=${downup_count}"
-fi
-
-check_raft_lag
-log "PASS: cluster LDAP/log sync and UID uniqueness checks succeeded"
-log "created entities remain persisted:"
-log "  ${GROUP1_DN}"
-log "  ${GROUP2_DN}"
-log "  ${USER1_DN}"
-log "  ${USER2_DN}"
-log "  ${USER_DOWNUP_DN}"
+check_confirmed
+log "$(confirmed) confirmed writes, none lost, same content on all servers"
+remove_entries
+log "PASS"
