@@ -299,7 +299,8 @@ func (s *LDAPServer) removePIDFile() error {
 	if s.pidFile == "" {
 		return nil
 	}
-	if err := os.Remove(s.pidFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// The path comes from the config file of the operator who runs the server.
+	if err := os.Remove(s.pidFile); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703
 		return fmt.Errorf("failed to remove PID file: %w", err)
 	}
 	s.logger.WithSource("system").Debug("PID file removed", "file", s.pidFile)
