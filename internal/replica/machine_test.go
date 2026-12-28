@@ -255,6 +255,14 @@ func TestMoveOfATree(t *testing.T) {
 	testutil.Equal(t, "alice after the rename", s.content()["uid=alice,ou=users,dc=renamed,dc=com"] != "", true)
 }
 
+// The new name ends like the old DN, but its comma belongs to the value.
+func TestMoveToANameWithAComma(t *testing.T) {
+	s := newDirectory(t)
+	target := "cn=x\\,ou=users," + base
+	s.accept(Move{DN: users, Entry: newEntry(target)})
+	testutil.Equal(t, "alice below the new name", s.content()["uid=alice,"+target] != "", true)
+}
+
 // One transaction holds the whole tree, so its size has a limit.
 func TestMoveOfATooLargeTree(t *testing.T) {
 	s := newDirectory(t)

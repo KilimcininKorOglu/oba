@@ -6,6 +6,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -137,7 +138,12 @@ func (o Move) apply(c *change) error {
 }
 
 func (c *change) checkTarget(from, to string) error {
-	if strings.HasSuffix(to, ","+from) {
+	// A comma inside a value separates nothing, so the text alone does not tell.
+	below, err := radix.IsDescendantOf(to, from)
+	if err != nil {
+		return InvalidDN
+	}
+	if below {
 		return BelowItself
 	}
 	if err := c.requireFree(to); err != nil {
