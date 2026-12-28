@@ -62,6 +62,23 @@ func TestParsePagedResultsControl(t *testing.T) {
 			},
 			wantNil: true,
 		},
+		{
+			// 2^32 + 5 would become a page of 5 entries in 32 bits.
+			name: "size above maxInt",
+			control: ldap.Control{
+				OID:   PagedResultsOID,
+				Value: []byte{0x30, 0x09, 0x02, 0x05, 0x01, 0x00, 0x00, 0x00, 0x05, 0x04, 0x00},
+			},
+			wantErr: true,
+		},
+		{
+			name: "negative size",
+			control: ldap.Control{
+				OID:   PagedResultsOID,
+				Value: []byte{0x30, 0x05, 0x02, 0x01, 0xFF, 0x04, 0x00},
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

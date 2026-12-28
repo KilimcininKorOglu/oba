@@ -2,6 +2,9 @@
 package server
 
 import (
+	"fmt"
+	"math"
+
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
@@ -62,6 +65,9 @@ func ParsePagedResultsControl(ctrl ldap.Control) (*PagedResultsControl, error) {
 	size, err := decoder.ReadInteger()
 	if err != nil {
 		return nil, err
+	}
+	if size < 0 || size > math.MaxInt32 { // RFC 2696: INTEGER (0..maxInt)
+		return nil, fmt.Errorf("%w: %d", ErrInvalidPageSize, size)
 	}
 	prc.Size = int32(size)
 

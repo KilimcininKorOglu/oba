@@ -16,6 +16,9 @@ import (
 var (
 	// ErrInvalidCookie is returned when the paging cookie is invalid or expired.
 	ErrInvalidCookie = errors.New("server: invalid or expired paging cookie")
+
+	// ErrInvalidPageSize is returned when the requested page size is out of range.
+	ErrInvalidPageSize = errors.New("server: invalid page size")
 	// ErrCookieMismatch is returned when the cookie doesn't match the search parameters.
 	ErrCookieMismatch = errors.New("server: cookie does not match search parameters")
 )
@@ -222,8 +225,8 @@ func generateCookieID() (string, error) {
 func EncodeCookie(cookieID string) []byte {
 	idBytes := []byte(cookieID)
 	cookie := make([]byte, 3+len(idBytes))
-	cookie[0] = 1 // Version 1
-	binary.BigEndian.PutUint16(cookie[1:3], uint16(len(idBytes)))
+	cookie[0] = 1                                                 // Version 1
+	binary.BigEndian.PutUint16(cookie[1:3], uint16(len(idBytes))) // #nosec G115 -- generateCookieID makes IDs of 22 bytes
 	copy(cookie[3:], idBytes)
 	return cookie
 }
