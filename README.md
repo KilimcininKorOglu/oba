@@ -139,12 +139,12 @@ When running with Docker Compose, the web panel is available at `http://localhos
 
 ### Ports
 
-| Service   | Port |
-|-----------|------|
-| LDAP      | 1389 |
-| LDAPS     | 636  |
-| REST API  | 8080 |
-| Web Panel | 3000 |
+| Service   | Port                                                                                 |
+|-----------|--------------------------------------------------------------------------------------|
+| LDAP      | 1389                                                                                 |
+| LDAPS     | 636 (only with `tlsCert` and `tlsKey` set; `docker-compose.yml` does not publish it) |
+| REST API  | 8080                                                                                 |
+| Web Panel | 3000                                                                                 |
 
 ## Architecture
 
