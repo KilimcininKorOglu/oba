@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -80,6 +83,121 @@ func TestImageKeepsItsMoment(t *testing.T) {
 	testutil.NoError(t, other.Replace(image))
 	checkContent(t, other, want)
 	checkValue(t, other, "later", "")
+}
+
+// putTitled stores entries that share one indexed value.
+func putTitled(t *testing.T, db *ObaDB, dns ...string) {
+	t.Helper()
+	testutil.NoError(t, storage.Update(db, func(tx any) error {
+		for _, dn := range dns {
+			entry := newPhotoEntry(dn, []byte("t"))
+			entry.SetStringAttribute("cn", "shared")
+			if err := db.Put(tx, entry); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}
+
+func checkShared(t *testing.T, db *ObaDB, want ...string) {
+	t.Helper()
+	refs, err := db.indexManager.Search("cn", []byte("shared"))
+	testutil.NoError(t, err)
+	got := make([]string, len(refs))
+	for i, ref := range refs {
+		got[i] = ref.DN
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the index finds %v, want %v", got, want)
+	}
+}
+
+// Entries of an image have no page yet. They must change, go and stay in the
+// indexes like all others.
+func TestEntriesOfAnImageChange(t *testing.T) {
+	source := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	const first, second, third = "uid=a,dc=example,dc=com", "uid=b,dc=example,dc=com", "uid=c,dc=example,dc=com"
+	putTitled(t, source, first, second, third)
+	image, err := source.Image()
+	testutil.NoError(t, err)
+
+	dir := t.TempDir()
+	db := openTestDB(t, dir, storage.DefaultEngineOptions())
+	testutil.NoError(t, db.Replace(image))
+	checkShared(t, db, first, second, third)
+
+	deleteTestEntry(t, db, first)
+	putPhoto(t, db, second, []byte("changed"))
+	testutil.NoError(t, db.Compact())
+	want := map[string][]byte{second: []byte("changed"), third: []byte("t")}
+	for _, db := range []*ObaDB{db, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions())} {
+		checkContent(t, db, want)
+		checkShared(t, db, third)
+	}
+}
+
+// After a crash data.oba can be older than the WAL, so the WAL names pages that
+// data.oba does not know or gave to another entry.
+func TestImageReplacesContentWithOldPages(t *testing.T) {
+	source := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	want := manyEntries(50)
+	putAll(t, source, want)
+	image, err := source.Image()
+	testutil.NoError(t, err)
+
+	dir := t.TempDir()
+	running := openTestDB(t, dir, storage.DefaultEngineOptions())
+	putPhoto(t, running, testDN, []byte("old"))
+	early := crashCopy(t, dir)
+	putAll(t, running, manyEntries(200))
+	crashed := crashCopy(t, dir)
+	oldPages, err := os.ReadFile(filepath.Join(early, DataFileName))
+	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(filepath.Join(crashed, DataFileName), oldPages, 0o600))
+
+	db := openTestDB(t, crashed, storage.DefaultEngineOptions())
+	putPhoto(t, db, "uid=reused,dc=example,dc=com", []byte("r"))
+	testutil.NoError(t, db.Replace(image))
+	putPhoto(t, db, testDN, []byte("new"))
+	want[testDN] = []byte("new")
+	testutil.NoError(t, db.Checkpoint())
+	checkContent(t, db, want)
+	closeTestDB(t, db)
+	checkContent(t, openTestDB(t, crashed, storage.DefaultEngineOptions()), want)
+}
+
+// A search that runs while the content changes must not mix both or miss
+// entries without a word. The next search and the open transaction work.
+func TestSearchDuringReplaceFails(t *testing.T) {
+	source := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	putPhoto(t, source, testDN, []byte("new"))
+	image, err := source.Image()
+	testutil.NoError(t, err)
+
+	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	putAll(t, db, manyEntries(10))
+	tx, err := db.Begin()
+	testutil.NoError(t, err)
+	searches := map[string]storage.Iterator{
+		"all":     db.SearchByDN(tx, "", storage.ScopeSubtree),
+		"subtree": db.SearchByDN(nil, "dc=example,dc=com", storage.ScopeSubtree),
+		"filter":  db.SearchByFilter(tx, "dc=example,dc=com", nil),
+	}
+	for name, search := range searches {
+		testutil.Equal(t, name+" starts", search.Next(), true)
+	}
+	testutil.NoError(t, db.Replace(image))
+	for name, search := range searches {
+		if search.Next() || !errors.Is(search.Error(), ErrContentReplaced) {
+			t.Errorf("%s: error %v, want ErrContentReplaced", name, search.Error())
+		}
+		search.Close()
+	}
+	testutil.NoError(t, db.Rollback(tx))
+	checkContent(t, db, map[string][]byte{testDN: []byte("new")})
 }
 
 // A uid is unique also among the entries that came with an image.

@@ -163,8 +163,9 @@ func (i *Image) add(part []byte) error {
 
 // Replace makes an image the content of the database. It is durable when it
 // returns, and after a crash either the old or the new content is there. No
-// transaction may be open. After an error close the database: its memory and
-// its files can differ until the next open.
+// transaction with changes may be open. A search that runs meanwhile ends with
+// ErrContentReplaced. After an error close the database: its memory and its
+// files can differ until the next open.
 func (db *ObaDB) Replace(image *Image) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -227,6 +228,7 @@ func (db *ObaDB) stored(image *Image) ([]walChange, error) {
 
 // loadChanges replaces the content in memory and in the indexes.
 func (db *ObaDB) loadChanges(changes []walChange) error {
+	db.content.Add(1) // before the first change, so that no search misses it
 	db.versionStore.Clear()
 	db.values.clear()
 	db.uids.dns = nil

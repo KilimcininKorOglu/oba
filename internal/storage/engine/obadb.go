@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/KilimcininKorOglu/oba/internal/crypto"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
@@ -76,6 +77,9 @@ type ObaDB struct {
 
 	// dirty is true when a transaction committed after the WAL image.
 	dirty bool
+
+	// content counts how often Replace changed the whole content.
+	content atomic.Uint64
 
 	// hasImage is true when the WAL holds all entries.
 	hasImage bool
@@ -424,30 +428,7 @@ func (db *ObaDB) Get(txnIface any, dn string) (*storage.Entry, error) {
 		return nil, ErrInvalidDN
 	}
 
-	// Normalize DN
-	dn = normalizeDN(dn)
-
-	// Get snapshot timestamp
-	var snapshot uint64
-	var activeTxID uint64
-	if txn, ok := txnIface.(*tx.Transaction); ok && txn != nil {
-		snapshot = txn.Snapshot
-		activeTxID = txn.ID
-	} else {
-		snapshot = db.snapshotManager.CurrentTimestamp()
-	}
-
-	// Get version from version store
-	version, err := db.versionStore.GetVisibleForTx(dn, snapshot, activeTxID)
-	if err != nil {
-		return nil, entryError(err)
-	}
-
-	data, err := db.decryptData(version.GetData())
-	if err != nil {
-		return nil, err
-	}
-	return deserializeEntry(dn, data)
+	return db.view(txnIface).entry(normalizeDN(dn))
 }
 
 // Put stores an entry.
@@ -583,39 +564,11 @@ func (db *ObaDB) SearchByDN(txnIface any, baseDN string, scope storage.Scope) st
 		return &errorIterator{err: ErrDatabaseClosed}
 	}
 
-	// Normalize base DN
 	baseDN = normalizeDN(baseDN)
-
-	// Get snapshot info
-	var snapshot uint64
-	var activeTxID uint64
-	if txn, ok := txnIface.(*tx.Transaction); ok && txn != nil {
-		snapshot = txn.Snapshot
-		activeTxID = txn.ID
-	} else {
-		snapshot = db.snapshotManager.CurrentTimestamp()
-	}
-
-	// Handle empty base DN (iterate all entries)
 	if baseDN == "" && scope == storage.ScopeSubtree {
-		return db.createAllEntriesIterator(snapshot, activeTxID)
+		return db.iterateAll(txnIface)
 	}
-
-	// Convert storage.Scope to radix.Scope
-	radixScope := radix.Scope(scope)
-
-	// Create radix tree iterator
-	radixIter, err := db.radixTree.Iterator(baseDN, radixScope)
-	if err != nil {
-		return &errorIterator{err: err}
-	}
-
-	return &dnIterator{
-		db:         db,
-		radixIter:  radixIter,
-		snapshot:   snapshot,
-		activeTxID: activeTxID,
-	}
+	return db.iterate(txnIface, baseDN, radix.Scope(scope), nil)
 }
 
 // SearchByFilter searches for entries matching the given filter.
@@ -627,40 +580,8 @@ func (db *ObaDB) SearchByFilter(txnIface any, baseDN string, f any) storage.Iter
 		return &errorIterator{err: ErrDatabaseClosed}
 	}
 
-	// Normalize base DN
-	baseDN = normalizeDN(baseDN)
-
-	// Get snapshot info
-	var snapshot uint64
-	var activeTxID uint64
-	if txn, ok := txnIface.(*tx.Transaction); ok && txn != nil {
-		snapshot = txn.Snapshot
-		activeTxID = txn.ID
-	} else {
-		snapshot = db.snapshotManager.CurrentTimestamp()
-	}
-
-	// Create radix tree iterator for subtree scope
-	radixIter, err := db.radixTree.Iterator(baseDN, radix.ScopeSubtree)
-	if err != nil {
-		return &errorIterator{err: err}
-	}
-
-	// Create filter matcher function
-	var filterMatcher storage.FilterMatcher
-	if f != nil {
-		if matcher, ok := f.(storage.FilterMatcher); ok {
-			filterMatcher = matcher
-		}
-	}
-
-	return &filterIterator{
-		db:            db,
-		radixIter:     radixIter,
-		filterMatcher: filterMatcher,
-		snapshot:      snapshot,
-		activeTxID:    activeTxID,
-	}
+	filter, _ := f.(storage.FilterMatcher)
+	return db.iterate(txnIface, normalizeDN(baseDN), radix.ScopeSubtree, filter)
 }
 
 // CreateIndex creates a new index for the given attribute.
@@ -861,113 +782,6 @@ func normalizeDN(dn string) string {
 	return strings.TrimSpace(strings.ToLower(dn))
 }
 
-// errorIterator is an iterator that returns an error.
-type errorIterator struct {
-	err error
-}
-
-func (it *errorIterator) Next() bool            { return false }
-func (it *errorIterator) Entry() *storage.Entry { return nil }
-func (it *errorIterator) Error() error          { return it.err }
-func (it *errorIterator) Close()                {}
-
-// dnIterator iterates over entries by DN.
-type dnIterator struct {
-	db         *ObaDB
-	radixIter  *radix.RadixIterator
-	snapshot   uint64
-	activeTxID uint64
-	current    *storage.Entry
-	err        error
-}
-
-func (it *dnIterator) Next() bool {
-	for {
-		dn, _, _, ok := it.radixIter.Next()
-		if !ok {
-			return false
-		}
-
-		version, err := it.db.versionStore.GetVisibleForTx(dn, it.snapshot, it.activeTxID)
-		if err != nil {
-			continue
-		}
-
-		data := version.GetData()
-		// Decrypt if needed
-		data, err = it.db.decryptData(data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		entry, err := deserializeEntry(dn, data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		it.current = entry
-		return true
-	}
-}
-
-func (it *dnIterator) Entry() *storage.Entry { return it.current }
-func (it *dnIterator) Error() error          { return it.err }
-func (it *dnIterator) Close()                { it.radixIter.Close() }
-
-// filterIterator iterates over entries matching a filter.
-type filterIterator struct {
-	db            *ObaDB
-	radixIter     *radix.RadixIterator
-	filterMatcher storage.FilterMatcher
-	snapshot      uint64
-	activeTxID    uint64
-	current       *storage.Entry
-	err           error
-}
-
-func (it *filterIterator) Next() bool {
-	for {
-		dn, _, _, ok := it.radixIter.Next()
-		if !ok {
-			return false
-		}
-
-		version, err := it.db.versionStore.GetVisibleForTx(dn, it.snapshot, it.activeTxID)
-		if err != nil {
-			continue
-		}
-
-		data := version.GetData()
-		// Decrypt if needed
-		data, err = it.db.decryptData(data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		entry, err := deserializeEntry(dn, data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		if it.filterMatcher != nil {
-			if !it.filterMatcher.Match(entry) {
-				continue
-			}
-		}
-
-		it.current = entry
-		return true
-	}
-}
-
-func (it *filterIterator) Entry() *storage.Entry { return it.current }
-func (it *filterIterator) Error() error          { return it.err }
-func (it *filterIterator) Close()                { it.radixIter.Close() }
-
 // Ensure ObaDB implements StorageEngine interface.
 var _ storage.StorageEngine = (*ObaDB)(nil)
 
@@ -1017,72 +831,3 @@ func (db *ObaDB) decryptData(data []byte) ([]byte, error) {
 	}
 	return db.encryptionKey.Decrypt(data)
 }
-
-// createAllEntriesIterator creates an iterator that iterates over all entries in the database.
-func (db *ObaDB) createAllEntriesIterator(snapshot uint64, activeTxID uint64) storage.Iterator {
-	// Collect all entries using IterateSubtree
-	var entries []iteratorEntry
-	err := db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
-		entries = append(entries, iteratorEntry{dn: dn, pageID: pageID, slotID: slotID})
-		return true
-	})
-
-	return &allEntriesIterator{
-		err:        err,
-		db:         db,
-		entries:    entries,
-		index:      0,
-		snapshot:   snapshot,
-		activeTxID: activeTxID,
-	}
-}
-
-type iteratorEntry struct {
-	dn     string
-	pageID storage.PageID
-	slotID uint16
-}
-
-// allEntriesIterator iterates over all entries in the database.
-type allEntriesIterator struct {
-	db         *ObaDB
-	entries    []iteratorEntry
-	index      int
-	snapshot   uint64
-	activeTxID uint64
-	current    *storage.Entry
-	err        error
-}
-
-func (it *allEntriesIterator) Next() bool {
-	for it.err == nil && it.index < len(it.entries) {
-		entry := it.entries[it.index]
-		it.index++
-
-		version, err := it.db.versionStore.GetVisibleForTx(entry.dn, it.snapshot, it.activeTxID)
-		if err != nil {
-			continue
-		}
-
-		data := version.GetData()
-		data, err = it.db.decryptData(data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		storageEntry, err := deserializeEntry(entry.dn, data)
-		if err != nil {
-			it.err = err
-			return false
-		}
-
-		it.current = storageEntry
-		return true
-	}
-	return false
-}
-
-func (it *allEntriesIterator) Entry() *storage.Entry { return it.current }
-func (it *allEntriesIterator) Error() error          { return it.err }
-func (it *allEntriesIterator) Close()                {}
