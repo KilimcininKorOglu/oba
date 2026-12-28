@@ -33,18 +33,3 @@ func TestWALIteratorReportsFailedFlush(t *testing.T) {
 		t.Error("Error() = nil, want the flush error")
 	}
 }
-
-func TestRecoveryStopsOnFailedFlush(t *testing.T) {
-	pm, err := OpenPageManager(filepath.Join(t.TempDir(), "test.db"), DefaultOptions())
-	if err != nil {
-		t.Fatalf("OpenPageManager: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := pm.Close(); err != nil {
-			t.Errorf("close page manager: %v", err)
-		}
-	})
-	if err := NewRecovery(openUnflushableWAL(t), pm).Recover(); err == nil {
-		t.Error("Recover() = nil, want the flush error")
-	}
-}

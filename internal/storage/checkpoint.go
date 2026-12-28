@@ -13,6 +13,7 @@ var (
 	ErrCheckpointFailed     = errors.New("checkpoint failed")
 	ErrCheckpointInProgress = errors.New("checkpoint is already in progress")
 	ErrNoActiveCheckpoint   = errors.New("no active checkpoint")
+	ErrInvalidCheckpoint    = errors.New("invalid checkpoint record")
 )
 
 // CheckpointData contains the data stored in a checkpoint record.
@@ -319,7 +320,7 @@ func ParseCheckpointRecord(record *WALRecord) (*CheckpointData, error) {
 		return nil, ErrInvalidCheckpoint
 	}
 
-	if record.NewData == nil || len(record.NewData) == 0 {
+	if len(record.NewData) == 0 {
 		return nil, ErrInvalidCheckpoint
 	}
 
