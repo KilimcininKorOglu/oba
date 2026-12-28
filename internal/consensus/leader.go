@@ -47,7 +47,7 @@ func (c *Core) becomeLeader() {
 	c.followMembers()
 	// Entries of earlier terms count as committed only together with one of this
 	// term. An entry without data cannot fail.
-	c.appendOwn(EntryStart, nil)
+	c.first = c.appendOwn(EntryStart, nil)
 }
 
 // followMembers makes the leader send to exactly the present members.
@@ -104,6 +104,9 @@ func (c *Core) canPropose() error {
 
 // AddLearner adds a member without a vote.
 func (c *Core) AddLearner(id uint64, addr string) (Position, error) {
+	if err := c.canPropose(); err != nil {
+		return Position{}, err // Only the leader knows the present members.
+	}
 	if _, exists := c.log.current().members.Find(id); id == 0 || addr == "" || exists {
 		return Position{}, fmt.Errorf("%w: node %d is a member or has no address", ErrInvalidChange, id)
 	}
@@ -113,11 +116,14 @@ func (c *Core) AddLearner(id uint64, addr string) (Position, error) {
 // Promote gives a member its vote. The member must have caught up, because the
 // cluster can need its answer at once.
 func (c *Core) Promote(id uint64) (Position, error) {
+	if err := c.canPropose(); err != nil {
+		return Position{}, err
+	}
 	member, exists := c.log.current().members.Find(id)
 	if !exists || !member.Learner {
 		return Position{}, fmt.Errorf("%w: node %d is no member without a vote", ErrInvalidChange, id)
 	}
-	if peer := c.peers[id]; c.role == Leader && (!peer.active || peer.match < c.commit) {
+	if peer := c.peers[id]; !peer.active || peer.match < c.commit {
 		return Position{}, ErrNotCaughtUp
 	}
 	member.Learner = false
@@ -126,6 +132,9 @@ func (c *Core) Promote(id uint64) (Position, error) {
 
 // Remove removes a member. The leader must hand over before it is removed.
 func (c *Core) Remove(id uint64) (Position, error) {
+	if err := c.canPropose(); err != nil {
+		return Position{}, err
+	}
 	if _, exists := c.log.current().members.Find(id); !exists || id == c.options.ID {
 		return Position{}, fmt.Errorf("%w: node %d is no other member", ErrInvalidChange, id)
 	}
@@ -133,9 +142,6 @@ func (c *Core) Remove(id uint64) (Position, error) {
 }
 
 func (c *Core) changeMembers(members Members) (Position, error) {
-	if err := c.canPropose(); err != nil {
-		return Position{}, err
-	}
 	// With one change at a time, any two majorities share a node. The leader must
 	// also have committed an entry, or it could miss a change of the last leader.
 	if term, _ := c.log.term(c.commit); c.log.current().index > c.commit || term != c.hard.Term {

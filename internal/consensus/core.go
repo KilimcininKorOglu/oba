@@ -99,6 +99,7 @@ type Core struct {
 	votes     map[uint64]bool
 
 	peers    map[uint64]*progress // Only a leader uses it.
+	first    uint64               // The first entry of this leader
 	transfer uint64               // The node that takes over, 0 for none
 
 	messages []Message
@@ -125,6 +126,9 @@ func NewCore(options Options, stored *Stored) (*Core, error) {
 		stored:  last.Index,
 	}
 	c.resetTimeout()
+	if members := log.current().members; members.isVoter(options.ID) && members.majority() == 1 {
+		c.timeout = 1 // A single server has nobody to wait for.
+	}
 	return c, nil
 }
 

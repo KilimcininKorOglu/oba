@@ -105,6 +105,7 @@ func (m Members) without(id uint64) Members {
 	return slices.DeleteFunc(slices.Clone(m), func(member Member) bool { return member.ID == id })
 }
 
+// decodeMembers reads the data of an entry of the kind EntryMembers.
 func decodeMembers(data []byte) (Members, error) {
 	var members Members
 	if err := json.Unmarshal(data, &members); err != nil {

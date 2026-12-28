@@ -167,8 +167,13 @@ func TestInvalidMemberChangesAreRefused(t *testing.T) {
 			t.Errorf("%s = %v, want ErrInvalidChange", name, err)
 		}
 	}
-	if err := add(follower, 4, "sim"); !errors.Is(err, ErrNotLeader) {
-		t.Errorf("add on a follower = %v, want ErrNotLeader", err)
+	// Another node knows only old members, so it must not judge the change.
+	for name, err := range map[string]error{
+		"add": add(follower, 2, "sim"), "promote": change(follower.Promote(9)), "remove": change(follower.Remove(follower.options.ID)),
+	} {
+		if !errors.Is(err, ErrNotLeader) {
+			t.Errorf("%s on a follower = %v, want ErrNotLeader", name, err)
+		}
 	}
 	after := leader.core.Status()
 	testutil.Equal(t, "last entry", after.Last, before.Last)
