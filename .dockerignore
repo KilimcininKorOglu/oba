@@ -1,0 +1,42 @@
+# The data, the keys and the certificates of the servers
+docker-cluster/
+docker-single/
+docker-data/
+*.db
+*.log
+**/*.oba
+**/*.key
+**/*.pem
+
+# Not a part of the server image
+docs/
+examples/
+scripts/
+web/
+temp/
+plan/
+coverage/
+node_modules/
+vendor/
+/bin/
+/build/
+/dist/
+
+# Tools and agents
+.git/
+.claude/
+.playwright-mcp/
+helper-projects/
+memory-bank/
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+BUG-REPORT.md
+__MACOSX/
+.DS_Store
+*~
+*.swp
+.env
+.env.*
+.*
+!.env.example

@@ -1,84 +1,73 @@
-# Docker Compose configuration for Raft cluster mode
-# Usage: docker compose -f docker-compose.cluster.yml up -d
+# Three servers that hold the same data, behind a load balancer.
+# Usage: make up-cluster
+name: oba
+
+x-build: &build
+  context: .
+  dockerfile: Dockerfile
+  args:
+    VERSION: ${VERSION:-1.0.0}
+    COMMIT: ${COMMIT:-unknown}
+    BUILD_DATE: ${BUILD_DATE:-unknown}
+
+x-node: &node
+  build: *build
+  environment:
+    - OBA_LOG_LEVEL=info
+    - TZ=Europe/Istanbul
+  command: ["serve", "--config", "/var/lib/oba/config.yaml"]
+  networks:
+    - oba-cluster
+  depends_on:
+    certs:
+      condition: service_completed_successfully
+  stop_grace_period: 60s
+  restart: unless-stopped
 
 services:
-  # Node 1 - Initial leader candidate
+  # Creates the certificate authority once and new server certificates at each
+  # start. Only this service sees the key of the authority.
+  certs:
+    build: *build
+    volumes:
+      - ./docker-cluster:/cluster
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        [ -e /cluster/ca/ca.crt ] || oba cluster init-ca -out /cluster/ca
+        for node in 1 2 3; do
+          certs=/cluster/node$$node/certs
+          oba cluster issue-cert -ca /cluster/ca -node $$node -out $$certs
+          cp /cluster/ca/ca.crt $$certs/ca.crt.new
+          mv $$certs/ca.crt.new $$certs/ca.crt
+        done
+    restart: "no"
+
   oba-node1:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${VERSION:-1.0.0}
-        COMMIT: ${COMMIT:-unknown}
-        BUILD_DATE: ${BUILD_DATE:-unknown}
-    hostname: node1
+    <<: *node
     ports:
       - "1389:1389"   # LDAP
       - "8081:8080"   # REST API
-      - "4445:4445"   # Raft RPC
     volumes:
       - ./docker-cluster/node1:/var/lib/oba
-    environment:
-      - OBA_LOG_LEVEL=info
-      - TZ=Europe/Istanbul
-    command: ["serve", "--config", "/var/lib/oba/config.yaml"]
-    networks:
-      - oba-cluster
-    restart: unless-stopped
 
-  # Node 2
   oba-node2:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${VERSION:-1.0.0}
-        COMMIT: ${COMMIT:-unknown}
-        BUILD_DATE: ${BUILD_DATE:-unknown}
-    hostname: node2
+    <<: *node
     ports:
       - "2389:1389"   # LDAP
       - "8082:8080"   # REST API
-      - "4446:4445"   # Raft RPC
     volumes:
       - ./docker-cluster/node2:/var/lib/oba
-    environment:
-      - OBA_LOG_LEVEL=info
-      - TZ=Europe/Istanbul
-    command: ["serve", "--config", "/var/lib/oba/config.yaml"]
-    networks:
-      - oba-cluster
-    depends_on:
-      - oba-node1
-    restart: unless-stopped
 
-  # Node 3
   oba-node3:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${VERSION:-1.0.0}
-        COMMIT: ${COMMIT:-unknown}
-        BUILD_DATE: ${BUILD_DATE:-unknown}
-    hostname: node3
+    <<: *node
     ports:
       - "3389:1389"   # LDAP
       - "8083:8080"   # REST API
-      - "4447:4445"   # Raft RPC
     volumes:
       - ./docker-cluster/node3:/var/lib/oba
-    environment:
-      - OBA_LOG_LEVEL=info
-      - TZ=Europe/Istanbul
-    command: ["serve", "--config", "/var/lib/oba/config.yaml"]
-    networks:
-      - oba-cluster
-    depends_on:
-      - oba-node1
-    restart: unless-stopped
 
-  # HAProxy load balancer
   haproxy:
     image: haproxy:2.8-alpine
     ports:
@@ -95,7 +84,6 @@ services:
       - oba-node3
     restart: unless-stopped
 
-  # Web admin panel
   web:
     build:
       context: ./web

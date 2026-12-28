@@ -121,9 +121,8 @@ goto %~1
 
 :clean-cluster-data
     for %%d in (docker-cluster\node1 docker-cluster\node2 docker-cluster\node3) do (
-        if exist %%d (
-            for /r %%d %%f in (*.oba *.dat raft.log oba.pid logs_*.json*) do del /q "%%f" 2>nul
-        )
+        for %%s in (data log raft) do if exist %%d\%%s rmdir /s /q %%d\%%s
+        if exist %%d\oba.pid del /q %%d\oba.pid
     )
     goto end
 
@@ -156,8 +155,8 @@ goto %~1
     echo   down-cluster    - Stop cluster services
     echo   restart-cluster - Restart cluster services
     echo   logs-cluster    - View cluster service logs
-    echo   clean-cluster-data - Remove cluster DB/log/raft data files
-    echo   verify-cluster  - Run cluster LDAP/log sync verification
+    echo   clean-cluster-data - Remove the data and logs of the stopped cluster, keep its certificates
+    echo   verify-cluster  - Check the running cluster, also with killed servers and a cut network
     goto end
 
 :end

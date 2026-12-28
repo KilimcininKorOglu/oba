@@ -94,8 +94,9 @@ logs-cluster:
 	docker compose -f docker-compose.cluster.yml logs -f
 
 clean-cluster-data:
-	find docker-cluster/node1 docker-cluster/node2 docker-cluster/node3 -type f \( -name '*.oba' -o -name '*.dat' -o -name 'raft.log' -o -name 'oba.pid' -o -name 'logs_*.json*' \) -delete
-	find docker-cluster/node1 docker-cluster/node2 docker-cluster/node3 -mindepth 1 -type d -empty -delete
+	for node in 1 2 3; do \
+		(cd docker-cluster/node$$node && rm -rf data log raft oba.pid) || exit 1; \
+	done
 
 verify-cluster:
 	scripts/verify_cluster.sh
@@ -125,5 +126,5 @@ help:
 	@echo "  down-cluster - Stop cluster services"
 	@echo "  restart-cluster - Restart cluster services"
 	@echo "  logs-cluster - View cluster service logs"
-	@echo "  clean-cluster-data - Remove cluster DB/log/raft data files"
-	@echo "  verify-cluster - Run cluster LDAP/log sync verification"
+	@echo "  clean-cluster-data - Remove the data and logs of the stopped cluster, keep its certificates"
+	@echo "  verify-cluster - Check the running cluster, also with killed servers and a cut network"

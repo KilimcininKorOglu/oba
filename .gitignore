@@ -74,6 +74,8 @@ docker-single/encryption.key
 docker-cluster/node*/data/
 docker-cluster/node*/log/
 docker-cluster/node*/raft/
+docker-cluster/node*/certs/
+docker-cluster/ca/
 docker-cluster/node*/*.db
 docker-cluster/node*/*.oba
 docker-data/

@@ -46,8 +46,7 @@ aclFile: "/var/lib/oba/acl.yaml"
 rest:
   enabled: true
   address: ":8080"
-  # IMPORTANT: Set a strong random secret (32+ bytes) in production.
-  # Generate with: openssl rand -hex 32
+  # Empty: the server creates a random key.
   jwtSecret: ""
   tokenTTL: 12h0m0s
   rateLimit: 200

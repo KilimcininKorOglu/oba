@@ -34,8 +34,7 @@ logging:
 rest:
   enabled: true
   address: ":8080"
-  # IMPORTANT: Set a strong random secret (32+ bytes) in production.
-  # Generate with: openssl rand -hex 32
+  # Empty: the cluster creates a random key that all servers share.
   jwtSecret: ""
   tokenTTL: 24h
   rateLimit: 100
@@ -46,8 +45,12 @@ aclFile: "/var/lib/oba/acl.yaml"
 
 cluster:
   enabled: true
-  nodeID: 1
-  raftAddr: "0.0.0.0:4445"
+  listen: ":4445"
+  # The certificate tells which server this is.
+  caCert: "/var/lib/oba/certs/ca.crt"
+  cert: "/var/lib/oba/certs/node-1.crt"
+  key: "/var/lib/oba/certs/node-1.key"
+  # The first members. Later changes go through the REST API.
   peers:
     - id: 1
       addr: "oba-node1:4445"
@@ -55,7 +58,4 @@ cluster:
       addr: "oba-node2:4445"
     - id: 3
       addr: "oba-node3:4445"
-  electionTimeout: 150ms
-  heartbeatTimeout: 50ms
   snapshotInterval: 10000
-  dataDir: "/var/lib/oba/raft"
