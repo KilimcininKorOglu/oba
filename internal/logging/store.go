@@ -47,6 +47,7 @@ type LogStore struct {
 	archive       *LogArchive
 	nextID        uint64
 	maxEntries    int
+	stored        int // entries in the database of a standalone server
 
 	// Buffer for entries written before cluster writer is set
 	pendingEntries []*storage.Entry
@@ -149,15 +150,17 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 }
 
 // loadNextID continues after the highest ID that was ever stored. It never lowers
-// nextID.
+// nextID. It also counts the entries.
 func (s *LogStore) loadNextID() error {
 	maxID, err := Dropped(s.db)
 	if err != nil {
 		return err
 	}
 	s.dropped.Store(maxID)
+	s.stored = 0
 	err = s.forEachEntry(func(_ string, entry LogEntry) {
 		maxID = max(maxID, entry.ID)
+		s.stored++
 	})
 	s.nextID = max(s.nextID, maxID+1)
 	return err
@@ -267,6 +270,10 @@ func (s *LogStore) writeLocal(entry *storage.Entry) error {
 	if err != nil {
 		return err
 	}
+	s.stored++
+	if uint64(s.stored) < s.trimAt() { // #nosec G115 -- a count is not negative
+		return nil
+	}
 	return s.trimOldEntries()
 }
 
@@ -314,7 +321,7 @@ func (s *LogStore) trimOldEntries() error {
 
 // deleteLocal deletes the entries in one transaction. The caller holds s.mu.
 func (s *LogStore) deleteLocal(dns []string) error {
-	return storage.Update(s.db, func(tx any) error {
+	err := storage.Update(s.db, func(tx any) error {
 		for _, dn := range dns {
 			if err := s.db.Delete(tx, dn); err != nil {
 				return fmt.Errorf("delete %s: %w", dn, err)
@@ -322,6 +329,10 @@ func (s *LogStore) deleteLocal(dns []string) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.stored -= len(dns)
+	}
+	return err
 }
 
 // writer returns the cluster writer, or nil in standalone mode.

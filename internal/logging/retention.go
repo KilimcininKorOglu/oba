@@ -7,18 +7,19 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// minTrimBatch is how many entries above the limit a cluster node collects before
-// it moves them, so that an archive file does not hold a single line.
+// minTrimBatch is how many entries above the limit a server collects before it
+// moves them, so that an archive file does not hold a single line.
 const minTrimBatch = 100
 
 // maxTrimBatch limits the entries that a node moves at once. A node of an older
 // version never removed any, so the first run after its upgrade can find millions.
 const maxTrimBatch = 10000
 
-// trimBatch returns how many entries can be above the limit in a cluster.
-func (s *LogStore) trimBatch() uint64 {
+// trimAt returns the number of entries at which those above the limit go to the
+// archive: the limit and one batch.
+func (s *LogStore) trimAt() uint64 {
 	limit := uint64(s.maxEntries) // #nosec G115 -- NewLogStore makes it positive
-	return max(limit/10, min(limit, minTrimBatch))
+	return limit + max(limit/10, min(limit, minTrimBatch))
 }
 
 // EntryStored tells the store that this cluster node has a new entry. The leader
@@ -33,8 +34,7 @@ func (s *LogStore) EntryStored(id uint64) {
 
 // trimDue tells if the store is over its limit by a whole batch.
 func (s *LogStore) trimDue() bool {
-	limit := uint64(s.maxEntries) // #nosec G115 -- NewLogStore makes it positive
-	return s.newest.Load() >= s.dropped.Load()+limit+s.trimBatch()
+	return s.newest.Load() >= s.dropped.Load()+s.trimAt()
 }
 
 // trimWhileDue removes old entries, also those that become too many meanwhile.

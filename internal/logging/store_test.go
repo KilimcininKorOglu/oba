@@ -71,7 +71,7 @@ func countLogs(t *testing.T, store *LogStore, opts QueryOptions) int {
 func TestFailedArchiveKeepsEntries(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "archive")
 	store := openStore(t, LogStoreConfig{MaxEntries: 2, ArchiveDir: dir})
-	writeLogs(t, store, 2)
+	writeLogs(t, store, 3) // The limit and all but one of a batch of 2.
 
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
@@ -79,9 +79,41 @@ func TestFailedArchiveKeepsEntries(t *testing.T) {
 	if err := store.Write("info", "one too many", "test", "", "", nil); err == nil {
 		t.Error("the failed archive was not reported")
 	}
-	if got := countLogs(t, store, QueryOptions{}); got != 3 {
-		t.Errorf("store holds %d entries, want all 3", got)
+	if got := countLogs(t, store, QueryOptions{}); got != 4 {
+		t.Errorf("store holds %d entries, want all 4", got)
 	}
+}
+
+// A standalone server moves old entries in groups of the documented size, a tenth
+// of the limit but at least 100, and not each line into a file of its own.
+func TestArchiveFileHoldsGroup(t *testing.T) {
+	const limit, batch = 200, 100
+	dir := t.TempDir()
+	store := openStore(t, LogStoreConfig{MaxEntries: limit, ArchiveDir: dir})
+	check := func(when string, wantStored, wantFiles int) {
+		t.Helper()
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := countLogs(t, store, QueryOptions{}); got != wantStored || len(files) != wantFiles {
+			t.Errorf("%s: %d entries and %d archives, want %d and %d", when, got, len(files), wantStored, wantFiles)
+		}
+	}
+
+	writeLogs(t, store, limit+batch-1)
+	check("before the group is full", limit+batch-1, 0)
+	writeLogs(t, store, 1)
+	check("with a full group", limit, 1)
+	writeLogs(t, store, batch)
+	check("with the next group", limit, 2)
+
+	// The count starts again after the store is empty.
+	if err := store.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	writeLogs(t, store, limit+batch-1)
+	check("after a clear", limit+batch-1, 2)
 }
 
 // TestTrimmedEntriesStayInArchives checks that no entry is lost when several
