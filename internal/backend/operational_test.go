@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestGenerateUUID tests UUID generation.
@@ -366,10 +368,7 @@ func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
 
 	bindDN := "cn=admin,dc=example,dc=com"
 
-	err := backend.AddWithBindDN(entry, bindDN)
-	if err != nil {
-		t.Fatalf("AddWithBindDN failed: %v", err)
-	}
+	testutil.NoError(t, backend.AddWithBindDN(entry, bindDN))
 
 	// Retrieve the entry from storage
 	storedEntry, ok := engine.entries["uid=test,ou=users,dc=example,dc=com"]
@@ -377,40 +376,20 @@ func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
 		t.Fatal("Entry not found in storage")
 	}
 
-	// Check createTimestamp is set
-	createTimestamp := storedEntry.GetAttribute("createtimestamp")
-	if len(createTimestamp) == 0 {
-		t.Error("createTimestamp should be set")
+	for _, name := range []string{"createtimestamp", "modifytimestamp", "entryuuid"} {
+		if len(storedEntry.GetAttribute(name)) == 0 {
+			t.Errorf("%s should be set", name)
+		}
 	}
-
-	// Check modifyTimestamp is set
-	modifyTimestamp := storedEntry.GetAttribute("modifytimestamp")
-	if len(modifyTimestamp) == 0 {
-		t.Error("modifyTimestamp should be set")
-	}
-
-	// Check creatorsName is set
-	creatorsName := storedEntry.GetAttribute("creatorsname")
-	if len(creatorsName) == 0 || string(creatorsName[0]) != bindDN {
-		t.Errorf("creatorsName = %v, expected %s", creatorsName, bindDN)
-	}
-
-	// Check modifiersName is set
-	modifiersName := storedEntry.GetAttribute("modifiersname")
-	if len(modifiersName) == 0 || string(modifiersName[0]) != bindDN {
-		t.Errorf("modifiersName = %v, expected %s", modifiersName, bindDN)
-	}
-
-	// Check entryUUID is set
-	entryUUID := storedEntry.GetAttribute("entryuuid")
-	if len(entryUUID) == 0 {
-		t.Error("entryUUID should be set")
-	}
-
-	// Check entryDN is set
-	entryDN := storedEntry.GetAttribute("entrydn")
-	if len(entryDN) == 0 || string(entryDN[0]) != "uid=test,ou=users,dc=example,dc=com" {
-		t.Errorf("entryDN = %v, expected uid=test,ou=users,dc=example,dc=com", entryDN)
+	for name, want := range map[string]string{
+		"creatorsname":  bindDN,
+		"modifiersname": bindDN,
+		"entrydn":       "uid=test,ou=users,dc=example,dc=com",
+	} {
+		values := storedEntry.GetAttribute(name)
+		if len(values) != 1 || string(values[0]) != want {
+			t.Errorf("%s = %q, want %q", name, values, want)
+		}
 	}
 }
 
