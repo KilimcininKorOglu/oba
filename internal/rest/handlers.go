@@ -191,7 +191,7 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil,
+		Secure:   true,
 		MaxAge:   int(h.auth.GetTokenTTL().Seconds()),
 	})
 
@@ -209,6 +209,7 @@ func (h *Handlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
+		Secure:   true,
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
