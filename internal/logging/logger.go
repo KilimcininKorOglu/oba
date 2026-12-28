@@ -273,10 +273,19 @@ func (l *logger) WithFields(keysAndValues ...interface{}) Logger {
 	newLogger := l.clone()
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
-			newLogger.fields[key] = keysAndValues[i+1]
+			newLogger.fields[key] = fieldValue(keysAndValues[i+1])
 		}
 	}
 	return newLogger
+}
+
+// fieldValue returns the value to log for v. An error becomes its message,
+// because most error types have no exported fields and JSON shows them as {}.
+func fieldValue(v any) any {
+	if err, ok := v.(error); ok {
+		return err.Error()
+	}
+	return v
 }
 
 // SetLevel changes the log level at runtime.
@@ -384,7 +393,7 @@ func (l *logger) log(level Level, msg string, keysAndValues ...interface{}) {
 	// Add key-value pairs
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
-			entry[key] = keysAndValues[i+1]
+			entry[key] = fieldValue(keysAndValues[i+1])
 		}
 	}
 
