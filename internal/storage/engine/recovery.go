@@ -112,15 +112,7 @@ func (db *ObaDB) loadEntries() error {
 	// Loaded entries carry this commit timestamp. A read without a transaction
 	// sees them only from it on.
 	db.snapshotManager.SetTimestamp(mvcc.LoadedTimestamp)
-
-	entries := db.versionStore.CommittedEntries()
-	return db.radixTree.Load(func(yield func(radix.Location) bool) {
-		for _, entry := range entries {
-			if !yield(radix.Location{DN: entry.DN, PageID: entry.PageID}) {
-				return
-			}
-		}
-	})
+	return db.loadTree()
 }
 
 // replayWAL loads the entries and the named values from the WAL. Only the WAL of

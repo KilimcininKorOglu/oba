@@ -107,7 +107,7 @@ Default timing: heartbeat 100 ms, election timeout 1 to 2 s.
 
 ### Snapshots
 
-After each `snapshotInterval` entries a node syncs its database and shortens the log. The database is the snapshot, so there is no second copy on the disk. A member that is too far behind gets the content of the leader's database in parts. It writes them to a new directory and replaces its database only when all parts arrived.
+After each `snapshotInterval` entries a node syncs its database and shortens the log. The database is the snapshot, so there is no second copy on the disk. A member that is too far behind gets the content of the leader's database in parts. It replaces the content of its database in one atomic step, and only when all parts arrived.
 
 ## Members
 
