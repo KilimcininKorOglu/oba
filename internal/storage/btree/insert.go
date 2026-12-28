@@ -78,8 +78,7 @@ func (t *BPlusTree) splitLeaf(leaf *BPlusNode) (*BPlusNode, []byte, error) {
 		return nil, nil, err
 	}
 
-	// Calculate the split point (keep more keys in the left node)
-	splitPoint := (len(leaf.Keys) + 1) / 2
+	splitPoint := leaf.splitPoint()
 
 	// Move keys and values to the new leaf
 	newLeaf.Keys = make([][]byte, len(leaf.Keys)-splitPoint)
@@ -134,19 +133,24 @@ func (t *BPlusTree) insertIntoParent(path []*BPlusNode, leftChild storage.PageID
 
 	parent := path[len(path)-1]
 
-	// Find the position to insert the key
-	idx, _ := parent.FindKeyIndex(key)
-
-	// Insert the key and right child
+	// The new child follows the node it was split from. The key does not give
+	// that position, because more than one separator can have the same key.
+	idx := findChildIndex(parent, leftChild)
+	if idx == -1 {
+		return ErrInvalidNode
+	}
 	parent.InsertKeyAt(idx, key, nil, rightChild)
+	return t.storeGrown(path)
+}
 
-	// Check if the parent needs to be split (either by capacity or page size)
-	if parent.IsFull() || !parent.FitsInPage() {
+// storeGrown stores the last node of path, an internal node, and splits it when
+// it is full or does not fit its page.
+func (t *BPlusTree) storeGrown(path []*BPlusNode) error {
+	node := path[len(path)-1]
+	if node.IsFull() || !node.FitsInPage() {
 		return t.splitInternalAndPropagate(path)
 	}
-
-	// Write the modified parent
-	return t.writeNode(parent)
+	return t.writeNode(node)
 }
 
 // createNewRoot creates a new root node with two children.
@@ -202,11 +206,9 @@ func (t *BPlusTree) splitInternal(internal *BPlusNode) (*BPlusNode, []byte, erro
 		return nil, nil, err
 	}
 
-	// Calculate the split point
-	// The middle key will be promoted to the parent
-	splitPoint := len(internal.Keys) / 2
+	splitPoint := internal.splitPoint()
 
-	// The promoted key is the middle key
+	// The key at the split point moves up to the parent
 	promotedKey := make([]byte, len(internal.Keys[splitPoint]))
 	copy(promotedKey, internal.Keys[splitPoint])
 

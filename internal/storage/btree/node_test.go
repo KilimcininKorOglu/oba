@@ -100,48 +100,25 @@ func TestBPlusNodeIsFull(t *testing.T) {
 }
 
 func TestBPlusNodeIsUnderflow(t *testing.T) {
-	// Test leaf node
-	leaf := NewLeafNode(1)
-	if !leaf.IsUnderflow() {
-		t.Error("empty leaf should be in underflow")
-	}
-
-	// Add minimum keys
-	for i := 0; i < MinLeafKeys; i++ {
-		leaf.Keys = append(leaf.Keys, []byte{byte(i)})
-		leaf.Values = append(leaf.Values, EntryRef{})
-	}
-	if leaf.IsUnderflow() {
-		t.Error("leaf with minimum keys should not be in underflow")
-	}
-
-	// Test internal node
+	// The use of a node is in bytes: a few long keys fill it, many short do not.
 	internal := NewInternalNode(2)
-	if !internal.IsUnderflow() {
-		t.Error("empty internal node should be in underflow")
-	}
-
-	for i := 0; i < MinInternalKeys; i++ {
-		internal.Keys = append(internal.Keys, []byte{byte(i)})
-	}
-	if internal.IsUnderflow() {
-		t.Error("internal node with minimum keys should not be in underflow")
-	}
-}
-
-func TestBPlusNodeCanBorrow(t *testing.T) {
-	leaf := NewLeafNode(1)
-	if leaf.CanBorrow() {
-		t.Error("empty leaf should not be able to borrow")
-	}
-
-	// Add more than minimum keys
-	for i := 0; i < MinLeafKeys+1; i++ {
-		leaf.Keys = append(leaf.Keys, []byte{byte(i)})
-		leaf.Values = append(leaf.Values, EntryRef{})
-	}
-	if !leaf.CanBorrow() {
-		t.Error("leaf with more than minimum keys should be able to borrow")
+	internal.Children = []storage.PageID{1}
+	for _, node := range []*BPlusNode{NewLeafNode(1), internal} {
+		if !node.IsUnderflow() {
+			t.Errorf("leaf %v: an empty node should be in underflow", node.IsLeaf)
+		}
+		for i := range 20 {
+			node.InsertKeyAt(i, []byte{byte(i)}, &EntryRef{}, 1)
+		}
+		if !node.IsUnderflow() {
+			t.Errorf("leaf %v: 20 short keys should be in underflow", node.IsLeaf)
+		}
+		for i := range 2 {
+			node.InsertKeyAt(i, make([]byte, MaxKeySize), &EntryRef{}, 1)
+		}
+		if node.IsUnderflow() {
+			t.Errorf("leaf %v: a node with half a page of keys should not be in underflow", node.IsLeaf)
+		}
 	}
 }
 
@@ -668,62 +645,6 @@ func TestCreatePage(t *testing.T) {
 	}
 	if page.Header.PageType != storage.PageTypeAttrIndex {
 		t.Errorf("expected PageTypeAttrIndex, got %v", page.Header.PageType)
-	}
-}
-
-func TestEncodeDecodeKey(t *testing.T) {
-	testKeys := [][]byte{
-		[]byte("simple"),
-		[]byte(""),
-		[]byte{0x00, 0x01, 0x02},
-		make([]byte, 100),
-	}
-
-	for _, key := range testKeys {
-		encoded, err := EncodeKey(key)
-		if err != nil {
-			t.Fatalf("EncodeKey failed: %v", err)
-		}
-
-		decoded, n, err := DecodeKey(encoded)
-		if err != nil {
-			t.Fatalf("DecodeKey failed: %v", err)
-		}
-
-		if n != len(encoded) {
-			t.Errorf("expected %d bytes consumed, got %d", len(encoded), n)
-		}
-
-		if !bytes.Equal(decoded, key) {
-			t.Errorf("key mismatch: got %v, want %v", decoded, key)
-		}
-	}
-}
-
-func TestEncodeKeyTooLarge(t *testing.T) {
-	largeKey := make([]byte, MaxKeySize+1)
-	_, err := EncodeKey(largeKey)
-	if err != ErrKeyTooLarge {
-		t.Errorf("expected ErrKeyTooLarge, got %v", err)
-	}
-}
-
-func TestEncodeDecodeEntryRef(t *testing.T) {
-	ref := EntryRef{PageID: 12345678, SlotID: 999, DN: "uid=test,dc=example,dc=com"}
-
-	encoded := EncodeEntryRef(ref)
-	expectedSize := EntryRefBaseSize + len(ref.DN)
-	if len(encoded) != expectedSize {
-		t.Errorf("expected %d bytes, got %d", expectedSize, len(encoded))
-	}
-
-	decoded, err := DecodeEntryRef(encoded)
-	if err != nil {
-		t.Fatalf("DecodeEntryRef failed: %v", err)
-	}
-
-	if decoded.PageID != ref.PageID || decoded.SlotID != ref.SlotID || decoded.DN != ref.DN {
-		t.Errorf("EntryRef mismatch: got %v, want %v", decoded, ref)
 	}
 }
 

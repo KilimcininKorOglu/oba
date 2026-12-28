@@ -2,20 +2,19 @@
 package btree
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// Delete removes a key-value pair from the B+ tree.
-// If the key has multiple values, only the matching entry reference is removed.
-// If the key is not found, returns ErrKeyNotFound.
+// Delete removes the reference to one entry from a key. It returns
+// ErrKeyNotFound when the key does not have the entry.
 //
-// Algorithm:
-//  1. Find the leaf node containing the key
-//  2. Remove the key-value pair
-//  3. If the leaf underflows (< 50% full):
-//     a. Try to borrow from a sibling
-//     b. If borrowing fails, merge with a sibling
-//  4. Propagate changes up to the parent
+// Keys and DNs have any length, so the use of a node is measured in bytes. A
+// node below half a page merges with a sibling when both fit one page. If they
+// do not, the node stays as it is: two nodes with more than one page of data
+// waste little space.
 func (t *BPlusTree) Delete(key []byte, ref EntryRef) error {
 	if len(key) == 0 {
 		return ErrEmptyKey
@@ -24,477 +23,185 @@ func (t *BPlusTree) Delete(key []byte, ref EntryRef) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// Find the leaf that should contain the key
-	path, err := t.findLeafWithPath(key)
+	if t.root == InvalidPageID {
+		return ErrTreeNotInitialized
+	}
+	root, err := t.readNode(t.root)
 	if err != nil {
 		return err
 	}
-
-	leaf := path[len(path)-1]
-
-	// Go back to find the first occurrence of the key (in case duplicates span leaves)
-	for leaf.Prev != InvalidPageID {
-		prevLeaf, err := t.readNode(leaf.Prev)
-		if err != nil {
-			break
-		}
-		if len(prevLeaf.Keys) > 0 && compareKeys(prevLeaf.Keys[len(prevLeaf.Keys)-1], key) == 0 {
-			// Need to rebuild path for the previous leaf
-			path, err = t.findLeafWithPathForPageID(prevLeaf.PageID)
-			if err != nil {
-				break
-			}
-			leaf = prevLeaf
-		} else {
-			break
-		}
-	}
-
-	// Search for the exact entry across leaves
-	for {
-		idx, found := leaf.FindKeyIndex(key)
-		if found {
-			// Search for the exact entry in this leaf
-			for i := idx; i < len(leaf.Keys); i++ {
-				if compareKeys(leaf.Keys[i], key) != 0 {
-					break
-				}
-				if leaf.Values[i].PageID == ref.PageID && leaf.Values[i].SlotID == ref.SlotID {
-					// Found the entry, delete it
-					leaf.RemoveKeyAt(i)
-
-					// Check if this is the root
-					if len(path) == 1 {
-						return t.writeNode(leaf)
-					}
-
-					// Check if the leaf underflows
-					if leaf.IsUnderflow() {
-						return t.handleLeafUnderflow(path)
-					}
-
-					return t.writeNode(leaf)
-				}
-			}
-		}
-
-		// Check next leaf
-		if leaf.Next == InvalidPageID {
-			break
-		}
-		nextLeaf, err := t.readNode(leaf.Next)
-		if err != nil {
-			break
-		}
-		if len(nextLeaf.Keys) == 0 || compareKeys(nextLeaf.Keys[0], key) != 0 {
-			break
-		}
-		// Rebuild path for the next leaf
-		path, err = t.findLeafWithPathForPageID(nextLeaf.PageID)
-		if err != nil {
-			break
-		}
-		leaf = nextLeaf
-	}
-
-	return ErrKeyNotFound
-}
-
-// DeleteKey removes all entries with the given key from the B+ tree.
-// Returns ErrKeyNotFound if the key doesn't exist.
-func (t *BPlusTree) DeleteKey(key []byte) error {
-	if len(key) == 0 {
-		return ErrEmptyKey
-	}
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	// Find the leaf that should contain the key
-	path, err := t.findLeafWithPath(key)
+	path, idx, err := t.findEntry([]*BPlusNode{root}, key, ref)
 	if err != nil {
 		return err
 	}
+	path[len(path)-1].RemoveKeyAt(idx)
+	return t.storeShrunk(path)
+}
 
-	leaf := path[len(path)-1]
-
-	// Go back to find the first occurrence of the key (in case duplicates span leaves)
-	for leaf.Prev != InvalidPageID {
-		prevLeaf, err := t.readNode(leaf.Prev)
-		if err != nil {
-			break
-		}
-		if len(prevLeaf.Keys) > 0 && compareKeys(prevLeaf.Keys[len(prevLeaf.Keys)-1], key) == 0 {
-			path, err = t.findLeafWithPathForPageID(prevLeaf.PageID)
-			if err != nil {
-				break
-			}
-			leaf = prevLeaf
-		} else {
-			break
-		}
-	}
-
-	// Find the key in the leaf
-	idx, found := leaf.FindKeyIndex(key)
-	if !found {
-		return ErrKeyNotFound
-	}
-
-	// Remove all entries with this key from this leaf and subsequent leaves
-	deleteCount := 0
-	for {
-		// Remove all matching keys in current leaf
-		for idx < len(leaf.Keys) && compareKeys(leaf.Keys[idx], key) == 0 {
-			leaf.RemoveKeyAt(idx)
-			deleteCount++
-		}
-
-		// Write the modified leaf
-		if err := t.writeNode(leaf); err != nil {
-			return err
-		}
-
-		// Check if we need to handle underflow
-		if len(path) > 1 && leaf.IsUnderflow() {
-			if err := t.handleLeafUnderflow(path); err != nil {
-				return err
+// findEntry finds the entry below the last node of path. It returns the path to
+// its leaf and its index there. A key with many entries can span many leaves.
+func (t *BPlusTree) findEntry(path []*BPlusNode, key []byte, ref EntryRef) ([]*BPlusNode, int, error) {
+	node := path[len(path)-1]
+	first, _ := node.FindKeyIndex(key)
+	if node.IsLeaf {
+		for i := first; i < len(node.Keys) && compareKeys(node.Keys[i], key) == 0; i++ {
+			if node.Values[i].sameEntry(ref) {
+				return path, i, nil
 			}
 		}
+		return nil, 0, ErrKeyNotFound
+	}
 
-		// Check next leaf for more duplicates
-		if leaf.Next == InvalidPageID {
-			break
-		}
-		nextLeaf, err := t.readNode(leaf.Next)
+	for i := first; i < len(node.Children); i++ {
+		child, err := t.readNode(node.Children[i])
 		if err != nil {
+			return nil, 0, err
+		}
+		found, idx, err := t.findEntry(append(path, child), key, ref)
+		if !errors.Is(err, ErrKeyNotFound) {
+			return found, idx, err
+		}
+		if i < len(node.Keys) && compareKeys(node.Keys[i], key) > 0 {
 			break
 		}
-		if len(nextLeaf.Keys) == 0 || compareKeys(nextLeaf.Keys[0], key) != 0 {
-			break
-		}
-
-		// Move to next leaf
-		path, err = t.findLeafWithPathForPageID(nextLeaf.PageID)
-		if err != nil {
-			break
-		}
-		leaf = nextLeaf
-		idx = 0
 	}
-
-	if deleteCount == 0 {
-		return ErrKeyNotFound
-	}
-
-	return nil
+	return nil, 0, ErrKeyNotFound
 }
 
-// handleLeafUnderflow handles underflow in a leaf node.
-func (t *BPlusTree) handleLeafUnderflow(path []*BPlusNode) error {
-	leaf := path[len(path)-1]
-	parent := path[len(path)-2]
-
-	// Find the index of the leaf in the parent's children
-	leafIdx := t.findChildIndex(parent, leaf.PageID)
-	if leafIdx == -1 {
-		return ErrInvalidNode
-	}
-
-	// Try to borrow from left sibling
-	if leafIdx > 0 {
-		leftSibling, err := t.readNode(parent.Children[leafIdx-1])
-		if err == nil && leftSibling.CanBorrow() {
-			return t.borrowFromLeftLeaf(path, leftSibling, leafIdx)
-		}
-	}
-
-	// Try to borrow from right sibling
-	if leafIdx < len(parent.Children)-1 {
-		rightSibling, err := t.readNode(parent.Children[leafIdx+1])
-		if err == nil && rightSibling.CanBorrow() {
-			return t.borrowFromRightLeaf(path, rightSibling, leafIdx)
-		}
-	}
-
-	// Cannot borrow, must merge
-	if leafIdx > 0 {
-		// Merge with left sibling
-		leftSibling, err := t.readNode(parent.Children[leafIdx-1])
-		if err != nil {
-			return err
-		}
-		return t.mergeLeaves(path, leftSibling, leaf, leafIdx-1)
-	}
-
-	// Merge with right sibling
-	rightSibling, err := t.readNode(parent.Children[leafIdx+1])
-	if err != nil {
-		return err
-	}
-	return t.mergeLeaves(path, leaf, rightSibling, leafIdx)
-}
-
-// findChildIndex finds the index of a child in the parent's children array.
-func (t *BPlusTree) findChildIndex(parent *BPlusNode, childID storage.PageID) int {
-	for i, id := range parent.Children {
-		if id == childID {
-			return i
-		}
-	}
-	return -1
-}
-
-// borrowFromLeftLeaf borrows a key from the left sibling leaf.
-func (t *BPlusTree) borrowFromLeftLeaf(path []*BPlusNode, leftSibling *BPlusNode, leafIdx int) error {
-	leaf := path[len(path)-1]
-	parent := path[len(path)-2]
-
-	// Move the last key-value from left sibling to the beginning of leaf
-	lastIdx := len(leftSibling.Keys) - 1
-	key := leftSibling.Keys[lastIdx]
-	value := leftSibling.Values[lastIdx]
-
-	// Remove from left sibling
-	leftSibling.RemoveKeyAt(lastIdx)
-
-	// Insert at the beginning of leaf
-	leaf.InsertKeyAt(0, key, &value, InvalidPageID)
-
-	// Update the parent's separator key
-	parent.Keys[leafIdx-1] = make([]byte, len(leaf.Keys[0]))
-	copy(parent.Keys[leafIdx-1], leaf.Keys[0])
-
-	// Write all modified nodes
-	if err := t.writeNode(leftSibling); err != nil {
-		return err
-	}
-	if err := t.writeNode(leaf); err != nil {
-		return err
-	}
-	return t.writeNode(parent)
-}
-
-// borrowFromRightLeaf borrows a key from the right sibling leaf.
-func (t *BPlusTree) borrowFromRightLeaf(path []*BPlusNode, rightSibling *BPlusNode, leafIdx int) error {
-	leaf := path[len(path)-1]
-	parent := path[len(path)-2]
-
-	// Move the first key-value from right sibling to the end of leaf
-	key := rightSibling.Keys[0]
-	value := rightSibling.Values[0]
-
-	// Remove from right sibling
-	rightSibling.RemoveKeyAt(0)
-
-	// Insert at the end of leaf
-	leaf.InsertKeyAt(len(leaf.Keys), key, &value, InvalidPageID)
-
-	// Update the parent's separator key
-	parent.Keys[leafIdx] = make([]byte, len(rightSibling.Keys[0]))
-	copy(parent.Keys[leafIdx], rightSibling.Keys[0])
-
-	// Write all modified nodes
-	if err := t.writeNode(rightSibling); err != nil {
-		return err
-	}
-	if err := t.writeNode(leaf); err != nil {
-		return err
-	}
-	return t.writeNode(parent)
-}
-
-// mergeLeaves merges two leaf nodes into one.
-func (t *BPlusTree) mergeLeaves(path []*BPlusNode, left, right *BPlusNode, keyIdx int) error {
-	// Move all keys and values from right to left
-	for i := 0; i < len(right.Keys); i++ {
-		left.Keys = append(left.Keys, right.Keys[i])
-		left.Values = append(left.Values, right.Values[i])
-	}
-
-	// Update leaf links
-	left.Next = right.Next
-	if err := t.setPrev(right.Next, left.PageID); err != nil {
-		return err
-	}
-
-	// Write the merged left node
-	if err := t.writeNode(left); err != nil {
-		return err
-	}
-
-	// Free the right node
-	if err := t.freeNode(right.PageID); err != nil {
-		return err
-	}
-
-	// Remove the key and child from parent
-	return t.deleteFromParent(path[:len(path)-1], keyIdx)
-}
-
-// deleteFromParent removes a key and child from the parent node.
-func (t *BPlusTree) deleteFromParent(path []*BPlusNode, keyIdx int) error {
-	if len(path) == 0 {
-		return nil
-	}
-
-	parent := path[len(path)-1]
-
-	// Remove the key and the right child
-	parent.Keys = append(parent.Keys[:keyIdx], parent.Keys[keyIdx+1:]...)
-	parent.Children = append(parent.Children[:keyIdx+1], parent.Children[keyIdx+2:]...)
-
-	// Check if this is the root
+// storeShrunk stores the last node of path after a removal, and merges it with
+// a sibling when it became small.
+func (t *BPlusTree) storeShrunk(path []*BPlusNode) error {
+	node := path[len(path)-1]
 	if len(path) == 1 {
-		// If root has no keys but has one child, make that child the new root
-		if len(parent.Keys) == 0 && len(parent.Children) == 1 {
-			t.root = parent.Children[0]
-			return t.freeNode(parent.PageID)
-		}
-		return t.writeNode(parent)
+		return t.storeRoot(node)
 	}
-
-	// Check if the parent underflows
-	if parent.IsUnderflow() {
-		return t.handleInternalUnderflow(path)
+	if !node.IsUnderflow() {
+		return t.writeNode(node)
 	}
-
-	return t.writeNode(parent)
+	merged, err := t.mergeWithSibling(path)
+	if merged || err != nil {
+		return err
+	}
+	if !node.IsLeaf && len(node.Keys) == 0 {
+		return t.borrowChild(path)
+	}
+	return t.writeNode(node)
 }
 
-// handleInternalUnderflow handles underflow in an internal node.
-func (t *BPlusTree) handleInternalUnderflow(path []*BPlusNode) error {
-	internal := path[len(path)-1]
-	parent := path[len(path)-2]
+// storeRoot stores the root. An internal root with one child gives its place to
+// that child.
+func (t *BPlusTree) storeRoot(root *BPlusNode) error {
+	if root.IsLeaf || len(root.Keys) > 0 {
+		return t.writeNode(root)
+	}
+	t.root = root.Children[0]
+	return t.freeNode(root.PageID)
+}
 
-	// Find the index of the internal node in the parent's children
-	internalIdx := t.findChildIndex(parent, internal.PageID)
-	if internalIdx == -1 {
-		return ErrInvalidNode
+// mergeWithSibling merges the last node of path with its left or right sibling.
+// It returns false and changes nothing when no sibling has space.
+func (t *BPlusTree) mergeWithSibling(path []*BPlusNode) (bool, error) {
+	node, parent := path[len(path)-1], path[len(path)-2]
+	idx := findChildIndex(parent, node.PageID)
+	if idx == -1 {
+		return false, ErrInvalidNode
 	}
 
-	// Try to borrow from left sibling
-	if internalIdx > 0 {
-		leftSibling, err := t.readNode(parent.Children[internalIdx-1])
-		if err == nil && leftSibling.CanBorrow() {
-			return t.borrowFromLeftInternal(path, leftSibling, internalIdx)
+	for _, leftIdx := range []int{idx - 1, idx} {
+		if leftIdx < 0 || leftIdx+1 >= len(parent.Children) {
+			continue
 		}
-	}
-
-	// Try to borrow from right sibling
-	if internalIdx < len(parent.Children)-1 {
-		rightSibling, err := t.readNode(parent.Children[internalIdx+1])
-		if err == nil && rightSibling.CanBorrow() {
-			return t.borrowFromRightInternal(path, rightSibling, internalIdx)
-		}
-	}
-
-	// Cannot borrow, must merge
-	if internalIdx > 0 {
-		// Merge with left sibling
-		leftSibling, err := t.readNode(parent.Children[internalIdx-1])
+		left, right, err := t.siblings(parent, leftIdx, node)
 		if err != nil {
+			return false, err
+		}
+		merged := mergedNode(left, right, parent.Keys[leftIdx])
+		if merged.IsFull() || !merged.FitsInPage() {
+			continue
+		}
+		if err := t.storeMerged(merged, right); err != nil {
+			return false, err
+		}
+		parent.Keys = slices.Delete(parent.Keys, leftIdx, leftIdx+1)
+		parent.Children = slices.Delete(parent.Children, leftIdx+1, leftIdx+2)
+		return true, t.storeShrunk(path[:len(path)-1])
+	}
+	return false, nil
+}
+
+// siblings returns the children leftIdx and leftIdx+1 of parent. One of them is
+// node, which can differ from its stored form.
+func (t *BPlusTree) siblings(parent *BPlusNode, leftIdx int, node *BPlusNode) (left, right *BPlusNode, err error) {
+	if parent.Children[leftIdx] == node.PageID {
+		right, err = t.readNode(parent.Children[leftIdx+1])
+		return node, right, err
+	}
+	left, err = t.readNode(parent.Children[leftIdx])
+	return left, node, err
+}
+
+// mergedNode returns a node in the place of left with the content of both.
+func mergedNode(left, right *BPlusNode, separator []byte) *BPlusNode {
+	merged := *left
+	if left.IsLeaf {
+		merged.Keys = slices.Concat(left.Keys, right.Keys)
+		merged.Values = slices.Concat(left.Values, right.Values)
+		merged.Next = right.Next
+		return &merged
+	}
+	merged.Keys = slices.Concat(left.Keys, [][]byte{separator}, right.Keys)
+	merged.Children = slices.Concat(left.Children, right.Children)
+	return &merged
+}
+
+func (t *BPlusTree) storeMerged(merged, right *BPlusNode) error {
+	if merged.IsLeaf {
+		if err := t.setPrev(right.Next, merged.PageID); err != nil {
 			return err
 		}
-		return t.mergeInternals(path, leftSibling, internal, internalIdx-1)
 	}
+	if err := t.writeNode(merged); err != nil {
+		return err
+	}
+	return t.freeNode(right.PageID)
+}
 
-	// Merge with right sibling
-	rightSibling, err := t.readNode(parent.Children[internalIdx+1])
+// borrowChild moves one child from a sibling to the last node of path, which is
+// an internal node with one child. The sibling is too large to merge with, so
+// it has children to give.
+func (t *BPlusTree) borrowChild(path []*BPlusNode) error {
+	node, parent := path[len(path)-1], path[len(path)-2]
+	idx := findChildIndex(parent, node.PageID)
+	leftIdx := max(idx-1, 0)
+	if len(parent.Children) < 2 {
+		return ErrInvalidNode
+	}
+	left, right, err := t.siblings(parent, leftIdx, node)
 	if err != nil {
 		return err
 	}
-	return t.mergeInternals(path, internal, rightSibling, internalIdx)
+
+	separator := parent.Keys[leftIdx]
+	if node == right {
+		last := len(left.Keys) - 1
+		node.Keys = [][]byte{separator}
+		node.Children = slices.Insert(node.Children, 0, left.Children[last+1])
+		parent.Keys[leftIdx] = left.Keys[last]
+		left.Keys, left.Children = left.Keys[:last], left.Children[:last+1]
+	} else {
+		node.Keys = [][]byte{separator}
+		node.Children = append(node.Children, right.Children[0])
+		parent.Keys[leftIdx] = right.Keys[0]
+		right.Keys, right.Children = right.Keys[1:], right.Children[1:]
+	}
+	if err := errors.Join(t.writeNode(left), t.writeNode(right)); err != nil {
+		return err
+	}
+	// The new separator can be longer than the old one.
+	return t.storeGrown(path[:len(path)-1])
 }
 
-// borrowFromLeftInternal borrows a key from the left sibling internal node.
-func (t *BPlusTree) borrowFromLeftInternal(path []*BPlusNode, leftSibling *BPlusNode, internalIdx int) error {
-	internal := path[len(path)-1]
-	parent := path[len(path)-2]
-
-	// Move the parent's separator key down to internal
-	separatorKey := parent.Keys[internalIdx-1]
-
-	// Move the last child from left sibling
-	lastChildIdx := len(leftSibling.Children) - 1
-	lastChild := leftSibling.Children[lastChildIdx]
-
-	// Move the last key from left sibling up to parent
-	lastKeyIdx := len(leftSibling.Keys) - 1
-	parent.Keys[internalIdx-1] = leftSibling.Keys[lastKeyIdx]
-
-	// Insert separator key and child at the beginning of internal
-	internal.Keys = append([][]byte{separatorKey}, internal.Keys...)
-	internal.Children = append([]storage.PageID{lastChild}, internal.Children...)
-
-	// Remove from left sibling
-	leftSibling.Keys = leftSibling.Keys[:lastKeyIdx]
-	leftSibling.Children = leftSibling.Children[:lastChildIdx]
-
-	// Write all modified nodes
-	if err := t.writeNode(leftSibling); err != nil {
-		return err
-	}
-	if err := t.writeNode(internal); err != nil {
-		return err
-	}
-	return t.writeNode(parent)
-}
-
-// borrowFromRightInternal borrows a key from the right sibling internal node.
-func (t *BPlusTree) borrowFromRightInternal(path []*BPlusNode, rightSibling *BPlusNode, internalIdx int) error {
-	internal := path[len(path)-1]
-	parent := path[len(path)-2]
-
-	// Move the parent's separator key down to internal
-	separatorKey := parent.Keys[internalIdx]
-
-	// Move the first child from right sibling
-	firstChild := rightSibling.Children[0]
-
-	// Move the first key from right sibling up to parent
-	parent.Keys[internalIdx] = rightSibling.Keys[0]
-
-	// Append separator key and child to internal
-	internal.Keys = append(internal.Keys, separatorKey)
-	internal.Children = append(internal.Children, firstChild)
-
-	// Remove from right sibling
-	rightSibling.Keys = rightSibling.Keys[1:]
-	rightSibling.Children = rightSibling.Children[1:]
-
-	// Write all modified nodes
-	if err := t.writeNode(rightSibling); err != nil {
-		return err
-	}
-	if err := t.writeNode(internal); err != nil {
-		return err
-	}
-	return t.writeNode(parent)
-}
-
-// mergeInternals merges two internal nodes into one.
-func (t *BPlusTree) mergeInternals(path []*BPlusNode, left, right *BPlusNode, keyIdx int) error {
-	parent := path[len(path)-2]
-
-	// Pull down the separator key from parent
-	separatorKey := parent.Keys[keyIdx]
-	left.Keys = append(left.Keys, separatorKey)
-
-	// Move all keys and children from right to left
-	left.Keys = append(left.Keys, right.Keys...)
-	left.Children = append(left.Children, right.Children...)
-
-	// Write the merged left node
-	if err := t.writeNode(left); err != nil {
-		return err
-	}
-
-	// Free the right node
-	if err := t.freeNode(right.PageID); err != nil {
-		return err
-	}
-
-	// Remove the key and child from parent
-	return t.deleteFromParent(path[:len(path)-1], keyIdx)
+// findChildIndex returns the index of a child in parent, or -1.
+func findChildIndex(parent *BPlusNode, childID storage.PageID) int {
+	return slices.Index(parent.Children, childID)
 }

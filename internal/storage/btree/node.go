@@ -14,12 +14,6 @@ const (
 	// BPlusLeafCapacity is the maximum number of entries per leaf node.
 	BPlusLeafCapacity = 256
 
-	// MinInternalKeys is the minimum number of keys in an internal node (except root).
-	MinInternalKeys = (BPlusOrder - 1) / 2
-
-	// MinLeafKeys is the minimum number of keys in a leaf node (except root).
-	MinLeafKeys = BPlusLeafCapacity / 2
-
 	// InvalidPageID represents an invalid or null page reference.
 	InvalidPageID storage.PageID = 0
 )
@@ -30,6 +24,16 @@ type EntryRef struct {
 	PageID storage.PageID // Page containing the entry
 	SlotID uint16         // Slot index within the page
 	DN     string         // Distinguished name of the entry
+}
+
+// sameEntry tells whether both references name the same entry. The DN decides,
+// because all entries that do not fit one page have the page ID 0. References
+// without a DN are compared by location.
+func (r EntryRef) sameEntry(other EntryRef) bool {
+	if r.DN != "" || other.DN != "" {
+		return r.DN == other.DN
+	}
+	return r == other
 }
 
 // BPlusNode represents a node in the B+ Tree.
@@ -105,22 +109,39 @@ func (n *BPlusNode) IsFull() bool {
 	return len(n.Keys) >= BPlusOrder-1
 }
 
-// IsUnderflow returns true if the node has fewer than minimum keys.
+// IsUnderflow returns true if the node uses less than half of its page.
 // Root nodes are exempt from underflow checks.
 func (n *BPlusNode) IsUnderflow() bool {
-	if n.IsLeaf {
-		return len(n.Keys) < MinLeafKeys
-	}
-	return len(n.Keys) < MinInternalKeys
+	return n.SerializedSize() < (storage.PageSize-storage.PageHeaderSize)/2
 }
 
-// CanBorrow returns true if the node has more than minimum keys
-// and can lend a key to a sibling.
-func (n *BPlusNode) CanBorrow() bool {
-	if n.IsLeaf {
-		return len(n.Keys) > MinLeafKeys
+// splitPoint returns the index that divides the node into halves of about the
+// same size in bytes. With key counts, a half with the long keys may not fit
+// its page. Both halves get at least one key.
+func (n *BPlusNode) splitPoint() int {
+	total := 0
+	for i := range n.Keys {
+		total += n.itemSize(i)
 	}
-	return len(n.Keys) > MinInternalKeys
+	point, left := 0, 0
+	for point < len(n.Keys) && left+n.itemSize(point)/2 < total/2 {
+		left += n.itemSize(point)
+		point++
+	}
+	last := len(n.Keys) - 1
+	if !n.IsLeaf {
+		last-- // The key at the split point leaves the node.
+	}
+	return max(1, min(point, last))
+}
+
+// itemSize returns the serialized size of a key with its value or child.
+func (n *BPlusNode) itemSize(i int) int {
+	size := KeyLengthSize + len(n.Keys[i])
+	if n.IsLeaf {
+		return size + EntryRefBaseSize + len(n.Values[i].DN)
+	}
+	return size + PageIDSize
 }
 
 // InsertKeyAt inserts a key at the specified index.

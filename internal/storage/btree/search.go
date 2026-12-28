@@ -1,10 +1,6 @@
 // Package btree provides B+ Tree implementation for attribute indexing in ObaDB.
 package btree
 
-import (
-	"bytes"
-)
-
 // Range returns an iterator over all entries with keys in the range [startKey, endKey].
 // If startKey is nil, iteration starts from the beginning.
 // If endKey is nil, iteration continues to the end.
@@ -55,56 +51,13 @@ func (t *BPlusTree) Prefix(prefix []byte) *BPlusIterator {
 		return emptyIterator()
 	}
 
-	// Find the leaf that should contain the first key with this prefix
+	// The prefix is the smallest key that has it. The iterator ends at the
+	// first key without the prefix.
 	leaf, err := t.findLeaf(prefix)
 	if err != nil {
 		return emptyIterator()
 	}
-
-	// Find the first key that could have this prefix
 	startIdx, _ := leaf.FindKeyIndex(prefix)
-
-	// Check if we need to look at the previous leaf
-	// (in case the prefix is less than all keys in this leaf)
-	if startIdx == 0 && leaf.Prev != InvalidPageID {
-		prevLeaf, err := t.readNode(leaf.Prev)
-		if err == nil && len(prevLeaf.Keys) > 0 {
-			lastKey := prevLeaf.Keys[len(prevLeaf.Keys)-1]
-			if bytes.HasPrefix(lastKey, prefix) {
-				// There might be matching keys in the previous leaf
-				// Go back to find the first one
-				leaf = prevLeaf
-				for leaf.Prev != InvalidPageID {
-					prevLeaf, err := t.readNode(leaf.Prev)
-					if err != nil {
-						break
-					}
-					if len(prevLeaf.Keys) == 0 {
-						break
-					}
-					lastKey := prevLeaf.Keys[len(prevLeaf.Keys)-1]
-					if !bytes.HasPrefix(lastKey, prefix) {
-						break
-					}
-					leaf = prevLeaf
-				}
-				// Find the first matching key in this leaf
-				startIdx = 0
-				for i, key := range leaf.Keys {
-					if bytes.HasPrefix(key, prefix) {
-						startIdx = i
-						break
-					}
-				}
-			}
-		}
-	}
-
-	// Verify that the starting position has a matching prefix
-	if startIdx < len(leaf.Keys) && !bytes.HasPrefix(leaf.Keys[startIdx], prefix) {
-		// No keys with this prefix exist
-		return emptyIterator()
-	}
 
 	return newPrefixIterator(t, leaf, startIdx, prefix)
 }
@@ -141,7 +94,7 @@ func (t *BPlusTree) GreaterThan(key []byte) *BPlusIterator {
 		return emptyIterator()
 	}
 
-	leaf, err := t.findLeaf(key)
+	leaf, err := t.findLastLeaf(key)
 	if err != nil {
 		return emptyIterator()
 	}
@@ -375,7 +328,7 @@ func (t *BPlusTree) RangeReverse(startKey, endKey []byte) *ReverseIterator {
 		}
 		startIdx = len(leaf.Keys) - 1
 	} else {
-		leaf, err = t.findLeaf(endKey)
+		leaf, err = t.findLastLeaf(endKey)
 		if err != nil {
 			return &ReverseIterator{closed: true}
 		}

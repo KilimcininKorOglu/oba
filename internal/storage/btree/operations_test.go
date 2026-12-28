@@ -509,42 +509,6 @@ func TestDeleteOneDuplicate(t *testing.T) {
 	}
 }
 
-func TestDeleteKey(t *testing.T) {
-	pm, cleanup := createTestPageManager(t)
-	defer cleanup()
-
-	tree, err := NewBPlusTree(pm, 0)
-	if err != nil {
-		t.Fatalf("failed to create B+ tree: %v", err)
-	}
-
-	key := []byte("deleteall")
-
-	// Insert duplicates
-	for i := 0; i < 5; i++ {
-		err = tree.Insert(key, EntryRef{PageID: storage.PageID(i + 1), SlotID: uint16(i)})
-		if err != nil {
-			t.Fatalf("failed to insert: %v", err)
-		}
-	}
-
-	// Delete all with this key
-	err = tree.DeleteKey(key)
-	if err != nil {
-		t.Fatalf("failed to delete key: %v", err)
-	}
-
-	// Verify all are gone
-	refs, err := tree.Search(key)
-	if err != nil {
-		t.Fatalf("failed to search: %v", err)
-	}
-
-	if len(refs) != 0 {
-		t.Errorf("expected 0 results, got %d", len(refs))
-	}
-}
-
 func TestDeleteMultipleKeys(t *testing.T) {
 	pm, cleanup := createTestPageManager(t)
 	defer cleanup()

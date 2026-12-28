@@ -169,7 +169,8 @@ func (t *BPlusTree) freeNode(pageID storage.PageID) error {
 	return t.pageManager.FreePage(pageID)
 }
 
-// findLeaf finds the leaf node that should contain the given key.
+// findLeaf finds the first leaf that can contain the given key. The first key
+// that is not smaller is in that leaf or in the next one.
 func (t *BPlusTree) findLeaf(key []byte) (*BPlusNode, error) {
 	if t.root == InvalidPageID {
 		return nil, ErrTreeNotInitialized
@@ -181,12 +182,13 @@ func (t *BPlusTree) findLeaf(key []byte) (*BPlusNode, error) {
 	}
 
 	for !node.IsLeaf {
-		childID := node.GetChildForKey(key)
-		if childID == InvalidPageID {
-			return nil, ErrNodeNotFound
+		// A key that equals a separator can be on both sides of it.
+		idx, _ := node.FindKeyIndex(key)
+		if idx >= len(node.Children) {
+			return nil, ErrInvalidNode
 		}
 
-		node, err = t.readNode(childID)
+		node, err = t.readNode(node.Children[idx])
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +197,17 @@ func (t *BPlusTree) findLeaf(key []byte) (*BPlusNode, error) {
 	return node, nil
 }
 
-// findLeafWithPath finds the leaf node and returns the path from root to leaf.
+// findLastLeaf finds the last leaf that can contain the given key.
+func (t *BPlusTree) findLastLeaf(key []byte) (*BPlusNode, error) {
+	path, err := t.findLeafWithPath(key)
+	if err != nil {
+		return nil, err
+	}
+	return path[len(path)-1], nil
+}
+
+// findLeafWithPath finds the last leaf that can contain the given key and
+// returns the path from root to leaf.
 func (t *BPlusTree) findLeafWithPath(key []byte) ([]*BPlusNode, error) {
 	if t.root == InvalidPageID {
 		return nil, ErrTreeNotInitialized
@@ -225,32 +237,6 @@ func (t *BPlusTree) findLeafWithPath(key []byte) ([]*BPlusNode, error) {
 	return path, nil
 }
 
-// findLeafWithPathForPageID finds the path from root to a specific leaf page.
-func (t *BPlusTree) findLeafWithPathForPageID(targetPageID storage.PageID) ([]*BPlusNode, error) {
-	if t.root == InvalidPageID {
-		return nil, ErrTreeNotInitialized
-	}
-
-	// Read the target leaf to get its first key
-	targetLeaf, err := t.readNode(targetPageID)
-	if err != nil {
-		return nil, err
-	}
-
-	if !targetLeaf.IsLeaf {
-		return nil, ErrInvalidNode
-	}
-
-	// If the leaf is empty, we can't find a path to it using keys
-	// In this case, just return the leaf as a single-element path
-	if len(targetLeaf.Keys) == 0 {
-		return []*BPlusNode{targetLeaf}, nil
-	}
-
-	// Use the first key to find the path
-	return t.findLeafWithPath(targetLeaf.Keys[0])
-}
-
 // Search finds all entry references for the given key.
 // Returns an empty slice if the key is not found.
 func (t *BPlusTree) Search(key []byte) ([]EntryRef, error) {
@@ -261,77 +247,32 @@ func (t *BPlusTree) Search(key []byte) ([]EntryRef, error) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
+	if t.root == InvalidPageID {
+		return nil, nil
+	}
 	leaf, err := t.findLeaf(key)
 	if err != nil {
-		if err == ErrTreeNotInitialized {
-			return nil, nil
-		}
 		return nil, err
 	}
 
-	// First, go back to find the first occurrence of the key
-	// (in case duplicates span multiple leaves)
-	for leaf.Prev != InvalidPageID {
-		prevLeaf, err := t.readNode(leaf.Prev)
-		if err != nil {
-			break
-		}
-		// Check if the previous leaf has this key
-		if len(prevLeaf.Keys) > 0 && compareKeys(prevLeaf.Keys[len(prevLeaf.Keys)-1], key) == 0 {
-			leaf = prevLeaf
-		} else {
-			break
-		}
-	}
-
-	// Find the first occurrence of the key in this leaf
-	idx, found := leaf.FindKeyIndex(key)
-	if !found {
-		// Key might be in the next leaf if we went too far back
-		if leaf.Next != InvalidPageID {
-			nextLeaf, err := t.readNode(leaf.Next)
-			if err == nil {
-				idx, found = nextLeaf.FindKeyIndex(key)
-				if found {
-					leaf = nextLeaf
-				}
-			}
-		}
-		if !found {
-			return nil, nil
-		}
-	}
-
-	// Collect all matching entries (there might be duplicates)
+	// The entries of a key can span several leaves.
 	var refs []EntryRef
-
-	// Collect from current position to end of leaf
-	for i := idx; i < len(leaf.Keys); i++ {
-		if compareKeys(leaf.Keys[i], key) == 0 {
-			refs = append(refs, leaf.Values[i])
-		} else {
-			return refs, nil
-		}
-	}
-
-	// Check next leaves for more duplicates
-	for leaf.Next != InvalidPageID {
-		nextLeaf, err := t.readNode(leaf.Next)
-		if err != nil {
-			break
-		}
-
-		for i := 0; i < len(nextLeaf.Keys); i++ {
-			if compareKeys(nextLeaf.Keys[i], key) == 0 {
-				refs = append(refs, nextLeaf.Values[i])
-			} else {
+	idx, _ := leaf.FindKeyIndex(key)
+	for {
+		for ; idx < len(leaf.Keys); idx++ {
+			if compareKeys(leaf.Keys[idx], key) != 0 {
 				return refs, nil
 			}
+			refs = append(refs, leaf.Values[idx])
 		}
-		leaf = nextLeaf
+		if leaf.Next == InvalidPageID {
+			return refs, nil
+		}
+		if leaf, err = t.readNode(leaf.Next); err != nil {
+			return nil, err
+		}
+		idx = 0
 	}
-
-	return refs, nil
 }
 
 // SearchRange finds all entry references for keys in the range [startKey, endKey].
