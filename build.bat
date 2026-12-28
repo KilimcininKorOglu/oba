@@ -76,15 +76,15 @@ goto %~1
     goto end
 
 :docker-run
-    docker run -d --name oba-server -p 1389:1389 -p 8080:8080 -v %cd%\docker-data:/var/lib/oba %DOCKER_IMAGE% ./bin/oba serve --config /var/lib/oba/config.yaml
+    set VERSION=%VERSION%& set COMMIT=%COMMIT%& set BUILD_DATE=%BUILD_DATE%& docker compose up -d --build oba
     goto end
 
 :docker-stop
-    docker rm -f oba-server 2>nul
+    docker compose rm --stop --force oba
     goto end
 
 :docker-logs
-    docker logs -f oba-server
+    docker compose logs -f oba
     goto end
 
 :up
@@ -144,9 +144,9 @@ goto %~1
     echo   vet             - Run go vet
     echo   lint            - Run fmt, vet and golangci-lint
     echo   docker          - Build Docker image
-    echo   docker-run      - Run server in Docker container
-    echo   docker-stop     - Stop Docker container
-    echo   docker-logs     - View Docker container logs
+    echo   docker-run      - Build and start only the server, without the web panel
+    echo   docker-stop     - Stop only the server
+    echo   docker-logs     - View server logs
     echo   up              - Build and start all services (docker compose)
     echo   down            - Stop all services (docker compose)
     echo   restart         - Restart all services (docker compose)

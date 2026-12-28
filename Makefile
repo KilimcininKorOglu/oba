@@ -58,16 +58,13 @@ docker:
 		-t $(DOCKER_IMAGE) .
 
 docker-run:
-	docker run -d --name oba-server \
-		-p 1389:1389 -p 8080:8080 \
-		-v $(PWD)/docker-data:/var/lib/oba \
-		$(DOCKER_IMAGE) ./bin/oba serve --config /var/lib/oba/config.yaml
+	VERSION=$(VERSION) COMMIT=$(COMMIT) BUILD_DATE=$(BUILD_DATE) docker compose up -d --build oba
 
 docker-stop:
-	docker rm -f oba-server 2>/dev/null || true
+	docker compose rm --stop --force oba
 
 docker-logs:
-	docker logs -f oba-server
+	docker compose logs -f oba
 
 up:
 	VERSION=$(VERSION) COMMIT=$(COMMIT) BUILD_DATE=$(BUILD_DATE) docker compose up -d --build
@@ -115,9 +112,9 @@ help:
 	@echo "  vet          - Run go vet"
 	@echo "  lint         - Run fmt, vet and golangci-lint"
 	@echo "  docker       - Build Docker image"
-	@echo "  docker-run   - Run server in Docker container"
-	@echo "  docker-stop  - Stop Docker container"
-	@echo "  docker-logs  - View Docker container logs"
+	@echo "  docker-run   - Build and start only the server, without the web panel"
+	@echo "  docker-stop  - Stop only the server"
+	@echo "  docker-logs  - View server logs"
 	@echo "  up           - Build and start all services (docker compose)"
 	@echo "  down         - Stop all services (docker compose)"
 	@echo "  restart      - Restart all services (docker compose)"

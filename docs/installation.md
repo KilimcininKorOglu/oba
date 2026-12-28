@@ -196,7 +196,7 @@ docker run -d \
   -p 636:636 \
   -v /path/to/config.yaml:/etc/oba/config.yaml:ro \
   -v oba-data:/var/lib/oba \
-  oba:latest
+  oba:latest serve --config /etc/oba/config.yaml
 ```
 
 ### Docker Compose
@@ -214,6 +214,10 @@ docker compose up -d
 # - REST API: http://localhost:8080
 # - Web Admin: http://localhost:3000
 ```
+
+The first start creates the encryption key `docker-single/encryption.key`. Keep a copy of it, because nobody can read the data without it.
+
+To run the source of the working directory with its own data beside the other servers, use `docker compose up oba-dev` (LDAP on 8640, REST API on 8641). After a change, run `docker compose restart oba-dev`.
 
 #### Cluster Mode (High Availability)
 

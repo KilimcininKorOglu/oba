@@ -1,15 +1,34 @@
 name: oba
 
+x-build: &build
+  context: .
+  dockerfile: Dockerfile
+  args:
+    VERSION: ${VERSION:-1.0.0}
+    COMMIT: ${COMMIT:-unknown}
+    BUILD_DATE: ${BUILD_DATE:-unknown}
+
 services:
+  # Creates the encryption key of the data once. An existing key stays, because
+  # without it nobody can read the data.
+  key:
+    build: *build
+    volumes:
+      - ./docker-single:/var/lib/oba
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        key=/var/lib/oba/encryption.key
+        [ ! -e $$key ] || exit 0
+        umask 077
+        head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > $$key.new
+        mv $$key.new $$key
+    restart: "no"
+
   oba:
     stop_grace_period: 60s
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${VERSION:-1.0.0}
-        COMMIT: ${COMMIT:-unknown}
-        BUILD_DATE: ${BUILD_DATE:-unknown}
+    build: *build
     ports:
       - "1389:1389"
       - "8080:8080"
@@ -19,6 +38,9 @@ services:
       - OBA_LOG_LEVEL=debug
       - TZ=Europe/Istanbul
     command: ["serve", "--config", "/var/lib/oba/config.yaml"]
+    depends_on:
+      key:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   web:
@@ -33,17 +55,33 @@ services:
       - TZ=Europe/Istanbul
     restart: unless-stopped
 
+  # Runs the source of the working directory: docker compose up oba-dev. It has its
+  # own data and ports, so it runs beside the other servers. After a change of the
+  # source: docker compose restart oba-dev.
   oba-dev:
+    stop_grace_period: 60s
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
+      target: builder
     ports:
-      - "2389:1389"
+      - "8640:1389"   # LDAP
+      - "8641:8080"   # REST API
     volumes:
       - .:/app
-      - ./docker-single:/var/lib/oba
+      - ./docker-data/dev:/var/lib/oba
     environment:
       - OBA_LOG_LEVEL=debug
-    command: ["go", "run", "./cmd/oba", "serve", "--config", "/var/lib/oba/config.yaml"]
+      - TZ=Europe/Istanbul
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for file in config.yaml acl.yaml encryption.key; do
+          [ -e /var/lib/oba/$$file ] || cp docker-single/$$file /var/lib/oba/
+        done
+        go build -buildvcs=false -o /tmp/oba ./cmd/oba
+        exec /tmp/oba serve --config /var/lib/oba/config.yaml
+    depends_on:
+      key:
+        condition: service_completed_successfully
     profiles:
       - dev
