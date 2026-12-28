@@ -351,6 +351,23 @@ func TestUpgradeShortensOldLog(t *testing.T) {
 	}
 }
 
+// The leader sends messages all the time, so one can arrive while a node starts.
+// The race detector watches this test.
+func TestMessageDuringStart(t *testing.T) {
+	cluster := &snapshotCluster{dir: t.TempDir(), size: 2, network: NewInMemoryNetwork()}
+	for range 20 {
+		node := testutil.Must(cluster.open(1))(t)
+		var sender sync.WaitGroup
+		sender.Go(func() {
+			node.handleAppendEntries((&AppendEntriesArgs{Term: 1000, LeaderID: 2}).Serialize())
+		})
+		testutil.NoError(t, node.Start())
+		sender.Wait()
+		testutil.Equal(t, "leader", node.LeaderID(), 2)
+		stopNode(t, node)
+	}
+}
+
 // A term has one leader. Another node that claims the term must not change the
 // leader or its log.
 func TestLeaderRefusesSecondLeaderOfTerm(t *testing.T) {

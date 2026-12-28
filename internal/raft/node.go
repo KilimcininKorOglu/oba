@@ -131,6 +131,10 @@ func NewNode(cfg *NodeConfig, sm StateMachine, transport Transport) (*Node, erro
 		return nil, errors.Join(err, state.Log().Close())
 	}
 
+	// A message can arrive before the main loop runs, and it resets the timer.
+	n.electionTimer = time.NewTimer(n.randomElectionTimeout())
+	n.heartbeatTimer = time.NewTimer(cfg.HeartbeatTimeout)
+
 	// Add peers
 	for _, p := range cfg.Peers {
 		if p.ID != cfg.ID {
@@ -451,35 +455,14 @@ func (n *Node) becomeLeader() {
 	n.updateCommitIndex()
 }
 
+// resetElectionTimer starts the election timeout again. The main loop and the
+// message handlers call it at the same time, which a timer allows.
 func (n *Node) resetElectionTimer() {
-	timeout := n.randomElectionTimeout()
-	if n.electionTimer == nil {
-		n.electionTimer = time.NewTimer(timeout)
-	} else {
-		// Stop the timer and drain the channel if needed
-		if !n.electionTimer.Stop() {
-			select {
-			case <-n.electionTimer.C:
-			default:
-			}
-		}
-		n.electionTimer.Reset(timeout)
-	}
+	n.electionTimer.Reset(n.randomElectionTimeout())
 }
 
 func (n *Node) resetHeartbeatTimer() {
-	if n.heartbeatTimer == nil {
-		n.heartbeatTimer = time.NewTimer(n.config.HeartbeatTimeout)
-	} else {
-		// Stop the timer and drain the channel if needed
-		if !n.heartbeatTimer.Stop() {
-			select {
-			case <-n.heartbeatTimer.C:
-			default:
-			}
-		}
-		n.heartbeatTimer.Reset(n.config.HeartbeatTimeout)
-	}
+	n.heartbeatTimer.Reset(n.config.HeartbeatTimeout)
 }
 
 func (n *Node) randomElectionTimeout() time.Duration {
