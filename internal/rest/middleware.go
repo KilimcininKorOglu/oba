@@ -24,11 +24,25 @@ type loggingResponseWriter struct {
 	http.ResponseWriter
 	statusCode int
 	user       string
+	writeErr   error // First failed write of the body
 }
 
 func (w *loggingResponseWriter) WriteHeader(code int) {
 	w.statusCode = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *loggingResponseWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	if err != nil && w.writeErr == nil {
+		w.writeErr = err
+	}
+	return n, err
+}
+
+// Unwrap gives http.ResponseController access to Flush.
+func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // SetUser sets the user for logging
@@ -50,20 +64,32 @@ func LoggingMiddleware(logger logging.Logger) Middleware {
 				return
 			}
 
-			// Only log errors (4xx, 5xx) - successful operations are logged by handlers
-			if wrapped.statusCode >= 400 {
-				reqLogger := restLogger
-				if wrapped.user != "" {
-					reqLogger = reqLogger.WithUser(wrapped.user)
-				}
-				reqLogger.Warn(fmt.Sprintf("request failed: %s %s (status=%d)", r.Method, r.URL.Path, wrapped.statusCode),
-					"method", r.Method,
-					"path", r.URL.Path,
-					"status", wrapped.statusCode,
-					"remoteAddr", r.RemoteAddr,
-				)
-			}
+			logFailedRequest(restLogger, wrapped, r)
 		})
+	}
+}
+
+// logFailedRequest logs an error status (4xx, 5xx) and a failed write of the
+// body. Successful operations are logged by handlers.
+func logFailedRequest(logger logging.Logger, w *loggingResponseWriter, r *http.Request) {
+	if w.user != "" {
+		logger = logger.WithUser(w.user)
+	}
+	if w.statusCode >= 400 {
+		logger.Warn(fmt.Sprintf("request failed: %s %s (status=%d)", r.Method, r.URL.Path, w.statusCode),
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", w.statusCode,
+			"remoteAddr", r.RemoteAddr,
+		)
+	}
+	if w.writeErr != nil {
+		logger.Warn("response write failed",
+			"error", w.writeErr.Error(),
+			"method", r.Method,
+			"path", r.URL.Path,
+			"remoteAddr", r.RemoteAddr,
+		)
 	}
 }
 

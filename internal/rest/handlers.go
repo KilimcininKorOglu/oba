@@ -1,8 +1,10 @@
 package rest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -168,12 +170,12 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 	token, err := h.auth.Authenticate(req.DN, req.Password)
 	if err != nil {
 		atomic.AddInt64(&h.failedLogins24h, 1)
-		if err == backend.ErrInvalidCredentials {
+		if errors.Is(err, backend.ErrInvalidCredentials) {
 			h.auditLogWithUser(r, req.DN, "login failed: invalid credentials")
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid DN or password")
 			return
 		}
-		if err == backend.ErrAccountLocked {
+		if errors.Is(err, backend.ErrAccountLocked) {
 			h.auditLogWithUser(r, req.DN, "login failed: account locked")
 			writeError(w, http.StatusUnauthorized, "account_locked", "account is locked due to too many failed attempts")
 			return
@@ -620,7 +622,7 @@ func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 	err = h.backend.ModifyWithBindDN(decodedDN, changes, bindDN)
 	if err != nil {
 		// Ignore "no such attribute" error when enabling
-		if err != backend.ErrEntryNotFound {
+		if !errors.Is(err, backend.ErrEntryNotFound) {
 			status, code, msg := mapBackendError(err)
 			writeError(w, status, code, msg)
 			return
@@ -1027,39 +1029,40 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 
-	if flusher, ok := w.(http.Flusher); ok {
-		flusher.Flush()
-	}
-
-	entries, err := h.backend.Search(baseDN, int(scope), searchFilter)
+	count, err := h.streamEntries(w, baseDN, scope, searchFilter)
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		h.auditLog(r, "stream search failed", "baseDN", baseDN, "error", err.Error())
 		return
 	}
 
+	// Log with meaningful values
+	h.auditLog(r, "stream search", "baseDN", baseDN,
+		"scope", cmp.Or(scopeStr, "sub"), "filter", cmp.Or(filterStr, "*"), "results", count)
+}
+
+// streamEntries writes each search result as one JSON line and then a line with
+// the count. The status is already sent, so a search error is a line too. A
+// stream without a last line is cut off.
+func (h *Handlers) streamEntries(w http.ResponseWriter, baseDN string, scope ldap.SearchScope, f *filter.Filter) (int, error) {
 	encoder := json.NewEncoder(w)
+	controller := http.NewResponseController(w)
+	send := func(line any) error {
+		if err := encoder.Encode(line); err != nil {
+			return err
+		}
+		return controller.Flush()
+	}
+
+	entries, err := h.backend.Search(baseDN, int(scope), f)
+	if err != nil {
+		return 0, errors.Join(err, send(map[string]string{"error": err.Error()}))
+	}
 	for _, e := range entries {
-		entry := convertEntry(e)
-		if err := encoder.Encode(entry); err != nil {
-			return
-		}
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
+		if err := send(convertEntry(e)); err != nil {
+			return 0, err
 		}
 	}
-
-	// Log with meaningful filter value
-	logFilter := filterStr
-	if logFilter == "" {
-		logFilter = "*"
-	}
-	logScope := scopeStr
-	if logScope == "" {
-		logScope = "sub"
-	}
-	h.auditLog(r, "stream search", "baseDN", baseDN, "scope", logScope, "filter", logFilter, "results", len(entries))
-
-	encoder.Encode(map[string]interface{}{"done": true, "count": len(entries)})
+	return len(entries), send(map[string]any{"done": true, "count": len(entries)})
 }
 
 // Helper functions
@@ -1175,9 +1178,7 @@ func (h *Handlers) HandleClusterHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, status)
 	} else {
 		// Return 503 for non-leaders (HAProxy will route writes to leader)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		json.NewEncoder(w).Encode(status)
+		writeJSON(w, http.StatusServiceUnavailable, status)
 	}
 }
 
@@ -1216,9 +1217,7 @@ func (h *Handlers) HandleClusterReady(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	json.NewEncoder(w).Encode(status)
+	writeJSON(w, http.StatusServiceUnavailable, status)
 }
 
 // HandleClusterLeader handles GET /api/v1/cluster/leader

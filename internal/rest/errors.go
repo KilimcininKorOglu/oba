@@ -46,42 +46,39 @@ var ldapToHTTPStatus = map[ldap.ResultCode]int{
 	ldap.ResultOther:                       http.StatusInternalServerError,
 }
 
+// backendErrors maps backend errors to HTTP status, error code and message.
+var backendErrors = []struct {
+	err     error
+	status  int
+	code    string
+	message string
+}{
+	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
+	{raft.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
+	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
+	{backend.ErrInvalidPlacement, http.StatusBadRequest, "invalid_placement", "entry must be under the correct OU"},
+	{backend.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials", "invalid credentials"},
+	{backend.ErrEntryNotFound, http.StatusNotFound, "not_found", "entry not found"},
+	{backend.ErrEntryExists, http.StatusConflict, "entry_exists", "entry already exists"},
+	{backend.ErrInvalidDN, http.StatusBadRequest, "invalid_dn", "invalid DN"},
+	{backend.ErrInvalidEntry, http.StatusBadRequest, "invalid_entry", "invalid entry"},
+	{backend.ErrNoPassword, http.StatusBadRequest, "no_password", "no password attribute"},
+	{backend.ErrStorageError, http.StatusInternalServerError, "storage_error", "storage error"},
+	{backend.ErrNotAllowedOnNonLeaf, http.StatusConflict, "not_allowed_on_non_leaf", "operation not allowed on non-leaf entry"},
+}
+
 // mapBackendError maps a backend error to HTTP status and error code.
 func mapBackendError(err error) (int, string, string) {
-	if errors.Is(err, raft.ErrNotLeader) {
-		return http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"
+	for _, m := range backendErrors {
+		if errors.Is(err, m.err) {
+			return m.status, m.code, m.message
+		}
 	}
-	if errors.Is(err, raft.ErrUIDNotUnique) || errors.Is(err, engine.ErrUIDNotUnique) {
+	text := strings.ToLower(err.Error())
+	if strings.Contains(text, "uid attribute") && strings.Contains(text, "unique") {
 		return http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"
 	}
-	if errors.Is(err, backend.ErrInvalidPlacement) {
-		return http.StatusBadRequest, "invalid_placement", "entry must be under the correct OU"
-	}
-
-	switch err {
-	case backend.ErrInvalidCredentials:
-		return http.StatusUnauthorized, "invalid_credentials", "invalid credentials"
-	case backend.ErrEntryNotFound:
-		return http.StatusNotFound, "not_found", "entry not found"
-	case backend.ErrEntryExists:
-		return http.StatusConflict, "entry_exists", "entry already exists"
-	case backend.ErrInvalidDN:
-		return http.StatusBadRequest, "invalid_dn", "invalid DN"
-	case backend.ErrInvalidEntry:
-		return http.StatusBadRequest, "invalid_entry", "invalid entry"
-	case backend.ErrNoPassword:
-		return http.StatusBadRequest, "no_password", "no password attribute"
-	case backend.ErrStorageError:
-		return http.StatusInternalServerError, "storage_error", "storage error"
-	case backend.ErrNotAllowedOnNonLeaf:
-		return http.StatusConflict, "not_allowed_on_non_leaf", "operation not allowed on non-leaf entry"
-	default:
-		if strings.Contains(strings.ToLower(err.Error()), "uid attribute") &&
-			strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"
-		}
-		return http.StatusInternalServerError, "internal_error", err.Error()
-	}
+	return http.StatusInternalServerError, "internal_error", err.Error()
 }
 
 // mapLDAPResultCode maps an LDAP result code to HTTP status.
@@ -94,32 +91,41 @@ func mapLDAPResultCode(code ldap.ResultCode) int {
 
 // ldapResultCodeFromError returns LDAP result code from backend error.
 func ldapResultCodeFromError(err error) int {
-	switch err {
-	case backend.ErrInvalidCredentials:
+	switch {
+	case errors.Is(err, backend.ErrInvalidCredentials):
 		return int(ldap.ResultInvalidCredentials)
-	case backend.ErrEntryNotFound:
+	case errors.Is(err, backend.ErrEntryNotFound):
 		return int(ldap.ResultNoSuchObject)
-	case backend.ErrEntryExists:
+	case errors.Is(err, backend.ErrEntryExists):
 		return int(ldap.ResultEntryAlreadyExists)
-	case backend.ErrInvalidDN:
+	case errors.Is(err, backend.ErrInvalidDN):
 		return int(ldap.ResultInvalidDNSyntax)
-	case backend.ErrNotAllowedOnNonLeaf:
+	case errors.Is(err, backend.ErrNotAllowedOnNonLeaf):
 		return int(ldap.ResultNotAllowedOnNonLeaf)
 	default:
 		return int(ldap.ResultOther)
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, data interface{}) {
+// writeJSON writes a JSON response. The data is encoded before the header is
+// sent, so data that has no JSON form gets status 500 and not a cut off body.
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	body, err := json.Marshal(data)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "encoding_error", err.Error())
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	if _, err := w.Write(append(body, '\n')); err != nil {
+		// The client is gone, so no other answer can reach it.
+		// loggingResponseWriter keeps the error and LoggingMiddleware logs it.
+		return
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(ErrorResponse{
+	writeJSON(w, status, ErrorResponse{
 		Error:   code,
 		Code:    status,
 		Message: message,
