@@ -216,9 +216,20 @@ func (c *Connection) dispatchMessage(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	}
 }
 
-// handleBind handles a bind request.
+// setUser sets the user whose rights the next operations have.
+func (c *Connection) setUser(bindDN string, authenticated bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bindDN = bindDN
+	c.authenticated = authenticated
+	c.logger = c.logger.WithUser(bindDN)
+}
+
+// handleBind handles a bind request. RFC 4511, 4.2.1: the connection is
+// anonymous from the request on until a bind succeeds.
 func (c *Connection) handleBind(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	start := time.Now()
+	c.setUser("", false)
 
 	req, err := ldap.ParseBindRequest(msg.Operation.Data)
 	if err != nil {
@@ -239,11 +250,7 @@ func (c *Connection) handleBind(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 
 	// Update connection state on successful bind
 	if result.ResultCode == ldap.ResultSuccess {
-		c.mu.Lock()
-		c.bindDN = req.Name
-		c.authenticated = !req.IsAnonymous()
-		c.logger = c.logger.WithUser(req.Name)
-		c.mu.Unlock()
+		c.setUser(req.Name, !req.IsAnonymous())
 
 		c.logger.Info("bind successful",
 			"dn", req.Name,
