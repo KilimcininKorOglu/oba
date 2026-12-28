@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
-	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -17,7 +17,13 @@ const bulkTestDN = "uid=alice,ou=users,dc=example,dc=com"
 
 func addTestEntry(t *testing.T, h *Handlers, dn string, attributes map[string][]string) {
 	t.Helper()
-	testutil.NoError(t, h.backend.Add(&backend.Entry{DN: dn, Attributes: attributes}))
+	testutil.NoError(t, h.backend.As(cookieTestRootDN).Add(&backend.Entry{DN: dn, Attributes: attributes}))
+}
+
+// asRoot gives the request the user that the auth middleware sets for a login of
+// the root account.
+func asRoot(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), bindDNKey{}, cookieTestRootDN))
 }
 
 // newBulkTestHandlers returns handlers over a directory with one user.
@@ -32,10 +38,10 @@ func newBulkTestHandlers(t *testing.T) *Handlers {
 	return h
 }
 
-func runBulk(t *testing.T, h *Handlers, body string) (int, BulkResponse) {
+func postBulk(t *testing.T, h *Handlers, body string) (int, BulkResponse) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.HandleBulk(rec, httptest.NewRequest(http.MethodPost, "/api/v1/bulk", strings.NewReader(body)))
+	h.HandleBulk(rec, asRoot(httptest.NewRequest(http.MethodPost, "/api/v1/bulk", strings.NewReader(body))))
 	var response BulkResponse
 	testutil.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
 	return rec.Code, response
@@ -43,16 +49,14 @@ func runBulk(t *testing.T, h *Handlers, body string) (int, BulkResponse) {
 
 func storedValues(t *testing.T, h *Handlers, dn, attribute string) []string {
 	t.Helper()
-	entries := testutil.Must(h.backend.Search(dn, int(storage.ScopeBase), nil))(t)
-	testutil.Equal(t, "entries with DN "+dn, len(entries), 1)
-	return entries[0].GetAttribute(attribute)
+	return testutil.Must(h.backend.As(cookieTestRootDN).Get(dn))(t).GetAttribute(attribute)
 }
 
 // docs/REST_API.md names add, delete and replace. Another operation must not
 // change the entry.
 func TestBulkRefusesUnknownChange(t *testing.T) {
 	h := newBulkTestHandlers(t)
-	status, response := runBulk(t, h, `{"operations":[{"operation":"modify","dn":"`+bulkTestDN+`",
+	status, response := postBulk(t, h, `{"operations":[{"operation":"modify","dn":"`+bulkTestDN+`",
 		"changes":[{"operation":"remove","attribute":"cn","values":["Mallory"]}]}]}`)
 
 	testutil.Equal(t, "status", status, http.StatusBadRequest)
@@ -64,7 +68,7 @@ func TestBulkRefusesUnknownChange(t *testing.T) {
 
 func TestBulkStopOnError(t *testing.T) {
 	h := newBulkTestHandlers(t)
-	status, response := runBulk(t, h, `{"stopOnError":true,"operations":[
+	status, response := postBulk(t, h, `{"stopOnError":true,"operations":[
 		{"operation":"modify","dn":"`+bulkTestDN+`","changes":[{"operation":"replace","attribute":"sn","values":["Jones"]}]},
 		{"operation":"delete","dn":"uid=nobody,ou=users,dc=example,dc=com"},
 		{"operation":"delete","dn":"`+bulkTestDN+`"}]}`)

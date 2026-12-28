@@ -71,7 +71,7 @@ func TestAuthMiddleware(t *testing.T) {
 // password as the login, so it must count failures and refuse a locked account.
 func TestBasicAuthObeysLockout(t *testing.T) {
 	h := newCookieTestHandlers(t)
-	h.backend.SetRateLimitConfig(true, 3, time.Hour)
+	h.auth.backend.SetRateLimitConfig(true, 3, time.Hour)
 	handler := protected(h)
 
 	for range 3 {

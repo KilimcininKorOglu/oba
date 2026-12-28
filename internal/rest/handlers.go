@@ -1,7 +1,6 @@
 package rest
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,12 +20,24 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/raft"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
+// directory is what the handlers may use of the backend. An operation on entries
+// is only in the session of a user, which checks the access rights.
+type directory interface {
+	backend.Backend
+	Stats() *storage.EngineStats
+	GetLockedAccountCount() int
+	GetDisabledAccountCount() int
+	// RepairUIDUniqueness is only for the admin endpoint.
+	RepairUIDUniqueness(dryRun bool, bindDN string) (*backend.UIDRepairReport, error)
+}
+
 // Handlers contains all REST API handlers.
 type Handlers struct {
-	backend       *backend.ObaBackend
+	backend       directory
 	auth          *Authenticator
 	aclManager    *acl.Manager
 	configManager *config.ConfigManager
@@ -75,6 +86,26 @@ func NewHandlers(be *backend.ObaBackend, auth *Authenticator, internalSecret str
 	}
 	go h.auditWorker()
 	return h
+}
+
+// session returns the directory session of the user who sent the request.
+func (h *Handlers) session(r *http.Request) *backend.Session {
+	return h.backend.As(BindDN(r))
+}
+
+// writeEntry answers a write with the entry as the user may read it. A user who
+// may not find the entry gets only its DN.
+func (h *Handlers) writeEntry(w http.ResponseWriter, r *http.Request, status int, dn string) {
+	entry, err := h.session(r).Get(dn)
+	if errors.Is(err, backend.ErrEntryNotFound) {
+		entry, err = backend.NewEntry(dn), nil
+	}
+	if err != nil {
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
+		return
+	}
+	writeJSON(w, status, convertEntry(entry))
 }
 
 // SetACLManager sets the ACL manager for ACL-related endpoints.
@@ -223,20 +254,15 @@ func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := h.backend.Search(decodedDN, int(ldap.ScopeBaseObject), nil)
+	entry, err := h.session(r).Get(decodedDN)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	if len(entries) == 0 {
-		writeError(w, http.StatusNotFound, "not_found", "entry not found")
-		return
-	}
-
 	h.auditLog(r, "get entry", "dn", decodedDN)
-	writeJSON(w, http.StatusOK, convertEntry(entries[0]))
+	writeJSON(w, http.StatusOK, convertEntry(entry))
 }
 
 // HandleSearch handles GET /api/v1/search
@@ -254,7 +280,7 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := h.searchWithin(r.Context(), time.Duration(timeLimit)*time.Second, target)
+	entries, err := search(h.session(r), target, time.Duration(timeLimit)*time.Second)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
@@ -283,42 +309,21 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-var errSearchTimeLimit = errors.New("search time limit exceeded")
-
-// searchWithin runs the search and stops the wait when the client leaves or the
-// time limit ends. Zero means no limit.
-func (h *Handlers) searchWithin(ctx context.Context, limit time.Duration, target searchTarget) ([]*backend.Entry, error) {
-	if limit > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
+// search runs the search with the rights of the session. A time limit of zero
+// means no limit.
+func search(session *backend.Session, target searchTarget, timeLimit time.Duration) ([]*backend.Entry, error) {
+	req := backend.SearchRequest{
+		BaseDN:    target.baseDN,
+		Scope:     storage.Scope(target.scope),
+		Filter:    target.filter,
+		TimeLimit: timeLimit,
 	}
-
-	type outcome struct {
-		entries []*backend.Entry
-		err     error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		entries, err := h.search(target)
-		done <- outcome{entries, err}
-	}()
-
-	select {
-	case <-ctx.Done():
-		return nil, errSearchTimeLimit
-	case result := <-done:
-		return result.entries, result.err
-	}
-}
-
-func (h *Handlers) search(target searchTarget) ([]*backend.Entry, error) {
-	entries, err := h.backend.Search(target.baseDN, int(target.scope), target.filter)
+	entries, err := session.Search(req)
 	if err != nil {
 		return nil, err
 	}
 	if len(entries) == 0 && target.scope == ldap.ScopeSingleLevel && target.filter == nil {
-		return h.childrenFromSubtree(target.baseDN)
+		return childrenFromSubtree(session, req)
 	}
 	return entries, nil
 }
@@ -326,8 +331,10 @@ func (h *Handlers) search(target searchTarget) ([]*backend.Entry, error) {
 // childrenFromSubtree finds the children of a base entry that is not stored, so
 // that a listing shows them. When the children are not stored either, it
 // returns a container for each one that has stored descendants.
-func (h *Handlers) childrenFromSubtree(baseDN string) ([]*backend.Entry, error) {
-	subtree, err := h.backend.Search(baseDN, int(ldap.ScopeWholeSubtree), nil)
+func childrenFromSubtree(session *backend.Session, req backend.SearchRequest) ([]*backend.Entry, error) {
+	baseDN := req.BaseDN
+	req.Scope = storage.ScopeSubtree
+	subtree, err := session.Search(req)
 	if err != nil {
 		return nil, err
 	}
@@ -399,9 +406,7 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 		Attributes: req.Attributes,
 	}
 
-	bindDN := BindDN(r)
-	err := h.backend.AddWithBindDN(entry, bindDN)
-	if err != nil {
+	if err := h.session(r).Add(entry); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
@@ -409,7 +414,7 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 
 	h.auditLog(r, "entry added", "dn", req.DN)
 	w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(req.DN))
-	writeJSON(w, http.StatusCreated, convertEntry(entry))
+	h.writeEntry(w, r, http.StatusCreated, req.DN)
 }
 
 var modificationTypes = map[string]backend.ModificationType{
@@ -461,22 +466,14 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindDN := BindDN(r)
-	err = h.backend.ModifyWithBindDN(decodedDN, changes, bindDN)
-	if err != nil {
+	if err := h.session(r).Modify(decodedDN, changes); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
 	h.auditLog(r, "entry modified", "dn", decodedDN, "changes", len(changes))
-
-	entries, _ := h.backend.Search(decodedDN, int(ldap.ScopeBaseObject), nil)
-	if len(entries) > 0 {
-		writeJSON(w, http.StatusOK, convertEntry(entries[0]))
-	} else {
-		w.WriteHeader(http.StatusNoContent)
-	}
+	h.writeEntry(w, r, http.StatusOK, decodedDN)
 }
 
 // HandleDeleteEntry handles DELETE /api/v1/entries/{dn}
@@ -496,8 +493,7 @@ func (h *Handlers) HandleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.backend.Delete(decodedDN)
-	if err != nil {
+	if err := h.session(r).Delete(decodedDN); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
@@ -523,13 +519,11 @@ func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindDN := BindDN(r)
 	changes := []backend.Modification{
 		{Type: backend.ModReplace, Attribute: "obaDisabled", Values: []string{"TRUE"}},
 	}
 
-	err = h.backend.ModifyWithBindDN(decodedDN, changes, bindDN)
-	if err != nil {
+	if err := h.session(r).Modify(decodedDN, changes); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
@@ -555,13 +549,11 @@ func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindDN := BindDN(r)
 	changes := []backend.Modification{
 		{Type: backend.ModDelete, Attribute: "obaDisabled", Values: nil},
 	}
 
-	err = h.backend.ModifyWithBindDN(decodedDN, changes, bindDN)
-	if err != nil {
+	if err := h.session(r).Modify(decodedDN, changes); err != nil {
 		// Ignore "no such attribute" error when enabling
 		if !errors.Is(err, backend.ErrEntryNotFound) {
 			status, code, msg := mapBackendError(err)
@@ -590,7 +582,7 @@ func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.backend.UnlockAccount(decodedDN, BindDN(r)); err != nil {
+	if err := h.session(r).UnlockAccount(decodedDN); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
@@ -616,7 +608,7 @@ func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	locked, err := h.backend.LockStatus(decodedDN)
+	locked, err := h.session(r).LockStatus(decodedDN)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
@@ -661,7 +653,7 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 		NewSuperior:  req.NewSuperior,
 	}
 
-	if err := h.backend.ModifyDN(modifyReq); err != nil {
+	if err := h.session(r).ModifyDN(modifyReq); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
@@ -671,16 +663,8 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 	newDN := calculateNewDN(decodedDN, req.NewRDN, req.NewSuperior)
 
 	h.auditLog(r, "entry moved", "oldDN", decodedDN, "newDN", newDN)
-
-	// Fetch the moved entry for response
-	entries, _ := h.backend.Search(newDN, int(ldap.ScopeBaseObject), nil)
-	if len(entries) > 0 {
-		w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(newDN))
-		writeJSON(w, http.StatusOK, convertEntry(entries[0]))
-	} else {
-		w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(newDN))
-		writeJSON(w, http.StatusOK, map[string]string{"dn": newDN})
-	}
+	w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(newDN))
+	h.writeEntry(w, r, http.StatusOK, newDN)
 }
 
 // HandleCompare handles POST /api/v1/compare
@@ -694,15 +678,15 @@ func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := h.backend.Search(req.DN, int(ldap.ScopeBaseObject), nil)
-	if err != nil || len(entries) == 0 {
-		writeError(w, http.StatusNotFound, "not_found", "entry not found")
+	match, err := h.session(r).Compare(req.DN, req.Attribute, req.Value)
+	if err != nil {
+		status, code, msg := mapBackendError(err)
+		if errors.Is(err, backend.ErrAccountLocked) {
+			status = http.StatusForbidden // The login of the client itself is valid.
+		}
+		writeError(w, status, code, msg)
 		return
 	}
-
-	entry := entries[0]
-	values := entry.GetAttribute(req.Attribute)
-	match := slices.Contains(values, req.Value)
 
 	h.auditLog(r, "compare", "dn", req.DN, "attribute", req.Attribute, "match", match)
 	writeJSON(w, http.StatusOK, CompareResponse{Match: match})
@@ -842,7 +826,7 @@ func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	results, succeeded, failed := h.runBulk(req, BindDN(r))
+	results, succeeded, failed := runBulk(h.session(r), req)
 
 	status := http.StatusOK
 	if failed > 0 && succeeded == 0 {
@@ -865,7 +849,7 @@ func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
 // runBulk runs the operations in order and counts the ones that succeeded and
 // failed. After an error with stopOnError it skips the rest, which counts as
 // neither.
-func (h *Handlers) runBulk(req BulkRequest, bindDN string) (results []BulkOperationResult, succeeded, failed int) {
+func runBulk(session *backend.Session, req BulkRequest) (results []BulkOperationResult, succeeded, failed int) {
 	results = make([]BulkOperationResult, len(req.Operations))
 	for i, op := range req.Operations {
 		result := &results[i]
@@ -875,7 +859,7 @@ func (h *Handlers) runBulk(req BulkRequest, bindDN string) (results []BulkOperat
 			result.Error = "skipped due to previous error"
 			continue
 		}
-		if err := h.runBulkOperation(op, bindDN); err != nil {
+		if err := runBulkOperation(session, op); err != nil {
 			result.Error = err.Error()
 			result.ResultCode = ldapResultCodeFromError(err)
 			failed++
@@ -887,18 +871,18 @@ func (h *Handlers) runBulk(req BulkRequest, bindDN string) (results []BulkOperat
 	return results, succeeded, failed
 }
 
-func (h *Handlers) runBulkOperation(op BulkOperation, bindDN string) error {
+func runBulkOperation(session *backend.Session, op BulkOperation) error {
 	switch op.Operation {
 	case "add":
-		return h.backend.AddWithBindDN(&backend.Entry{DN: op.DN, Attributes: op.Attributes}, bindDN)
+		return session.Add(&backend.Entry{DN: op.DN, Attributes: op.Attributes})
 	case "modify":
 		changes, err := modifications(op.Changes)
 		if err != nil {
 			return err
 		}
-		return h.backend.ModifyWithBindDN(op.DN, changes, bindDN)
+		return session.Modify(op.DN, changes)
 	case "delete":
-		return h.backend.Delete(op.DN)
+		return session.Delete(op.DN)
 	default:
 		return fmt.Errorf("unknown operation: %s", op.Operation)
 	}
@@ -919,7 +903,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 
-	count, err := h.streamEntries(w, target)
+	count, err := streamEntries(w, h.session(r), target)
 	if err != nil {
 		h.auditLog(r, "stream search failed", "baseDN", target.baseDN, "error", err.Error())
 		return
@@ -931,7 +915,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 // streamEntries writes each search result as one JSON line and then a line with
 // the count. The status is already sent, so a search error is a line too. A
 // stream without a last line is cut off.
-func (h *Handlers) streamEntries(w http.ResponseWriter, target searchTarget) (int, error) {
+func streamEntries(w http.ResponseWriter, session *backend.Session, target searchTarget) (int, error) {
 	encoder := json.NewEncoder(w)
 	controller := http.NewResponseController(w)
 	send := func(line any) error {
@@ -941,7 +925,9 @@ func (h *Handlers) streamEntries(w http.ResponseWriter, target searchTarget) (in
 		return controller.Flush()
 	}
 
-	entries, err := h.backend.Search(target.baseDN, int(target.scope), target.filter)
+	entries, err := session.Search(backend.SearchRequest{
+		BaseDN: target.baseDN, Scope: storage.Scope(target.scope), Filter: target.filter,
+	})
 	if err != nil {
 		return 0, errors.Join(err, send(map[string]string{"error": err.Error()}))
 	}

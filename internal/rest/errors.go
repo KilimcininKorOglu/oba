@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,14 +13,17 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
-// backendErrors maps backend errors to HTTP status, error code and message.
+// backendErrors maps backend errors to HTTP status, error code and message. An
+// empty message stands for the text of the error itself.
 var backendErrors = []struct {
 	err     error
 	status  int
 	code    string
 	message string
 }{
-	{errSearchTimeLimit, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
+	{backend.ErrInsufficientAccess, http.StatusForbidden, "insufficient_access", "insufficient access rights"},
+	{backend.ErrTimeLimitExceeded, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
+	{backend.ErrPasswordRefused, http.StatusBadRequest, "password_refused", ""},
 	{raft.ErrNotLeader, http.StatusServiceUnavailable, "not_leader", "write operations must be sent to the leader"},
 	{raft.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
@@ -39,7 +43,7 @@ var backendErrors = []struct {
 func mapBackendError(err error) (int, string, string) {
 	for _, m := range backendErrors {
 		if errors.Is(err, m.err) {
-			return m.status, m.code, m.message
+			return m.status, m.code, cmp.Or(m.message, err.Error())
 		}
 	}
 	text := strings.ToLower(err.Error())
@@ -52,6 +56,10 @@ func mapBackendError(err error) (int, string, string) {
 // ldapResultCodeFromError returns LDAP result code from backend error.
 func ldapResultCodeFromError(err error) int {
 	switch {
+	case errors.Is(err, backend.ErrInsufficientAccess):
+		return int(ldap.ResultInsufficientAccessRights)
+	case errors.Is(err, backend.ErrPasswordRefused):
+		return int(ldap.ResultConstraintViolation)
 	case errors.Is(err, backend.ErrInvalidCredentials):
 		return int(ldap.ResultInvalidCredentials)
 	case errors.Is(err, backend.ErrEntryNotFound):

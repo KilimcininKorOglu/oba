@@ -14,7 +14,7 @@ import (
 
 func get(handler http.HandlerFunc, path string, query url.Values) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	handler(rec, httptest.NewRequest(http.MethodGet, path+"?"+query.Encode(), nil))
+	handler(rec, asRoot(httptest.NewRequest(http.MethodGet, path+"?"+query.Encode(), nil)))
 	return rec
 }
 
