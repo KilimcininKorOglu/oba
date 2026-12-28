@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -55,17 +56,25 @@ type TCPTransport struct {
 	closed   bool
 	mu       sync.RWMutex
 	wg       sync.WaitGroup
+
+	// dialing ends when the transport closes, so that a peer that does not
+	// answer cannot hold up the stop of the node.
+	dialing     context.Context
+	stopDialing context.CancelFunc
 }
 
 // NewTCPTransport creates a new TCP transport.
 func NewTCPTransport(addr string, peers map[uint64]string) *TCPTransport {
+	dialing, stopDialing := context.WithCancel(context.Background())
 	return &TCPTransport{
-		addr:    addr,
-		peers:   peers,
-		conns:   make(map[uint64]net.Conn),
-		connMu:  make(map[uint64]*sync.Mutex),
-		logger:  &defaultLogger{},
-		timeout: 5 * time.Second,
+		addr:        addr,
+		peers:       peers,
+		conns:       make(map[uint64]net.Conn),
+		connMu:      make(map[uint64]*sync.Mutex),
+		logger:      &defaultLogger{},
+		timeout:     5 * time.Second,
+		dialing:     dialing,
+		stopDialing: stopDialing,
 	}
 }
 
@@ -184,7 +193,8 @@ func (t *TCPTransport) connect(peerID uint64) (net.Conn, error) {
 		return nil, ErrConnectFailed
 	}
 
-	conn, err := net.DialTimeout("tcp", addr, t.getTimeout())
+	dialer := net.Dialer{Timeout: t.getTimeout()}
+	conn, err := dialer.DialContext(t.dialing, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +316,7 @@ func (t *TCPTransport) Close() error {
 		return nil
 	}
 	t.closed = true
+	t.stopDialing()
 
 	var errs []error
 	if t.listener != nil {
