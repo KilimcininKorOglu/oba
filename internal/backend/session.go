@@ -163,12 +163,20 @@ func (s *Session) CanFind(dn string) bool {
 }
 
 // Add adds an entry. The user needs the add right on the entry and on each of
-// its attributes.
+// its attributes, those that its name gives included.
 func (s *Session) Add(entry *Entry) error {
 	if entry == nil || entry.DN == "" {
 		return ErrInvalidEntry
 	}
-	if err := s.require(acl.Add, entry.DN, slices.Collect(maps.Keys(entry.Attributes))...); err != nil {
+	naming, err := namingValues(entry.DN)
+	if err != nil {
+		return err
+	}
+	names := slices.Collect(maps.Keys(entry.Attributes))
+	for _, value := range naming {
+		names = append(names, value.Type)
+	}
+	if err := s.require(acl.Add, entry.DN, names...); err != nil {
 		return err
 	}
 	return s.backend.AddWithBindDN(entry, s.bindDN)
@@ -207,7 +215,7 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 	if req == nil || req.DN == "" || req.NewRDN == "" {
 		return ErrInvalidDN
 	}
-	return s.backend.moveTree(req, func(oldDN, newDN string) error {
+	return s.backend.moveTree(req, s.bindDN, func(oldDN, newDN string) error {
 		if err := s.require(acl.Delete, oldDN); err != nil {
 			return err
 		}

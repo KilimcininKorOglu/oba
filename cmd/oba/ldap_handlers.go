@@ -93,7 +93,9 @@ func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) 
 func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
 	entry := backend.NewEntry(req.Entry)
 	for _, attr := range req.Attributes {
-		entry.SetAttribute(attr.Type, toStrings(attr.Values)...)
+		for _, value := range toStrings(attr.Values) {
+			entry.AddAttributeValue(attr.Type, value)
+		}
 	}
 	return operationResult(h.backend.As(conn.BindDN()).Add(entry))
 }

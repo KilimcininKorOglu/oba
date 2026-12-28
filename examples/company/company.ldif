@@ -39,7 +39,6 @@ telephoneNumber: +90 212 555 01 00
 dn: l=ankara,ou=locations,dc=example,dc=com
 objectClass: top
 objectClass: locality
-l: ankara
 l: Ankara
 description: Engineering office
 street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIFNva2FrIE5vOiAy

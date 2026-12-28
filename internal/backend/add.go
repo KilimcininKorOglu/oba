@@ -60,6 +60,9 @@ func (b *ObaBackend) add(entry *Entry, bindDN string, top bool) error {
 	if err != nil {
 		return err
 	}
+	if entry, err = b.completeEntry(entry); err != nil {
+		return err
+	}
 	entry.DN = dn
 	SetOperationalAttrs(entry, OpAdd, bindDN)
 

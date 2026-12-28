@@ -53,6 +53,9 @@ func foldText(value string) string {
 	if !utf8.ValidString(value) {
 		return value
 	}
+	// RFC 3454, B.2 keeps the dot of this letter. ToLower drops it, and two
+	// different Turkish words would be equal.
+	value = strings.ReplaceAll(value, "\u0130", "i\u0307")
 	return strings.ToLower(strings.Join(strings.Fields(value), " "))
 }
 

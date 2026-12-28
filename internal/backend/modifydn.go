@@ -27,13 +27,13 @@ type ModifyDNRequest struct {
 
 // ModifyDN renames or moves an entry with everything below it.
 func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
-	return b.moveTree(req, func(string, string) error { return nil })
+	return b.moveTree(req, "", func(string, string) error { return nil })
 }
 
-// moveTree moves an entry with everything below it. Allowed gets the old and the
-// new DN of each entry, and its error stops the move. No other write comes
-// between this check and the move.
-func (b *ObaBackend) moveTree(req *ModifyDNRequest, allowed func(oldDN, newDN string) error) error {
+// moveTree moves an entry with everything below it for the user bindDN. Allowed
+// gets the old and the new DN of each entry, and its error stops the move. No
+// other write comes between this check and the move.
+func (b *ObaBackend) moveTree(req *ModifyDNRequest, bindDN string, allowed func(oldDN, newDN string) error) error {
 	if req == nil {
 		return ErrInvalidEntry
 	}
@@ -58,11 +58,11 @@ func (b *ObaBackend) moveTree(req *ModifyDNRequest, allowed func(oldDN, newDN st
 		if err := b.checkTree(oldDN, newDN, allowed); err != nil {
 			return nil, err
 		}
-		b.rename(entry, newDN, req.DeleteOldRDN)
-		if err := validateEntryPlacement(entry); err != nil {
+		if err := rename(entry, newDN, req); err != nil {
 			return nil, err
 		}
-		return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, nil
+		SetOperationalAttrs(entry, OpModify, bindDN)
+		return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, b.checkEntry(entry)
 	})
 	if errors.Is(err, replica.NoParent) && req.NewSuperior != "" {
 		return ErrNewSuperiorNotFound
@@ -100,62 +100,4 @@ func movedDN(oldDN string, req *ModifyDNRequest) (string, error) {
 		return writtenDN(req.NewRDN)
 	}
 	return writtenDN(req.NewRDN + "," + parent)
-}
-
-// rename gives the entry its new DN and the attribute value that the DN names.
-func (b *ObaBackend) rename(entry *Entry, newDN string, deleteOldRDN bool) {
-	if oldRDN, err := radix.GetRDN(entry.DN); err == nil && deleteOldRDN {
-		b.removeRDNAttribute(entry, oldRDN)
-	}
-	if newRDN, err := radix.GetRDN(newDN); err == nil {
-		b.addRDNAttribute(entry, newRDN)
-	}
-	entry.DN = newDN
-	entry.SetAttribute(AttrEntryDN, newDN)
-}
-
-// removeRDNAttribute removes the attribute values from the old RDN.
-func (b *ObaBackend) removeRDNAttribute(entry *Entry, rdn string) {
-	// Parse the RDN to get attribute type and value
-	attrType, attrValue := parseRDNComponent(rdn)
-	if attrType == "" {
-		return
-	}
-
-	// Remove the specific value from the attribute
-	entry.DeleteAttributeValue(attrType, attrValue)
-}
-
-// addRDNAttribute adds the attribute values from the new RDN.
-func (b *ObaBackend) addRDNAttribute(entry *Entry, rdn string) {
-	// Parse the RDN to get attribute type and value
-	attrType, attrValue := parseRDNComponent(rdn)
-	if attrType == "" {
-		return
-	}
-
-	// Check if the value already exists
-	existingValues := entry.GetAttribute(attrType)
-	for _, v := range existingValues {
-		if strings.EqualFold(v, attrValue) {
-			return // Value already exists
-		}
-	}
-
-	// Add the new value
-	entry.AddAttributeValue(attrType, attrValue)
-}
-
-// parseRDNComponent parses an RDN component into attribute type and value.
-// Example: "uid=alice" -> ("uid", "alice")
-func parseRDNComponent(rdn string) (string, string) {
-	before, after, ok := strings.Cut(rdn, "=")
-	if !ok {
-		return "", ""
-	}
-
-	attrType := strings.TrimSpace(before)
-	attrValue := strings.TrimSpace(after)
-
-	return strings.ToLower(attrType), attrValue
 }
