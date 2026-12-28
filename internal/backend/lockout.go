@@ -203,7 +203,7 @@ func (b *ObaBackend) UnlockAccount(dn, bindDN string) error {
 	if err != nil || !entry.HasAttribute(AccountLockedAttribute) {
 		return err
 	}
-	return b.ModifyWithBindDN(dn, []Modification{{Type: ModDelete, Attribute: AccountLockedAttribute}}, bindDN)
+	return b.ModifyWithBindDN(dn, []Modification{{Type: ModReplace, Attribute: AccountLockedAttribute}}, bindDN)
 }
 
 // GetLockedAccountCount returns the number of names that failed logins have

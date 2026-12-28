@@ -539,17 +539,13 @@ func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	changes := []backend.Modification{
-		{Type: backend.ModDelete, Attribute: "obaDisabled", Values: nil},
-	}
+	// A replace without values allows that the account is not disabled.
+	changes := []backend.Modification{{Type: backend.ModReplace, Attribute: "obaDisabled"}}
 
 	if err := h.session(r).Modify(decodedDN, changes); err != nil {
-		// Ignore "no such attribute" error when enabling
-		if !errors.Is(err, backend.ErrEntryNotFound) {
-			status, code, msg := mapBackendError(err)
-			writeError(w, status, code, msg)
-			return
-		}
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
+		return
 	}
 
 	h.auditLog(r, "user enabled", "dn", decodedDN)

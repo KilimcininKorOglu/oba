@@ -86,11 +86,14 @@ func (b *ObaBackend) protectChanges(changes []Modification, bindDN string) ([]Mo
 }
 
 // deletePassword removes the stored passwords that value names, either as the
-// stored text or as the plain password.
-func deletePassword(entry *Entry, name, value string) {
+// stored text or as the plain password, and tells if there was one.
+func deletePassword(entry *Entry, name, value string) bool {
+	found := false
 	for _, stored := range slices.Clone(entry.GetAttribute(name)) {
 		if stored == value || server.VerifyPassword(value, stored) == nil {
 			entry.DeleteAttributeValue(name, stored)
+			found = true
 		}
 	}
+	return found
 }

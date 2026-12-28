@@ -888,6 +888,11 @@ The `{dn}` parameter must be URL-encoded.
 | `delete`  | Delete values from an attribute (or entire attribute) |
 | `replace` | Replace all values of an attribute                    |
 
+- All changes of a request take effect together, or none of them does.
+- A `delete` of an attribute or value that the entry does not have gives `no_such_attribute`. A `replace` with an empty list removes the attribute and allows that it is missing.
+- A value that the attribute already has gives `value_exists`. For attributes such as `mail`, `cn` and `uid` the case does not count.
+- A change that removes the value of the RDN, such as the `uid` of `uid=john,ou=users,...`, gives `not_allowed_on_rdn`. Use the move endpoint to rename an entry.
+
 #### Change Object Fields
 
 | Field       | Type     | Required | Description                                |
@@ -2273,6 +2278,9 @@ All errors are returned as JSON with consistent structure.
 | `insufficient_access`     | 403         | No ACL rule allows the operation         |
 | `forbidden`               | 403         | Endpoint is only for the administrator   |
 | `below_itself`            | 400         | An entry cannot move below itself        |
+| `no_such_attribute`       | 400         | The entry lacks the attribute or value   |
+| `not_allowed_on_rdn`      | 400         | Only a rename can remove an RDN value    |
+| `value_exists`            | 409         | The attribute already has the value      |
 | `not_found`               | 404         | Entry not found                          |
 | `parent_not_found`        | 404         | Parent of the new entry does not exist   |
 | `entry_exists`            | 409         | Entry already exists                     |

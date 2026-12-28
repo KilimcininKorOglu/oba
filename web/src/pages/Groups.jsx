@@ -141,13 +141,11 @@ export default function Groups() {
       const members = form.members.length > 0 ? form.members : [`cn=admin,${baseDN}`];
 
       if (editGroup) {
-        const modifications = [];
-        if (form.description) {
-          modifications.push({ operation: 'replace', attribute: 'description', values: [form.description] });
-        } else {
-          modifications.push({ operation: 'delete', attribute: 'description' });
-        }
-        modifications.push({ operation: 'replace', attribute: 'member', values: members });
+        const modifications = [
+          // A replace without values removes the attribute and allows that it is missing.
+          { operation: 'replace', attribute: 'description', values: form.description ? [form.description] : [] },
+          { operation: 'replace', attribute: 'member', values: members },
+        ];
 
         await api.modifyEntry(editGroup.dn, modifications);
         showToast('Group updated', 'success');

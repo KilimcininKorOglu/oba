@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"strings"
+	"fmt"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 )
@@ -36,8 +36,8 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 		return err
 	}
 	return b.modifyEntry(name, func(entry *Entry) error {
-		for _, mod := range changes {
-			applyModification(entry, mod)
+		if err := b.applyChanges(entry, changes); err != nil {
+			return err
 		}
 		SetOperationalAttrs(entry, OpModify, bindDN)
 		return b.checkEntry(entry)
@@ -68,36 +68,29 @@ func (b *ObaBackend) checkEntry(entry *Entry) error {
 	return b.validateEntry(entry)
 }
 
-// applyModification applies one modification to entry. A delete or replace
-// without values removes the whole attribute.
-func applyModification(entry *Entry, mod Modification) {
-	name := strings.ToLower(mod.Attribute)
-
-	switch mod.Type {
-	case ModAdd:
-		for _, value := range mod.Values {
-			entry.AddAttributeValue(name, value)
+// applyChanges applies the changes in their order. RFC 4511, 4.6: only the entry
+// after all of them must keep its naming values.
+func (b *ObaBackend) applyChanges(entry *Entry, changes []Modification) error {
+	before := entry.Clone()
+	for _, change := range changes {
+		if err := b.applyModification(entry, change); err != nil {
+			return err
 		}
-	case ModDelete:
-		deleteValues(entry, name, mod.Values)
-	case ModReplace:
-		if len(mod.Values) == 0 {
-			entry.DeleteAttribute(name)
-			return
-		}
-		entry.SetAttribute(name, mod.Values...)
 	}
+	return checkNaming(before, entry)
 }
 
-func deleteValues(entry *Entry, name string, values []string) {
-	if len(values) == 0 {
-		entry.DeleteAttribute(name)
+// applyModification applies one modification to entry. A replace without values
+// removes the attribute and, unlike a delete, allows that it is missing.
+func (b *ObaBackend) applyModification(entry *Entry, mod Modification) error {
+	switch mod.Type {
+	case ModAdd:
+		return b.addValues(entry, mod.Attribute, mod.Values)
+	case ModDelete:
+		return b.deleteValues(entry, mod.Attribute, mod.Values)
+	case ModReplace:
+		entry.DeleteAttribute(mod.Attribute)
+		return b.addValues(entry, mod.Attribute, mod.Values)
 	}
-	for _, value := range values {
-		if isPasswordAttribute(name) {
-			deletePassword(entry, name, value)
-		} else {
-			entry.DeleteAttributeValue(name, value)
-		}
-	}
+	return fmt.Errorf("unknown modification type %d", mod.Type)
 }

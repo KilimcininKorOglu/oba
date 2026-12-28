@@ -210,8 +210,8 @@ export default function Users() {
         modifications.push({ operation: 'replace', attribute: 'givenName', values: [form.givenName] });
         modifications.push({ operation: 'replace', attribute: 'sn', values: [form.sn] });
         modifications.push({ operation: 'replace', attribute: 'cn', values: [fullName] });
-        if (form.mail) modifications.push({ operation: 'replace', attribute: 'mail', values: [form.mail] });
-        else modifications.push({ operation: 'delete', attribute: 'mail' });
+        // A replace without values removes the attribute and allows that it is missing.
+        modifications.push({ operation: 'replace', attribute: 'mail', values: form.mail ? [form.mail] : [] });
         if (form.password) modifications.push({ operation: 'replace', attribute: 'userPassword', values: [form.password] });
 
         await api.modifyEntry(editUser.dn, modifications);

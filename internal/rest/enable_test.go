@@ -1,0 +1,49 @@
+package rest
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
+)
+
+// docs/REST_API.md: enable removes obaDisabled. It works again and again for an
+// account, but an account that does not exist cannot be enabled.
+func TestEnableEntry(t *testing.T) {
+	root := requestsOf(t, newAccessTestServer(t), cookieTestRootDN)
+	for _, tt := range []struct {
+		dn, action string
+		status     int
+	}{
+		{accessTestBob, "enable", http.StatusOK},
+		{accessTestBob, "disable", http.StatusOK},
+		{accessTestBob, "enable", http.StatusOK},
+		{accessTestCarol, "enable", http.StatusNotFound},
+		{accessTestCarol, "disable", http.StatusNotFound},
+	} {
+		status, body := root.send(http.MethodPost, entryPath(tt.dn)+"/"+tt.action, "")
+		testutil.Equal(t, tt.action+" "+tt.dn+" "+body, status, tt.status)
+	}
+	status, _ := root.send(http.MethodGet, entryPath(accessTestCarol), "")
+	testutil.Equal(t, "the missing entry", status, http.StatusNotFound)
+}
+
+func TestModifyErrorsHaveTheirCodes(t *testing.T) {
+	root := requestsOf(t, newAccessTestServer(t), cookieTestRootDN)
+	for _, tt := range []struct {
+		change, code string
+		status       int
+	}{
+		{`{"operation":"delete","attribute":"title"}`, "no_such_attribute", http.StatusBadRequest},
+		{`{"operation":"add","attribute":"cn","values":["bob"]}`, "value_exists", http.StatusConflict},
+		{`{"operation":"delete","attribute":"uid"}`, "not_allowed_on_rdn", http.StatusBadRequest},
+	} {
+		_, before := root.send(http.MethodGet, entryPath(accessTestBob), "")
+		status, body := root.send(http.MethodPatch, entryPath(accessTestBob), `{"changes":[`+tt.change+`]}`)
+		testutil.Equal(t, tt.change+": status", status, tt.status)
+		testutil.Equal(t, body+" names "+tt.code, strings.Contains(body, `"`+tt.code+`"`), true)
+		_, after := root.send(http.MethodGet, entryPath(accessTestBob), "")
+		testutil.Equal(t, "entry", after, before)
+	}
+}
