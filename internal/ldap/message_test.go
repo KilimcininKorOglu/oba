@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // Helper function to create a valid LDAP message with a BindRequest
 func createBindRequestMessage(msgID int) []byte {
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	// Start LDAPMessage SEQUENCE
 	seqPos := encoder.BeginSequence()
@@ -40,7 +40,7 @@ func createBindRequestMessage(msgID int) []byte {
 
 // Helper function to create a valid LDAP message with a SearchRequest
 func createSearchRequestMessage(msgID int) []byte {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// Start LDAPMessage SEQUENCE
 	seqPos := encoder.BeginSequence()
@@ -77,7 +77,7 @@ func createSearchRequestMessage(msgID int) []byte {
 
 // Helper function to create an UnbindRequest message
 func createUnbindRequestMessage(msgID int) []byte {
-	encoder := ber.NewBEREncoder(64)
+	encoder := bertest.NewEncoder(64)
 
 	// Start LDAPMessage SEQUENCE
 	seqPos := encoder.BeginSequence()
@@ -98,7 +98,7 @@ func createUnbindRequestMessage(msgID int) []byte {
 
 // Helper function to create a message with controls
 func createMessageWithControls(msgID int, controls []Control) []byte {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// Start LDAPMessage SEQUENCE
 	seqPos := encoder.BeginSequence()
@@ -265,7 +265,7 @@ func TestParseLDAPMessage_MessageIDValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoder := ber.NewBEREncoder(64)
+			encoder := bertest.NewEncoder(64)
 			seqPos := encoder.BeginSequence()
 			encoder.WriteInteger(tt.msgID)
 			// Write a minimal operation
@@ -526,7 +526,7 @@ func TestRoundTrip_AllOperationTypes(t *testing.T) {
 
 func TestControl_DefaultCriticality(t *testing.T) {
 	// Create a control with only OID (criticality should default to false)
-	encoder := ber.NewBEREncoder(64)
+	encoder := bertest.NewEncoder(64)
 	seqPos := encoder.BeginSequence()
 	encoder.WriteInteger(1)
 

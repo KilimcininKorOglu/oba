@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/ber"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // ============================================================================
@@ -13,7 +13,7 @@ import (
 
 func TestParseBindRequest_SimpleAuth(t *testing.T) {
 	// Create a simple bind request
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	// version = 3
 	encoder.WriteInteger(3)
@@ -47,7 +47,7 @@ func TestParseBindRequest_SimpleAuth(t *testing.T) {
 }
 
 func TestParseBindRequest_AnonymousBind(t *testing.T) {
-	encoder := ber.NewBEREncoder(64)
+	encoder := bertest.NewEncoder(64)
 
 	// version = 3
 	encoder.WriteInteger(3)
@@ -70,12 +70,12 @@ func TestParseBindRequest_AnonymousBind(t *testing.T) {
 
 func TestParseBindRequest_SASLAuth(t *testing.T) {
 	// Create SASL credentials
-	saslEncoder := ber.NewBEREncoder(64)
+	saslEncoder := bertest.NewEncoder(64)
 	saslEncoder.WriteOctetString([]byte("PLAIN"))
 	saslEncoder.WriteOctetString([]byte("\x00user\x00password"))
 	saslData := saslEncoder.Bytes()
 
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	// version = 3
 	encoder.WriteInteger(3)
@@ -109,7 +109,7 @@ func TestParseBindRequest_SASLAuth(t *testing.T) {
 }
 
 func TestParseBindRequest_InvalidVersion(t *testing.T) {
-	encoder := ber.NewBEREncoder(64)
+	encoder := bertest.NewEncoder(64)
 
 	// version = 128 (out of range)
 	encoder.WriteInteger(128)
@@ -161,7 +161,7 @@ func TestBindRequest_Encode(t *testing.T) {
 // ============================================================================
 
 func TestParseSearchRequest_Basic(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// baseObject = "dc=example,dc=com"
 	encoder.WriteOctetString([]byte("dc=example,dc=com"))
@@ -236,7 +236,7 @@ func TestParseSearchRequest_Basic(t *testing.T) {
 }
 
 func TestParseSearchRequest_EqualityFilter(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	encoder.WriteOctetString([]byte("dc=example,dc=com"))
 	encoder.WriteEnumerated(2)
@@ -246,7 +246,7 @@ func TestParseSearchRequest_EqualityFilter(t *testing.T) {
 	encoder.WriteBoolean(false)
 
 	// filter = equality [3] { "uid", "alice" }
-	filterEncoder := ber.NewBEREncoder(64)
+	filterEncoder := bertest.NewEncoder(64)
 	filterEncoder.WriteOctetString([]byte("uid"))
 	filterEncoder.WriteOctetString([]byte("alice"))
 	encoder.WriteTaggedValue(FilterTagEquality, true, filterEncoder.Bytes())
@@ -276,7 +276,7 @@ func TestParseSearchRequest_EqualityFilter(t *testing.T) {
 }
 
 func TestParseSearchRequest_AndFilter(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	encoder.WriteOctetString([]byte("dc=example,dc=com"))
 	encoder.WriteEnumerated(2)
@@ -286,10 +286,10 @@ func TestParseSearchRequest_AndFilter(t *testing.T) {
 	encoder.WriteBoolean(false)
 
 	// filter = AND [0] { equality(uid=alice), present(mail) }
-	andEncoder := ber.NewBEREncoder(128)
+	andEncoder := bertest.NewEncoder(128)
 
 	// equality filter
-	eqEncoder := ber.NewBEREncoder(64)
+	eqEncoder := bertest.NewEncoder(64)
 	eqEncoder.WriteOctetString([]byte("uid"))
 	eqEncoder.WriteOctetString([]byte("alice"))
 	andEncoder.WriteTaggedValue(FilterTagEquality, true, eqEncoder.Bytes())
@@ -328,7 +328,7 @@ func TestParseSearchRequest_AndFilter(t *testing.T) {
 }
 
 func TestParseSearchRequest_SubstringFilter(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	encoder.WriteOctetString([]byte("dc=example,dc=com"))
 	encoder.WriteEnumerated(2)
@@ -338,7 +338,7 @@ func TestParseSearchRequest_SubstringFilter(t *testing.T) {
 	encoder.WriteBoolean(false)
 
 	// filter = substring [4] { type="cn", substrings={ initial="Jo", any="hn", final="Doe" } }
-	subEncoder := ber.NewBEREncoder(128)
+	subEncoder := bertest.NewEncoder(128)
 	subEncoder.WriteOctetString([]byte("cn"))
 
 	// substrings SEQUENCE
@@ -387,7 +387,7 @@ func TestParseSearchRequest_SubstringFilter(t *testing.T) {
 }
 
 func TestParseSearchRequest_InvalidScope(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	encoder.WriteOctetString([]byte("dc=example,dc=com"))
 	encoder.WriteEnumerated(5) // Invalid scope
@@ -412,7 +412,7 @@ func TestParseSearchRequest_InvalidScope(t *testing.T) {
 // ============================================================================
 
 func TestParseAddRequest_Basic(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// entry DN
 	encoder.WriteOctetString([]byte("uid=alice,ou=users,dc=example,dc=com"))
@@ -644,7 +644,7 @@ func TestUnbindRequest_Encode(t *testing.T) {
 // ============================================================================
 
 func TestParseModifyRequest_Basic(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// object DN
 	encoder.WriteOctetString([]byte("uid=alice,ou=users,dc=example,dc=com"))
@@ -889,7 +889,7 @@ func TestParseAbandonRequest_LargeMessageID(t *testing.T) {
 // ============================================================================
 
 func TestParseModifyDNRequest_BasicRename(t *testing.T) {
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	// entry = "uid=alice,ou=users,dc=example,dc=com"
 	encoder.WriteOctetString([]byte("uid=alice,ou=users,dc=example,dc=com"))
@@ -923,7 +923,7 @@ func TestParseModifyDNRequest_BasicRename(t *testing.T) {
 }
 
 func TestParseModifyDNRequest_WithNewSuperior(t *testing.T) {
-	encoder := ber.NewBEREncoder(256)
+	encoder := bertest.NewEncoder(256)
 
 	// entry = "uid=alice,ou=users,dc=example,dc=com"
 	encoder.WriteOctetString([]byte("uid=alice,ou=users,dc=example,dc=com"))
@@ -959,7 +959,7 @@ func TestParseModifyDNRequest_WithNewSuperior(t *testing.T) {
 }
 
 func TestParseModifyDNRequest_DeleteOldRDNFalse(t *testing.T) {
-	encoder := ber.NewBEREncoder(128)
+	encoder := bertest.NewEncoder(128)
 
 	// entry = "cn=admin,dc=example,dc=com"
 	encoder.WriteOctetString([]byte("cn=admin,dc=example,dc=com"))

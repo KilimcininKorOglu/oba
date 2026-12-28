@@ -1,39 +1,29 @@
 package filter
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // testSetup creates a temporary directory and page manager for testing.
 func testSetup(t *testing.T) (*storage.PageManager, string, func()) {
 	t.Helper()
 
-	tmpDir, err := os.MkdirTemp("", "optimizer_test")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-
+	tmpDir := t.TempDir()
 	dataFile := filepath.Join(tmpDir, "test.oba")
 	opts := storage.DefaultOptions()
 	opts.CreateIfNew = true
 
 	pm, err := storage.OpenPageManager(dataFile, opts)
 	if err != nil {
-		os.RemoveAll(tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
-	cleanup := func() {
-		pm.Close()
-		os.RemoveAll(tmpDir)
-	}
-
-	return pm, tmpDir, cleanup
+	return pm, tmpDir, func() { testutil.Close(t, pm) }
 }
 
 // TestNewOptimizer tests the Optimizer constructor.
@@ -45,7 +35,7 @@ func TestNewOptimizer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	opt := NewOptimizer(im)
 	if opt == nil {
@@ -82,7 +72,7 @@ func TestOptimizeNilFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	opt := NewOptimizer(im)
 	plan := opt.Optimize(nil)
@@ -101,7 +91,7 @@ func TestOptimizeEqualityWithIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// "uid" is a default indexed attribute
 	filter := NewEqualityFilter("uid", []byte("alice"))
@@ -142,7 +132,7 @@ func TestOptimizeEqualityWithoutIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// "description" is not indexed by default
 	filter := NewEqualityFilter("description", []byte("test"))
@@ -167,7 +157,7 @@ func TestOptimizePresenceWithIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create a presence index
 	err = im.CreateIndex("email", index.IndexPresence)
@@ -201,7 +191,7 @@ func TestOptimizePresenceWithoutIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewPresentFilter("nonexistent")
 	opt := NewOptimizer(im)
@@ -221,7 +211,7 @@ func TestOptimizeSubstringWithIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create a substring index
 	err = im.CreateIndex("description", index.IndexSubstring)
@@ -266,7 +256,7 @@ func TestOptimizeSubstringShortPattern(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	err = im.CreateIndex("description", index.IndexSubstring)
 	if err != nil {
@@ -298,7 +288,7 @@ func TestOptimizeAndSelectsBestIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create AND filter: (&(uid=alice)(description=test))
 	// uid is indexed, description is not
@@ -333,7 +323,7 @@ func TestOptimizeAndMultipleIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Both uid and cn are indexed by default
 	filter := NewAndFilter(
@@ -363,7 +353,7 @@ func TestOptimizeAndNoIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewAndFilter(
 		NewEqualityFilter("description", []byte("test")),
@@ -387,7 +377,7 @@ func TestOptimizeAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewAndFilter()
 	opt := NewOptimizer(im)
@@ -407,7 +397,7 @@ func TestOptimizeOrAllIndexed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Both uid and cn are indexed
 	filter := NewOrFilter(
@@ -434,7 +424,7 @@ func TestOptimizeOrPartiallyIndexed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewOrFilter(
 		NewEqualityFilter("uid", []byte("alice")),
@@ -458,7 +448,7 @@ func TestOptimizeNot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewNotFilter(NewEqualityFilter("uid", []byte("alice")))
 	opt := NewOptimizer(im)
@@ -479,7 +469,7 @@ func TestOptimizeRangeWithIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// uid is indexed
 	filter := NewGreaterOrEqualFilter("uid", []byte("alice"))
@@ -505,7 +495,7 @@ func TestOptimizeRangeWithoutIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	filter := NewLessOrEqualFilter("description", []byte("test"))
 	opt := NewOptimizer(im)
@@ -525,11 +515,11 @@ func TestCanUseIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create presence and substring indexes
-	im.CreateIndex("email", index.IndexPresence)
-	im.CreateIndex("description", index.IndexSubstring)
+	testutil.NoError(t, im.CreateIndex("email", index.IndexPresence))
+	testutil.NoError(t, im.CreateIndex("description", index.IndexSubstring))
 
 	opt := NewOptimizer(im)
 
@@ -612,7 +602,7 @@ func TestEstimateCost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	opt := NewOptimizer(im)
 
@@ -754,7 +744,7 @@ func TestOptimizeCaseInsensitiveAttribute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	opt := NewOptimizer(im)
 
@@ -781,7 +771,7 @@ func TestOptimizeComplexAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Complex AND: (&(uid=alice)(cn=Alice)(objectClass=person)(description=test))
 	filter := NewAndFilter(
@@ -823,7 +813,7 @@ func TestOptimizeSubstringWithAnyComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	err = im.CreateIndex("description", index.IndexSubstring)
 	if err != nil {
@@ -860,7 +850,7 @@ func TestOptimizeSubstringWithFinalComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	err = im.CreateIndex("description", index.IndexSubstring)
 	if err != nil {

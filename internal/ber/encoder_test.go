@@ -3,6 +3,8 @@ package ber
 import (
 	"bytes"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNewBEREncoder(t *testing.T) {
@@ -26,7 +28,7 @@ func TestNewBEREncoder(t *testing.T) {
 
 func TestBEREncoder_Reset(t *testing.T) {
 	enc := NewBEREncoder(64)
-	enc.WriteNull()
+	testutil.NoError(t, enc.WriteNull())
 	if enc.Len() == 0 {
 		t.Fatal("expected non-zero length after write")
 	}
@@ -659,10 +661,10 @@ func TestBEREncoder_MultipleWrites(t *testing.T) {
 	enc := NewBEREncoder(64)
 
 	// Write multiple values
-	enc.WriteBoolean(true)
-	enc.WriteInteger(42)
-	enc.WriteOctetString([]byte("test"))
-	enc.WriteNull()
+	testutil.NoError(t, enc.WriteBoolean(true))
+	testutil.NoError(t, enc.WriteInteger(42))
+	testutil.NoError(t, enc.WriteOctetString([]byte("test")))
+	testutil.NoError(t, enc.WriteNull())
 
 	expected := []byte{
 		0x01, 0x01, 0xFF, // Boolean true
@@ -1009,7 +1011,7 @@ func BenchmarkBEREncoder_WriteInteger(b *testing.B) {
 	enc := NewBEREncoder(64)
 	for i := 0; i < b.N; i++ {
 		enc.Reset()
-		enc.WriteInteger(int64(i))
+		testutil.NoError(b, enc.WriteInteger(int64(i)))
 	}
 }
 
@@ -1018,7 +1020,7 @@ func BenchmarkBEREncoder_WriteOctetString(b *testing.B) {
 	data := []byte("This is a test string for benchmarking")
 	for i := 0; i < b.N; i++ {
 		enc.Reset()
-		enc.WriteOctetString(data)
+		testutil.NoError(b, enc.WriteOctetString(data))
 	}
 }
 
@@ -1026,7 +1028,7 @@ func BenchmarkBEREncoder_WriteBoolean(b *testing.B) {
 	enc := NewBEREncoder(64)
 	for i := 0; i < b.N; i++ {
 		enc.Reset()
-		enc.WriteBoolean(i%2 == 0)
+		testutil.NoError(b, enc.WriteBoolean(i%2 == 0))
 	}
 }
 
@@ -1034,7 +1036,7 @@ func BenchmarkBEREncoder_WriteTag(b *testing.B) {
 	enc := NewBEREncoder(64)
 	for i := 0; i < b.N; i++ {
 		enc.Reset()
-		enc.WriteTag(ClassUniversal, TypePrimitive, i%31)
+		testutil.NoError(b, enc.WriteTag(ClassUniversal, TypePrimitive, i%31))
 	}
 }
 
@@ -1042,6 +1044,6 @@ func BenchmarkBEREncoder_WriteLength(b *testing.B) {
 	enc := NewBEREncoder(64)
 	for i := 0; i < b.N; i++ {
 		enc.Reset()
-		enc.WriteLength(i % 1000)
+		testutil.NoError(b, enc.WriteLength(i%1000))
 	}
 }

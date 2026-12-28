@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNewBERDecoder(t *testing.T) {
@@ -26,7 +28,7 @@ func TestBERDecoder_Reset(t *testing.T) {
 	dec := NewBERDecoder(data)
 
 	// Read something to advance offset
-	dec.ReadBoolean()
+	testutil.Must(dec.ReadBoolean())(t)
 	if dec.Offset() == 0 {
 		t.Fatal("expected non-zero offset after read")
 	}
@@ -1229,11 +1231,11 @@ func TestRoundTrip_TaggedValue(t *testing.T) {
 func TestRoundTrip_MultipleValues(t *testing.T) {
 	// Encode multiple values
 	enc := NewBEREncoder(128)
-	enc.WriteBoolean(true)
-	enc.WriteInteger(42)
-	enc.WriteOctetString([]byte("test"))
-	enc.WriteNull()
-	enc.WriteEnumerated(7)
+	testutil.NoError(t, enc.WriteBoolean(true))
+	testutil.NoError(t, enc.WriteInteger(42))
+	testutil.NoError(t, enc.WriteOctetString([]byte("test")))
+	testutil.NoError(t, enc.WriteNull())
+	testutil.NoError(t, enc.WriteEnumerated(7))
 
 	// Decode them back
 	dec := NewBERDecoder(enc.Bytes())
@@ -1330,7 +1332,7 @@ func TestTagMismatchError(t *testing.T) {
 
 func BenchmarkBERDecoder_ReadInteger(b *testing.B) {
 	enc := NewBEREncoder(64)
-	enc.WriteInteger(12345678)
+	testutil.NoError(b, enc.WriteInteger(12345678))
 	data := enc.Bytes()
 
 	dec := NewBERDecoder(data)
@@ -1338,13 +1340,15 @@ func BenchmarkBERDecoder_ReadInteger(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		dec.Reset()
-		dec.ReadInteger()
+		if _, err := dec.ReadInteger(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
 func BenchmarkBERDecoder_ReadOctetString(b *testing.B) {
 	enc := NewBEREncoder(256)
-	enc.WriteOctetString([]byte("This is a test string for benchmarking"))
+	testutil.NoError(b, enc.WriteOctetString([]byte("This is a test string for benchmarking")))
 	data := enc.Bytes()
 
 	dec := NewBERDecoder(data)
@@ -1352,13 +1356,15 @@ func BenchmarkBERDecoder_ReadOctetString(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		dec.Reset()
-		dec.ReadOctetString()
+		if _, err := dec.ReadOctetString(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
 func BenchmarkBERDecoder_ReadBoolean(b *testing.B) {
 	enc := NewBEREncoder(64)
-	enc.WriteBoolean(true)
+	testutil.NoError(b, enc.WriteBoolean(true))
 	data := enc.Bytes()
 
 	dec := NewBERDecoder(data)
@@ -1366,7 +1372,9 @@ func BenchmarkBERDecoder_ReadBoolean(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		dec.Reset()
-		dec.ReadBoolean()
+		if _, err := dec.ReadBoolean(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -1377,7 +1385,9 @@ func BenchmarkBERDecoder_ReadTag(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		dec.Reset()
-		dec.ReadTag()
+		if _, _, _, err := dec.ReadTag(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -1388,6 +1398,8 @@ func BenchmarkBERDecoder_ReadLength(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		dec.Reset()
-		dec.ReadLength()
+		if _, err := dec.ReadLength(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
