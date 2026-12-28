@@ -19,41 +19,18 @@ func matchEqualityExact(a, b []byte) bool {
 // matchSubstring checks if a value matches a substring filter pattern.
 // The pattern consists of optional initial, any (middle), and final components.
 func matchSubstring(value []byte, initial []byte, any [][]byte, final []byte) bool {
-	// Convert to lowercase for case-insensitive matching
-	valueLower := bytes.ToLower(value)
-	pos := 0
-
-	// Check initial substring
-	if len(initial) > 0 {
-		initialLower := bytes.ToLower(initial)
-		if !bytes.HasPrefix(valueLower, initialLower) {
-			return false
-		}
-		pos = len(initial)
+	// The lowercase form of a letter can have another length, so only the
+	// lowercase texts are measured.
+	rest, found := bytes.CutPrefix(bytes.ToLower(value), bytes.ToLower(initial))
+	if !found {
+		return false
 	}
-
-	// Check middle substrings (any)
 	for _, substr := range any {
-		if len(substr) == 0 {
-			continue
-		}
-		substrLower := bytes.ToLower(substr)
-		idx := bytes.Index(valueLower[pos:], substrLower)
-		if idx < 0 {
-			return false
-		}
-		pos += idx + len(substr)
-	}
-
-	// Check final substring
-	if len(final) > 0 {
-		finalLower := bytes.ToLower(final)
-		if !bytes.HasSuffix(valueLower[pos:], finalLower) {
+		if _, rest, found = bytes.Cut(rest, bytes.ToLower(substr)); !found {
 			return false
 		}
 	}
-
-	return true
+	return bytes.HasSuffix(rest, bytes.ToLower(final))
 }
 
 // matchGreaterOrEqual performs case-insensitive greater-or-equal comparison.
