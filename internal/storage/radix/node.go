@@ -4,6 +4,7 @@ package radix
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
@@ -285,20 +286,18 @@ func (n *Node) GetChildren() []*Node {
 	return children
 }
 
-// GetChildKeys returns all child keys as a slice.
+// GetChildKeys returns all child keys in sorted order, so that every search
+// returns the entries in the same order. The pages of a REST search depend on it.
 func (n *Node) GetChildKeys() []string {
 	// Use ChildrenByKey if available
 	if len(n.ChildrenByKey) > 0 {
-		keys := make([]string, 0, len(n.ChildrenByKey))
-		for key := range n.ChildrenByKey {
-			keys = append(keys, key)
-		}
-		return keys
+		return slices.Sorted(maps.Keys(n.ChildrenByKey))
 	}
 	keys := make([]string, 0, len(n.Children))
 	for _, child := range n.Children {
 		keys = append(keys, child.Key)
 	}
+	slices.Sort(keys)
 	return keys
 }
 

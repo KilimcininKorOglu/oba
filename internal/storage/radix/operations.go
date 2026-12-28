@@ -353,20 +353,9 @@ func (t *RadixTree) iterateNode(node *Node, pathComponents []string, iterator En
 		}
 	}
 
-	// Visit children - use ChildrenByKey if available
-	if len(node.ChildrenByKey) > 0 {
-		for _, child := range node.ChildrenByKey {
-			childPath := append(pathComponents, child.Key)
-			if !t.iterateNode(child, childPath, iterator) {
-				return false
-			}
-		}
-	} else {
-		for _, child := range node.Children {
-			childPath := append(pathComponents, child.Key)
-			if !t.iterateNode(child, childPath, iterator) {
-				return false
-			}
+	for _, key := range node.GetChildKeys() {
+		if !t.iterateNode(node.GetChild(key), append(pathComponents, key), iterator) {
+			return false
 		}
 	}
 
