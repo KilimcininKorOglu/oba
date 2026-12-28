@@ -39,11 +39,14 @@ var refusalTexts = [endOfRefusals]string{
 }
 
 func (r Refusal) Error() string {
-	if r >= endOfRefusals {
+	if !r.Known() {
 		return fmt.Sprintf("refusal %d", byte(r))
 	}
 	return refusalTexts[r]
 }
+
+// Known tells if this version knows the refusal.
+func (r Refusal) Known() bool { return r < endOfRefusals }
 
 // Err returns nil for an accepted command and the refusal for all others.
 func (r Refusal) Err() error {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -43,6 +44,33 @@ func Open(db *engine.ObaDB, listener Listener, config consensus.Config) (*Store,
 	}
 	return &Store{Machine: machine, node: node, locks: newLocks()}, nil
 }
+
+// Status is the state of a server in its cluster.
+type Status = consensus.NodeStatus
+
+// Status returns the present state. A server whose node stopped knows no leader.
+func (s *Store) Status() Status {
+	status := s.node.Status()
+	select {
+	case <-s.node.Done():
+		status.Role, status.Leader, status.Ready = consensus.Follower, 0, false
+	default:
+	}
+	return status
+}
+
+// SoleServer returns the ID of this server while it is the only member, and 0 in
+// a cluster.
+func (s *Store) SoleServer() uint64 {
+	status := s.node.Status()
+	if len(status.Members) == 1 && status.Members[0].ID == status.ID {
+		return status.ID
+	}
+	return 0
+}
+
+// Data returns the database for reading.
+func (s *Store) Data() storage.Reader { return s.db }
 
 // Close stops the node. The caller closes the database after it.
 func (s *Store) Close() error { return s.node.Stop() }

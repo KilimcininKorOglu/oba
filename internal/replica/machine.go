@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
@@ -68,6 +69,19 @@ func (m *Machine) Login(dn string) ([]byte, error) {
 	}
 	state, _, err := m.db.Value(nil, loginPrefix+canonical)
 	return state, err
+}
+
+// Logins returns what SetLogin stored, by the DN of the entry.
+func (m *Machine) Logins() (map[string][]byte, error) {
+	stored, err := m.db.Values(loginPrefix)
+	if err != nil {
+		return nil, err
+	}
+	logins := make(map[string][]byte, len(stored))
+	for name, state := range stored {
+		logins[strings.TrimPrefix(name, loginPrefix)] = state
+	}
+	return logins, nil
 }
 
 // State implements consensus.StateMachine.
