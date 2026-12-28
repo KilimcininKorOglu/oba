@@ -249,8 +249,7 @@ func (n *Node) runFollower() {
 		case <-n.stopCh:
 			return
 		case <-n.electionTimer.C:
-			n.state.BecomeCandidate()
-			n.state.SetVotedFor(n.id)
+			n.startElection()
 			return
 		}
 	}
@@ -287,7 +286,7 @@ func (n *Node) runCandidate() {
 			}
 
 			if reply.Term > term {
-				n.state.BecomeFollower(reply.Term)
+				n.stepDown(reply.Term)
 				voteCh <- false
 				return
 			}
@@ -306,8 +305,7 @@ func (n *Node) runCandidate() {
 			return
 		case <-n.electionTimer.C:
 			// Election timeout - restart election with new term
-			n.state.BecomeCandidate()
-			n.state.SetVotedFor(n.id)
+			n.startElection()
 			return
 		case granted := <-voteCh:
 			if n.State() != StateCandidate {
@@ -324,8 +322,35 @@ func (n *Node) runCandidate() {
 	}
 
 	// Didn't get enough votes, restart election with new term
-	n.state.BecomeCandidate()
-	n.state.SetVotedFor(n.id)
+	n.startElection()
+}
+
+// startElection moves the node to candidate state in a new term. When the term
+// cannot be persisted, the node stays a follower and retries after the next
+// election timeout.
+func (n *Node) startElection() {
+	if _, err := n.state.BecomeCandidate(n.id); err != nil {
+		n.logger.Error("election not started", "error", err)
+		n.resetElectionTimer()
+	}
+}
+
+// stepDown moves the node to follower state for term and reports whether the
+// node could adopt the term.
+func (n *Node) stepDown(term uint64) bool {
+	if err := n.state.BecomeFollower(term); err != nil {
+		n.logger.Error("newer term not adopted", "term", term, "error", err)
+		return false
+	}
+	return true
+}
+
+// persistLastApplied saves the last applied index. A failure only makes the
+// next start apply more entries again, so the node logs it and continues.
+func (n *Node) persistLastApplied() {
+	if err := n.state.PersistLastApplied(); err != nil {
+		n.logger.Error("last applied index not saved", "error", err)
+	}
 }
 
 func (n *Node) runLeader() {
@@ -440,26 +465,37 @@ func (n *Node) handleRequestVote(data []byte) []byte {
 
 	// Update term if needed
 	if args.Term > n.Term() {
-		n.state.BecomeFollower(args.Term)
+		if !n.stepDown(args.Term) {
+			return reply.Serialize()
+		}
 		reply.Term = args.Term
 	}
 
 	// Check if we can vote for this candidate
-	votedFor := n.state.VotedFor()
-	if votedFor == 0 || votedFor == args.CandidateID {
-		// Check if candidate's log is at least as up-to-date as ours
-		lastLogIndex := n.state.Log().LastIndex()
-		lastLogTerm := n.state.Log().LastTerm()
-
-		if args.LastLogTerm > lastLogTerm ||
-			(args.LastLogTerm == lastLogTerm && args.LastLogIndex >= lastLogIndex) {
-			n.state.SetVotedFor(args.CandidateID)
-			reply.VoteGranted = true
-			n.resetElectionTimer()
-		}
+	if n.grantVote(args) {
+		reply.VoteGranted = true
+		n.resetElectionTimer()
 	}
 
 	return reply.Serialize()
+}
+
+// grantVote votes for the candidate when its log is at least as up-to-date as
+// the node's log and reports whether the vote was recorded. Candidate ID 0
+// means "no vote" on disk, so it never gets one.
+func (n *Node) grantVote(args *RequestVoteArgs) bool {
+	lastLogIndex := n.state.Log().LastIndex()
+	lastLogTerm := n.state.Log().LastTerm()
+	if args.CandidateID == 0 || args.LastLogTerm < lastLogTerm ||
+		(args.LastLogTerm == lastLogTerm && args.LastLogIndex < lastLogIndex) {
+		return false
+	}
+
+	granted, err := n.state.SetVotedFor(args.Term, args.CandidateID)
+	if err != nil {
+		n.logger.Error("vote not granted", "candidate", args.CandidateID, "term", args.Term, "error", err)
+	}
+	return granted
 }
 
 func (n *Node) handleAppendEntries(data []byte) []byte {
@@ -477,11 +513,13 @@ func (n *Node) handleAppendEntries(data []byte) []byte {
 
 	// Update term if needed
 	if args.Term > n.Term() {
-		n.state.BecomeFollower(args.Term)
+		if !n.stepDown(args.Term) {
+			return reply.Serialize()
+		}
 		reply.Term = args.Term
 	} else if n.State() == StateCandidate {
 		// Valid leader exists, step down
-		n.state.BecomeFollower(args.Term)
+		n.stepDown(args.Term)
 	}
 
 	// Reset election timer (valid leader)
@@ -554,7 +592,9 @@ func (n *Node) handleInstallSnapshot(data []byte) []byte {
 
 	// Update term if needed
 	if args.Term > n.Term() {
-		n.state.BecomeFollower(args.Term)
+		if !n.stepDown(args.Term) {
+			return reply.Serialize()
+		}
 		reply.Term = args.Term
 	}
 
@@ -575,6 +615,7 @@ func (n *Node) handleInstallSnapshot(data []byte) []byte {
 	n.state.SetCommitIndex(args.LastIncludedIndex)
 	n.notifyApply()
 	n.state.SetLastApplied(args.LastIncludedIndex)
+	n.persistLastApplied()
 
 	// Truncate log entries that are included in the snapshot
 	n.state.Log().TruncateBefore(args.LastIncludedIndex + 1)
@@ -643,7 +684,7 @@ func (n *Node) replicateTo(peerID uint64) {
 	}
 
 	if reply.Term > n.Term() {
-		n.state.BecomeFollower(reply.Term)
+		n.stepDown(reply.Term)
 		return
 	}
 
@@ -742,7 +783,7 @@ func (n *Node) sendSnapshotTo(peerID uint64) {
 	}
 
 	if reply.Term > n.Term() {
-		n.state.BecomeFollower(reply.Term)
+		n.stepDown(reply.Term)
 		return
 	}
 
@@ -849,7 +890,8 @@ func (n *Node) applyLoop() {
 		commitIndex := n.state.CommitIndex()
 		lastApplied := n.state.LastApplied()
 
-		if lastApplied < commitIndex {
+		pending := lastApplied < commitIndex
+		if pending {
 			n.logger.Info("applyLoop: replaying", "commitIndex", commitIndex, "lastApplied", lastApplied)
 		}
 
@@ -898,9 +940,14 @@ func (n *Node) applyLoop() {
 					n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", lastApplied)
 				}
 				n.notifyProposalApplied(lastApplied, applyErr)
+				n.persistLastApplied()
 				go n.Stop()
 				return
 			}
+		}
+
+		if pending {
+			n.persistLastApplied()
 		}
 
 		select {

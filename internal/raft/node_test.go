@@ -368,7 +368,9 @@ func TestHandleRequestVoteLowerTerm(t *testing.T) {
 	sm := NewMockStateMachine()
 
 	node, _ := NewNode(cfg, sm, transport)
-	node.state.SetCurrentTerm(10)
+	if err := node.state.SetCurrentTerm(10); err != nil {
+		t.Fatalf("SetCurrentTerm: %v", err)
+	}
 
 	// Request vote with lower term
 	args := &RequestVoteArgs{

@@ -97,9 +97,15 @@ func TestNodeStateTransitions(t *testing.T) {
 	state := NewNodeState()
 
 	// Follower -> Candidate
-	term := state.BecomeCandidate()
+	term, err := state.BecomeCandidate(1)
+	if err != nil {
+		t.Fatalf("BecomeCandidate: %v", err)
+	}
 	if term != 1 {
 		t.Errorf("Term after BecomeCandidate should be 1, got %d", term)
+	}
+	if state.VotedFor() != 1 {
+		t.Errorf("candidate should vote for itself, voted for %d", state.VotedFor())
 	}
 	if !state.IsCandidate() {
 		t.Error("Should be candidate")
@@ -118,7 +124,9 @@ func TestNodeStateTransitions(t *testing.T) {
 	}
 
 	// Leader -> Follower (higher term discovered)
-	state.BecomeFollower(5)
+	if err := state.BecomeFollower(5); err != nil {
+		t.Fatalf("BecomeFollower: %v", err)
+	}
 	if !state.IsFollower() {
 		t.Error("Should be follower")
 	}
@@ -161,8 +169,12 @@ func TestNodeStateLeaderInit(t *testing.T) {
 func TestNodeStateVoting(t *testing.T) {
 	state := NewNodeState()
 
-	state.SetCurrentTerm(5)
-	state.SetVotedFor(2)
+	if err := state.SetCurrentTerm(5); err != nil {
+		t.Fatalf("SetCurrentTerm: %v", err)
+	}
+	if granted, err := state.SetVotedFor(5, 2); err != nil || !granted {
+		t.Fatalf("SetVotedFor = %v, %v; want granted", granted, err)
+	}
 
 	if state.CurrentTerm() != 5 {
 		t.Errorf("CurrentTerm should be 5")
@@ -172,7 +184,9 @@ func TestNodeStateVoting(t *testing.T) {
 	}
 
 	// Becoming follower with higher term resets votedFor
-	state.BecomeFollower(6)
+	if err := state.BecomeFollower(6); err != nil {
+		t.Fatalf("BecomeFollower: %v", err)
+	}
 	if state.VotedFor() != 0 {
 		t.Error("VotedFor should be reset after term change")
 	}

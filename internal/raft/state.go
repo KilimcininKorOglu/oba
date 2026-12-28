@@ -2,10 +2,14 @@ package raft
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Node states.
@@ -153,18 +157,15 @@ func (s *NodeState) loadPersistedState() error {
 	}
 
 	// Load term and votedFor
-	path := filepath.Join(s.dataDir, "term.dat")
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) >= 16 {
-		s.currentTerm = binary.LittleEndian.Uint64(data[0:8])
-		s.votedFor = binary.LittleEndian.Uint64(data[8:16])
+	if err := s.loadTermAndVote(); err != nil {
+		return err
 	}
 
 	s.commitIndex = s.log.LastIndex()
 
 	// Load last applied index from disk if available.
 	// If missing, resume from commitIndex to avoid expensive full replays.
-	path = filepath.Join(s.dataDir, "last_applied.dat")
+	path := filepath.Join(s.dataDir, "last_applied.dat")
 	lastAppliedData, err := os.ReadFile(path)
 	if err == nil && len(lastAppliedData) >= 8 {
 		s.lastApplied = binary.LittleEndian.Uint64(lastAppliedData)
@@ -175,6 +176,25 @@ func (s *NodeState) loadPersistedState() error {
 		s.lastApplied = s.commitIndex
 	}
 
+	return nil
+}
+
+// loadTermAndVote reads the persisted term and vote. It fails on an unreadable
+// or truncated file, because a node that forgot its vote could vote twice.
+func (s *NodeState) loadTermAndVote() error {
+	path := filepath.Join(s.dataDir, "term.dat")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read raft term: %w", err)
+	}
+	if len(data) < 16 {
+		return fmt.Errorf("raft term file %s is truncated: %d bytes", path, len(data))
+	}
+	s.currentTerm = binary.LittleEndian.Uint64(data[0:8])
+	s.votedFor = binary.LittleEndian.Uint64(data[8:16])
 	return nil
 }
 
@@ -216,12 +236,12 @@ func (s *NodeState) CurrentTerm() uint64 {
 	return s.currentTerm
 }
 
-// SetCurrentTerm sets the current term and persists it to disk.
-func (s *NodeState) SetCurrentTerm(term uint64) {
+// SetCurrentTerm persists the current term and then sets it. On an error the
+// term stays unchanged.
+func (s *NodeState) SetCurrentTerm(term uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.currentTerm = term
-	s.persistTermAndVote()
+	return s.storeTermAndVote(term, s.votedFor)
 }
 
 // VotedFor returns the candidate ID this node voted for in current term.
@@ -231,24 +251,39 @@ func (s *NodeState) VotedFor() uint64 {
 	return s.votedFor
 }
 
-// SetVotedFor sets the voted for candidate and persists it to disk.
-func (s *NodeState) SetVotedFor(candidateID uint64) {
+// SetVotedFor records the vote for candidateID in term and reports whether the
+// vote stands. It refuses when the node has moved to another term or already
+// voted for another candidate. The vote is on disk before it is reported, so a
+// restarted node cannot vote twice in one term.
+func (s *NodeState) SetVotedFor(term, candidateID uint64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.votedFor = candidateID
-	s.persistTermAndVote()
+	if s.currentTerm != term || (s.votedFor != 0 && s.votedFor != candidateID) {
+		return false, nil
+	}
+	if s.votedFor == candidateID {
+		return true, nil
+	}
+	if err := s.storeTermAndVote(term, candidateID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-// persistTermAndVote saves term and votedFor to disk.
-func (s *NodeState) persistTermAndVote() {
-	if s.dataDir == "" {
-		return
+// storeTermAndVote writes term and votedFor to disk and then sets them. On an
+// error both stay unchanged. The caller holds s.mu.
+func (s *NodeState) storeTermAndVote(term, votedFor uint64) error {
+	if s.dataDir != "" {
+		data := make([]byte, 16)
+		binary.LittleEndian.PutUint64(data[0:8], term)
+		binary.LittleEndian.PutUint64(data[8:16], votedFor)
+		if err := fsutil.WriteFile(filepath.Join(s.dataDir, "term.dat"), data); err != nil {
+			return fmt.Errorf("persist raft term: %w", err)
+		}
 	}
-	path := filepath.Join(s.dataDir, "term.dat")
-	data := make([]byte, 16)
-	binary.LittleEndian.PutUint64(data[0:8], s.currentTerm)
-	binary.LittleEndian.PutUint64(data[8:16], s.votedFor)
-	os.WriteFile(path, data, 0644)
+	s.currentTerm = term
+	s.votedFor = votedFor
+	return nil
 }
 
 // State returns the current node state.
@@ -301,29 +336,28 @@ func (s *NodeState) LastApplied() uint64 {
 	return s.lastApplied
 }
 
-// SetLastApplied sets and persists the last applied index.
+// SetLastApplied sets the last applied index in memory. PersistLastApplied
+// writes it to disk.
 func (s *NodeState) SetLastApplied(index uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastApplied = index
-	s.persistLastApplied()
 }
 
-// persistLastApplied saves lastApplied to disk atomically.
-func (s *NodeState) persistLastApplied() {
+// PersistLastApplied saves the last applied index to disk atomically. The write
+// is synced, so call it once per batch of applied entries, not per entry.
+func (s *NodeState) PersistLastApplied() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.dataDir == "" {
-		return
+		return nil
 	}
-	path := filepath.Join(s.dataDir, "last_applied.dat")
-	tmpPath := path + ".tmp"
-
 	data := make([]byte, 8)
 	binary.LittleEndian.PutUint64(data, s.lastApplied)
-
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return
+	if err := fsutil.WriteFile(filepath.Join(s.dataDir, "last_applied.dat"), data); err != nil {
+		return fmt.Errorf("persist raft last applied index: %w", err)
 	}
-	_ = os.Rename(tmpPath, path)
+	return nil
 }
 
 // LeaderID returns the current leader's ID.
@@ -403,25 +437,37 @@ func (s *NodeState) InitLeaderState(peers []*Peer) {
 	}
 }
 
-// BecomeFollower transitions to follower state.
-func (s *NodeState) BecomeFollower(term uint64) {
+// BecomeFollower steps down to follower state for term. A newer term is
+// persisted and clears the vote; the vote of the current term is kept. A stale
+// term is ignored. On an error the node steps down but keeps its old term.
+func (s *NodeState) BecomeFollower(term uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if term < s.currentTerm {
+		return nil
+	}
 	s.state = StateFollower
-	s.currentTerm = term
-	s.votedFor = 0
+	if term == s.currentTerm {
+		return nil
+	}
+	return s.storeTermAndVote(term, 0)
 }
 
-// BecomeCandidate transitions to candidate state.
-func (s *NodeState) BecomeCandidate() uint64 {
+// BecomeCandidate starts an election: it persists the next term with a vote
+// for nodeID and then transitions to candidate state. On an error the node is
+// a follower in its old term.
+func (s *NodeState) BecomeCandidate(nodeID uint64) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.storeTermAndVote(s.currentTerm+1, nodeID); err != nil {
+		s.state = StateFollower
+		return s.currentTerm, err
+	}
 	s.state = StateCandidate
-	s.currentTerm++
 	s.leaderID = 0
-	return s.currentTerm
+	return s.currentTerm, nil
 }
 
 // BecomeLeader transitions to leader state.
