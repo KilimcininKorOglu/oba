@@ -4,10 +4,13 @@ package benchmarks
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,35 +126,10 @@ func ParseBenchmarkOutput(r io.Reader) ([]BenchmarkResult, error) {
 			continue
 		}
 
-		result := BenchmarkResult{
-			Name:    matches[1],
-			Package: currentPkg,
+		result, err := newBenchmarkResult(currentPkg, matches)
+		if err != nil {
+			return nil, fmt.Errorf("invalid benchmark line %q: %w", line, err)
 		}
-
-		// Parse iterations
-		if iterations, err := strconv.Atoi(matches[2]); err == nil {
-			result.Iterations = iterations
-		}
-
-		// Parse ns/op
-		if nsPerOp, err := strconv.ParseFloat(matches[3], 64); err == nil {
-			result.NsPerOp = nsPerOp
-		}
-
-		// Parse B/op (optional)
-		if len(matches) > 4 && matches[4] != "" {
-			if bytesPerOp, err := strconv.ParseInt(matches[4], 10, 64); err == nil {
-				result.BytesPerOp = bytesPerOp
-			}
-		}
-
-		// Parse allocs/op (optional)
-		if len(matches) > 5 && matches[5] != "" {
-			if allocsPerOp, err := strconv.ParseInt(matches[5], 10, 64); err == nil {
-				result.AllocsPerOp = allocsPerOp
-			}
-		}
-
 		results = append(results, result)
 	}
 
@@ -160,6 +138,22 @@ func ParseBenchmarkOutput(r io.Reader) ([]BenchmarkResult, error) {
 	}
 
 	return results, nil
+}
+
+// newBenchmarkResult converts the fields of a benchmark line: the name, the
+// iterations, ns/op and the optional B/op and allocs/op.
+func newBenchmarkResult(pkg string, fields []string) (BenchmarkResult, error) {
+	result := BenchmarkResult{Name: fields[1], Package: pkg}
+	var errs [4]error
+	result.Iterations, errs[0] = strconv.Atoi(fields[2])
+	result.NsPerOp, errs[1] = strconv.ParseFloat(fields[3], 64)
+	if fields[4] != "" {
+		result.BytesPerOp, errs[2] = strconv.ParseInt(fields[4], 10, 64)
+	}
+	if fields[5] != "" {
+		result.AllocsPerOp, errs[3] = strconv.ParseInt(fields[5], 10, 64)
+	}
+	return result, errors.Join(errs[:]...)
 }
 
 // AddResults adds benchmark results to the report.
@@ -256,32 +250,10 @@ func (r *Report) renderText(w *bytes.Buffer) {
 	}
 	fmt.Fprintln(w)
 
-	// Group results by package
-	byPackage := make(map[string][]BenchmarkResult)
-	for _, result := range r.Results {
-		pkg := result.Package
-		if pkg == "" {
-			pkg = "unknown"
-		}
-		byPackage[pkg] = append(byPackage[pkg], result)
-	}
-
-	// Sort packages
-	packages := make([]string, 0, len(byPackage))
-	for pkg := range byPackage {
-		packages = append(packages, pkg)
-	}
-	sort.Strings(packages)
-
 	// Print results by package
-	for _, pkg := range packages {
-		results := byPackage[pkg]
-		fmt.Fprintf(w, "--- Package: %s ---\n\n", pkg)
-
-		// Sort results by name
-		sort.Slice(results, func(i, j int) bool {
-			return results[i].Name < results[j].Name
-		})
+	for _, group := range r.packages() {
+		results := group.results
+		fmt.Fprintf(w, "--- Package: %s ---\n\n", group.name)
 
 		// Print header
 		fmt.Fprintf(w, "%-45s %12s %12s %12s %12s\n",
@@ -299,7 +271,43 @@ func (r *Report) renderText(w *bytes.Buffer) {
 		fmt.Fprintln(w)
 	}
 
-	// Print PRD target checks
+	r.renderTextTargets(w)
+}
+
+// packageResults holds the results of one package.
+type packageResults struct {
+	name    string
+	results []BenchmarkResult
+}
+
+// packages returns the results by package. Packages and results are sorted by
+// name.
+func (r *Report) packages() []packageResults {
+	byPackage := make(map[string][]BenchmarkResult)
+	for _, result := range r.Results {
+		pkg := cmp.Or(result.Package, "unknown")
+		byPackage[pkg] = append(byPackage[pkg], result)
+	}
+
+	groups := make([]packageResults, 0, len(byPackage))
+	for _, name := range slices.Sorted(maps.Keys(byPackage)) {
+		results := byPackage[name]
+		slices.SortStableFunc(results, func(a, b BenchmarkResult) int { return cmp.Compare(a.Name, b.Name) })
+		groups = append(groups, packageResults{name: name, results: results})
+	}
+	return groups
+}
+
+// values returns the measured value and the target as text.
+func (c TargetCheck) values() (actual, target string) {
+	if c.TargetNsPerOp > 0 {
+		return formatDuration(c.ActualNsPerOp), fmt.Sprintf("< %s", formatDuration(c.TargetNsPerOp))
+	}
+	return formatOpsPerSec(c.ActualOpsPerSec), fmt.Sprintf(">= %s", formatOpsPerSec(c.TargetOpsPerSec))
+}
+
+// renderTextTargets writes the PRD target checks.
+func (r *Report) renderTextTargets(w *bytes.Buffer) {
 	checks := r.CheckPRDTargets()
 	if len(checks) > 0 {
 		fmt.Fprintln(w, "=== PRD Target Compliance ===")
@@ -315,15 +323,7 @@ func (r *Report) renderText(w *bytes.Buffer) {
 				status = "FAIL"
 				allPassed = false
 			}
-
-			var actual, target string
-			if check.TargetNsPerOp > 0 {
-				actual = formatDuration(check.ActualNsPerOp)
-				target = fmt.Sprintf("< %s", formatDuration(check.TargetNsPerOp))
-			} else {
-				actual = formatOpsPerSec(check.ActualOpsPerSec)
-				target = fmt.Sprintf(">= %s", formatOpsPerSec(check.TargetOpsPerSec))
-			}
+			actual, target := check.values()
 
 			fmt.Fprintf(w, "%-30s %-20s %12s %12s %8s\n",
 				check.TargetName,
@@ -364,34 +364,12 @@ func (r *Report) renderMarkdown(w *bytes.Buffer) {
 		fmt.Fprintln(w)
 	}
 
-	// Group results by package
-	byPackage := make(map[string][]BenchmarkResult)
-	for _, result := range r.Results {
-		pkg := result.Package
-		if pkg == "" {
-			pkg = "unknown"
-		}
-		byPackage[pkg] = append(byPackage[pkg], result)
-	}
-
-	// Sort packages
-	packages := make([]string, 0, len(byPackage))
-	for pkg := range byPackage {
-		packages = append(packages, pkg)
-	}
-	sort.Strings(packages)
-
 	fmt.Fprintln(w, "## Benchmark Results")
 	fmt.Fprintln(w)
 
-	for _, pkg := range packages {
-		results := byPackage[pkg]
-		fmt.Fprintf(w, "### %s\n\n", pkg)
-
-		// Sort results by name
-		sort.Slice(results, func(i, j int) bool {
-			return results[i].Name < results[j].Name
-		})
+	for _, group := range r.packages() {
+		results := group.results
+		fmt.Fprintf(w, "### %s\n\n", group.name)
 
 		fmt.Fprintln(w, "| Benchmark | Iterations | ns/op | B/op | allocs/op |")
 		fmt.Fprintln(w, "|-----------|------------|-------|------|-----------|")
@@ -407,7 +385,11 @@ func (r *Report) renderMarkdown(w *bytes.Buffer) {
 		fmt.Fprintln(w)
 	}
 
-	// Print PRD target checks
+	r.renderMarkdownTargets(w)
+}
+
+// renderMarkdownTargets writes the PRD target checks.
+func (r *Report) renderMarkdownTargets(w *bytes.Buffer) {
 	checks := r.CheckPRDTargets()
 	if len(checks) > 0 {
 		fmt.Fprintln(w, "## PRD Target Compliance")
@@ -422,15 +404,7 @@ func (r *Report) renderMarkdown(w *bytes.Buffer) {
 				status = "**FAIL**"
 				allPassed = false
 			}
-
-			var actual, target string
-			if check.TargetNsPerOp > 0 {
-				actual = formatDuration(check.ActualNsPerOp)
-				target = fmt.Sprintf("< %s", formatDuration(check.TargetNsPerOp))
-			} else {
-				actual = formatOpsPerSec(check.ActualOpsPerSec)
-				target = fmt.Sprintf(">= %s", formatOpsPerSec(check.TargetOpsPerSec))
-			}
+			actual, target := check.values()
 
 			fmt.Fprintf(w, "| %s | %s | %s | %s | %s |\n",
 				check.TargetName,
