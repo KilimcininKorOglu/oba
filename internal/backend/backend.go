@@ -4,6 +4,7 @@
 package backend
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,8 +33,6 @@ var (
 	ErrInvalidDN = errors.New("backend: invalid DN")
 	// ErrInvalidEntry is returned when an entry is invalid.
 	ErrInvalidEntry = errors.New("backend: invalid entry")
-	// ErrNoPassword is returned when an entry has no password attribute.
-	ErrNoPassword = errors.New("backend: no password attribute")
 	// ErrStorageError is returned when a storage operation fails.
 	ErrStorageError = errors.New("backend: storage error")
 	// ErrNotAllowedOnNonLeaf is returned when trying to delete an entry with children.
@@ -41,7 +40,7 @@ var (
 	// ErrAccountDisabled is returned when trying to bind with a disabled account.
 	ErrAccountDisabled = errors.New("backend: account is disabled")
 	// ErrAccountLocked is returned when trying to bind with a locked account.
-	ErrAccountLocked = errors.New("backend: account is locked due to too many failed attempts")
+	ErrAccountLocked = errors.New("backend: account is locked")
 	// ErrInvalidPlacement is returned when an entry is not under the correct organizational unit.
 	ErrInvalidPlacement = errors.New("backend: invalid entry placement")
 )
@@ -51,6 +50,10 @@ const PasswordAttribute = "userpassword"
 
 // AccountDisabledAttribute is the attribute name for account disabled status.
 const AccountDisabledAttribute = "obadisabled"
+
+// AccountLockedAttribute holds the time at which an administrator locked the
+// account, for example with "oba user lock".
+const AccountLockedAttribute = "pwdaccountlockedtime"
 
 // Backend defines the interface for LDAP backend operations.
 // It wraps the storage engine and provides LDAP-specific functionality.
@@ -251,22 +254,25 @@ func (b *ObaBackend) Bind(dn, password string) error {
 		return b.verifyRootPassword(password)
 	}
 
-	// Look up entry in storage
 	entry, err := b.getEntry(normalizedDN)
-	if err != nil {
-		if err == ErrEntryNotFound {
-			return ErrInvalidCredentials
-		}
+	if errors.Is(err, ErrEntryNotFound) {
+		entry = NewEntry(normalizedDN) // It has no password, so the login fails below.
+	} else if err != nil {
 		return err
 	}
 
-	// Check if account is disabled
+	// The state of the account comes after the password, because only its owner
+	// may learn that the account exists.
+	if err := verifyEntryPassword(entry, password); err != nil {
+		return err
+	}
 	if b.isAccountDisabled(entry) {
 		return ErrAccountDisabled
 	}
-
-	// Verify password
-	return b.verifyEntryPassword(entry, password)
+	if entry.HasAttribute(AccountLockedAttribute) {
+		return ErrAccountLocked
+	}
+	return nil
 }
 
 // isRoot tells if dn is the root account of the configuration.
@@ -288,11 +294,21 @@ func (b *ObaBackend) verifyRootPassword(password string) error {
 	return nil
 }
 
-// verifyEntryPassword verifies the password against the entry's userPassword attribute.
-func (b *ObaBackend) verifyEntryPassword(entry *Entry, password string) error {
+// unknownPasswordHash returns the hash that takes the place of a missing one.
+var unknownPasswordHash = sync.OnceValues(func() (string, error) {
+	return server.HashPassword(rand.Text(), server.SchemePBKDF2SHA512)
+})
+
+// verifyEntryPassword verifies the password against the entry's userPassword
+// attribute. Without a stored password the check takes as long as with one.
+func verifyEntryPassword(entry *Entry, password string) error {
 	passwords := entry.GetAttribute(PasswordAttribute)
 	if len(passwords) == 0 {
-		return ErrNoPassword
+		hash, err := unknownPasswordHash()
+		if err != nil {
+			return err
+		}
+		passwords = []string{hash}
 	}
 
 	// Try each stored password (there may be multiple)
@@ -731,42 +747,54 @@ func (b *ObaBackend) GetAccountLockout(dn string) *password.AccountLockout {
 	return lockout
 }
 
-// IsAccountLocked checks if an account is locked.
+// IsAccountLocked checks if failed logins have locked an account. Bind checks the
+// lock of an administrator, because only a client with the password may learn it.
 func (b *ObaBackend) IsAccountLocked(dn string) bool {
-	if !b.rateLimitEnabled {
-		return false
+	enabled, _, _ := b.GetRateLimitConfig()
+	return enabled && b.GetAccountLockout(dn).IsLocked()
+}
+
+// LockStatus tells if an account is locked, by failed logins or by an
+// administrator.
+func (b *ObaBackend) LockStatus(dn string) (bool, error) {
+	if b.IsAccountLocked(dn) {
+		return true, nil
 	}
-	lockout := b.GetAccountLockout(dn)
-	return lockout.IsLocked()
+	entry, err := b.getEntry(normalizeDN(dn))
+	if errors.Is(err, ErrEntryNotFound) {
+		return false, nil
+	}
+	return err == nil && entry.HasAttribute(AccountLockedAttribute), err
 }
 
 // RecordAuthFailure records a failed authentication attempt.
 func (b *ObaBackend) RecordAuthFailure(dn string) {
-	if !b.rateLimitEnabled {
-		return
+	if enabled, _, _ := b.GetRateLimitConfig(); enabled {
+		b.GetAccountLockout(dn).RecordFailure()
 	}
-	lockout := b.GetAccountLockout(dn)
-	lockout.RecordFailure()
 }
 
 // RecordAuthSuccess records a successful authentication.
 func (b *ObaBackend) RecordAuthSuccess(dn string) {
-	if !b.rateLimitEnabled {
-		return
+	if enabled, _, _ := b.GetRateLimitConfig(); enabled {
+		b.GetAccountLockout(dn).RecordSuccess()
 	}
-	lockout := b.GetAccountLockout(dn)
-	lockout.RecordSuccess()
 }
 
-// UnlockAccount manually unlocks an account.
-func (b *ObaBackend) UnlockAccount(dn string) {
-	b.securityMu.Lock()
-	defer b.securityMu.Unlock()
+// UnlockAccount removes both locks of an account, the one of failed logins and
+// the one of an administrator. An account without an entry, such as the root
+// account, has only the first one.
+func (b *ObaBackend) UnlockAccount(dn, bindDN string) error {
+	b.GetAccountLockout(dn).Unlock()
 
-	normalizedDN := normalizeDN(dn)
-	if lockout, exists := b.accountLockouts[normalizedDN]; exists {
-		lockout.Unlock()
+	entry, err := b.getEntry(normalizeDN(dn))
+	if errors.Is(err, ErrEntryNotFound) {
+		return nil
 	}
+	if err != nil || !entry.HasAttribute(AccountLockedAttribute) {
+		return err
+	}
+	return b.ModifyWithBindDN(dn, []Modification{{Type: ModDelete, Attribute: AccountLockedAttribute}}, bindDN)
 }
 
 // Stats returns storage engine statistics.

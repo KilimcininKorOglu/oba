@@ -434,24 +434,29 @@ No authentication required.
 
 #### Response (Failure)
 
+A wrong password, an unknown DN and an account without a password get the same answer:
+
 ```json
 {
-  "success": false,
+  "error": "invalid_credentials",
+  "code": 401,
   "message": "invalid credentials"
 }
 ```
 
-#### Response (Account Disabled)
+#### Response (Account Disabled or Locked)
 
-If the account has been disabled via the disable endpoint:
+If the password is correct but the account is disabled:
 
 ```json
 {
-  "error": "auth_error",
-  "code": 500,
-  "message": "backend: account is disabled"
+  "error": "account_disabled",
+  "code": 401,
+  "message": "account is disabled"
 }
 ```
+
+A locked account gets the error `account_locked`. Too many failed logins or `oba user lock` lock an account.
 
 #### Example
 

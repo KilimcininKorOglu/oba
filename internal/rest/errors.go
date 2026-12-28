@@ -29,7 +29,8 @@ var backendErrors = []struct {
 	{backend.ErrEntryExists, http.StatusConflict, "entry_exists", "entry already exists"},
 	{backend.ErrInvalidDN, http.StatusBadRequest, "invalid_dn", "invalid DN"},
 	{backend.ErrInvalidEntry, http.StatusBadRequest, "invalid_entry", "invalid entry"},
-	{backend.ErrNoPassword, http.StatusBadRequest, "no_password", "no password attribute"},
+	{backend.ErrAccountDisabled, http.StatusUnauthorized, "account_disabled", "account is disabled"},
+	{backend.ErrAccountLocked, http.StatusUnauthorized, "account_locked", "account is locked"},
 	{backend.ErrStorageError, http.StatusInternalServerError, "storage_error", "storage error"},
 	{backend.ErrNotAllowedOnNonLeaf, http.StatusConflict, "not_allowed_on_non_leaf", "operation not allowed on non-leaf entry"},
 }

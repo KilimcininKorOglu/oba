@@ -295,8 +295,8 @@ func TestBindNoPassword(t *testing.T) {
 	engine.entries["uid=alice,ou=users,dc=example,dc=com"] = userEntry
 
 	err := backend.Bind("uid=alice,ou=users,dc=example,dc=com", "anypassword")
-	if err != ErrNoPassword {
-		t.Errorf("expected ErrNoPassword, got %v", err)
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("expected ErrInvalidCredentials, got %v", err)
 	}
 }
 

@@ -169,18 +169,9 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 	token, err := h.auth.Authenticate(req.DN, req.Password)
 	if err != nil {
 		h.failedLogins24h.Add(1)
-		if errors.Is(err, backend.ErrInvalidCredentials) {
-			h.auditLogWithUser(r, req.DN, "login failed: invalid credentials")
-			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid DN or password")
-			return
-		}
-		if errors.Is(err, backend.ErrAccountLocked) {
-			h.auditLogWithUser(r, req.DN, "login failed: account locked")
-			writeError(w, http.StatusUnauthorized, "account_locked", "account is locked due to too many failed attempts")
-			return
-		}
-		h.auditLogWithUser(r, req.DN, "login failed: "+err.Error())
-		writeError(w, http.StatusInternalServerError, "auth_error", err.Error())
+		status, code, msg := mapBackendError(err)
+		h.auditLogWithUser(r, req.DN, "login failed: "+msg)
+		writeError(w, status, code, msg)
 		return
 	}
 
@@ -599,8 +590,11 @@ func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Unlock the account in backend
-	h.backend.UnlockAccount(decodedDN)
+	if err := h.backend.UnlockAccount(decodedDN, BindDN(r)); err != nil {
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
+		return
+	}
 
 	h.auditLog(r, "account unlocked", "dn", decodedDN)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "locked": false})
@@ -622,7 +616,12 @@ func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	locked := h.backend.IsAccountLocked(decodedDN)
+	locked, err := h.backend.LockStatus(decodedDN)
+	if err != nil {
+		status, code, msg := mapBackendError(err)
+		writeError(w, status, code, msg)
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"dn": decodedDN, "locked": locked})
 }

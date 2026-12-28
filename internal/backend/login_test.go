@@ -72,6 +72,56 @@ func TestLoginSpellingsNameOneAccount(t *testing.T) {
 	}
 }
 
+// The answer to a failed login does not tell which accounts exist (OWASP
+// Authentication Cheat Sheet): neither by its error nor by its duration.
+func TestFailedLoginsLookAlike(t *testing.T) {
+	b := newDirectory(t)
+	noPassword := newUser("uid=carol,ou=users,dc=example,dc=com", "carol")
+	noPassword.DeleteAttribute("userPassword")
+	testutil.NoError(t, b.Add(noPassword))
+	testutil.NoError(t, b.Modify(testBobDN, []Modification{
+		{Type: ModReplace, Attribute: AccountDisabledAttribute, Values: []string{"TRUE"}},
+	}))
+
+	durations := make(map[string]time.Duration)
+	for _, dn := range []string{testAliceDN, testBobDN, noPassword.DN, "uid=nobody,ou=users,dc=example,dc=com"} {
+		start := time.Now()
+		if err := b.Bind(dn, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Errorf("Bind(%q) = %v, want invalid credentials", dn, err)
+		}
+		durations[dn] = time.Since(start)
+	}
+	for dn, duration := range durations {
+		if duration < durations[testAliceDN]/4 {
+			t.Errorf("login of %q took %v, a wrong password takes %v", dn, duration, durations[testAliceDN])
+		}
+	}
+
+	if err := b.Bind(testBobDN, testUserPW); !errors.Is(err, ErrAccountDisabled) {
+		t.Errorf("login of the disabled account = %v, want %v", err, ErrAccountDisabled)
+	}
+}
+
+// docs/security.md: "oba user lock" keeps a compromised account out. The command
+// sets pwdAccountLockedTime.
+func TestAdministrativeLockRefusesLogin(t *testing.T) {
+	b := newDirectory(t)
+	testutil.NoError(t, b.Modify(testAliceDN, []Modification{
+		{Type: ModReplace, Attribute: "pwdAccountLockedTime", Values: []string{"20260101000000Z"}},
+	}))
+	if err := b.Bind(testAliceDN, testUserPW); !errors.Is(err, ErrAccountLocked) {
+		t.Errorf("login of the locked account = %v, want %v", err, ErrAccountLocked)
+	}
+	if err := b.Bind(testAliceDN, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("login with a wrong password = %v, want %v", err, ErrInvalidCredentials)
+	}
+	testutil.Equal(t, "lock status", testutil.Must(b.LockStatus(testAliceDN))(t), true)
+
+	testutil.NoError(t, b.UnlockAccount(testAliceDN, testRootDN))
+	testutil.Equal(t, "lock status after the unlock", testutil.Must(b.LockStatus(testAliceDN))(t), false)
+	testutil.NoError(t, b.Bind(testAliceDN, testUserPW))
+}
+
 func TestLockoutCountsEverySpelling(t *testing.T) {
 	b := newDirectory(t)
 	for _, dn := range []string{testAliceDN, spacedAlice, "UID=ALICE,OU=USERS,DC=EXAMPLE,DC=COM"} {
