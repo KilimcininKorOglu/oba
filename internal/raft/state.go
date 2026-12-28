@@ -150,8 +150,7 @@ func NewNodeStateWithDir(dataDir string) (*NodeState, error) {
 	return s, nil
 }
 
-// loadPersistedState loads term and votedFor from disk.
-// When persistent storage is present, we trust local DB state and resume from last log index.
+// loadPersistedState loads the term, the vote and the last applied index.
 func (s *NodeState) loadPersistedState() error {
 	if s.dataDir == "" {
 		return nil
@@ -162,18 +161,25 @@ func (s *NodeState) loadPersistedState() error {
 		return err
 	}
 
-	s.commitIndex = s.log.LastIndex()
+	return s.loadLastApplied()
+}
 
-	// Load last applied index from disk if available.
-	// If missing, resume from commitIndex to avoid expensive full replays.
+// loadLastApplied reads the index of the last entry that this node applied. Only
+// that entry and those before it are known to be committed. A leader can still
+// replace the entries after it, so they wait until a leader commits them.
+func (s *NodeState) loadLastApplied() error {
 	path := filepath.Join(s.dataDir, "last_applied.dat")
-	lastAppliedData, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
-	if err == nil && len(lastAppliedData) >= 8 {
-		s.lastApplied = min(binary.LittleEndian.Uint64(lastAppliedData), s.commitIndex)
-	} else {
-		s.lastApplied = s.commitIndex
+	data, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-
+	if err != nil {
+		return fmt.Errorf("read last applied index: %w", err)
+	}
+	if len(data) >= 8 {
+		s.lastApplied = min(binary.LittleEndian.Uint64(data), s.log.LastIndex())
+		s.commitIndex = s.lastApplied
+	}
 	return nil
 }
 
@@ -201,30 +207,6 @@ func (s *NodeState) SetDataDir(dir string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dataDir = dir
-}
-
-// LoadLastApplied loads the last applied index from disk.
-func (s *NodeState) LoadLastApplied() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.dataDir == "" {
-		return nil
-	}
-
-	path := filepath.Join(s.dataDir, "last_applied.dat")
-	data, err := os.ReadFile(path) // #nosec G304 -- fixed file name in the raft data directory
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-
-	if len(data) >= 8 {
-		s.lastApplied = binary.LittleEndian.Uint64(data)
-	}
-	return nil
 }
 
 // CurrentTerm returns the current term.

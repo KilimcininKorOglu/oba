@@ -169,6 +169,51 @@ func TestReplacedEntriesStayGoneAfterRestart(t *testing.T) {
 	}
 }
 
+// TestRestartAppliesOnlyCommittedEntries restarts a follower that holds entries
+// which no majority had. The next leader replaces them, so the follower must
+// apply the new entry and never the old ones.
+func TestRestartAppliesOnlyCommittedEntries(t *testing.T) {
+	put := func(term, index uint64, dn string) *LogEntry {
+		command, err := (&Command{Type: CmdPut, DN: dn}).Serialize()
+		if err != nil {
+			t.Fatalf("serialize: %v", err)
+		}
+		return &LogEntry{Index: index, Term: term, Type: LogEntryCommand, Command: command}
+	}
+	apply := func(node *Node) string {
+		node.running.Store(1)
+		node.applyCommitted()
+		node.running.Store(0)
+		var names []string
+		for _, cmd := range node.stateMachine.(*MockStateMachine).applied {
+			names = append(names, cmd.DN)
+		}
+		return strings.Join(names, " ")
+	}
+
+	dir := t.TempDir()
+	node := newVoteTestNode(t, dir)
+	replicate(t, node, &AppendEntriesArgs{Term: 1, LeaderCommit: 1, Entries: []*LogEntry{
+		put(1, 1, "committed"), put(1, 2, "lost-a"), put(1, 3, "lost-b"),
+	}})
+	if got := apply(node); got != "committed" {
+		t.Fatalf("applied before the restart: %q", got)
+	}
+	closeLog(t, node.state.Log())
+
+	restarted := newVoteTestNode(t, dir)
+	restarted.state.SetLastApplied(0) // The cluster rebuilds its database at each start.
+	if got := apply(restarted); got != "committed" {
+		t.Errorf("applied before a leader is known: %q, want only the committed entry", got)
+	}
+	replicate(t, restarted, &AppendEntriesArgs{
+		Term: 2, PrevLogIndex: 1, PrevLogTerm: 1, LeaderCommit: 2, Entries: []*LogEntry{put(2, 2, "new")},
+	})
+	if got := apply(restarted); got != "committed new" {
+		t.Errorf("applied with the new leader: %q, want %q", got, "committed new")
+	}
+}
+
 // TestPartialRecordIsDropped simulates a crash in the middle of an append.
 func TestPartialRecordIsDropped(t *testing.T) {
 	dir := t.TempDir()
