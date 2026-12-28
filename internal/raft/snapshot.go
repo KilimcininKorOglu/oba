@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Snapshot represents a point-in-time snapshot of the state machine.
@@ -34,7 +36,7 @@ type SnapshotStore struct {
 
 // NewSnapshotStore creates a new snapshot store.
 func NewSnapshotStore(dir string) (*SnapshotStore, error) {
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := fsutil.MkdirAll(dir); err != nil {
 		return nil, err
 	}
 	return &SnapshotStore{dir: dir}, nil
@@ -58,7 +60,7 @@ func (s *SnapshotStore) Save(snap *Snapshot) error {
 	filename := s.snapshotFilename(snap.LastIncludedIndex, snap.LastIncludedTerm)
 
 	// Write snapshot data
-	f, err := os.Create(filename)
+	f, err := fsutil.Create(filename)
 	if err != nil {
 		return err
 	}
@@ -91,7 +93,7 @@ func (s *SnapshotStore) Save(snap *Snapshot) error {
 }
 
 func (s *SnapshotStore) saveMeta(meta *SnapshotMeta) error {
-	f, err := os.Create(s.metaFilename())
+	f, err := fsutil.Create(s.metaFilename())
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Level represents the logging level.
@@ -144,7 +146,7 @@ func New(cfg Config) Logger {
 		output = os.Stderr
 	default:
 		// Try to open file, fall back to stdout on error
-		f, err := os.OpenFile(cfg.Output, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		f, err := fsutil.OpenFile(cfg.Output, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 		if err != nil {
 			output = os.Stdout
 		} else {

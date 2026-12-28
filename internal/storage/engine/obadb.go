@@ -4,12 +4,12 @@ package engine
 import (
 	"encoding/binary"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/crypto"
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
 	"github.com/KilimcininKorOglu/oba/internal/storage/mvcc"
@@ -79,7 +79,7 @@ func Open(path string, opts storage.EngineOptions) (*ObaDB, error) {
 
 	// Create directory if needed
 	if opts.CreateIfNotExists {
-		if err := os.MkdirAll(path, 0755); err != nil {
+		if err := fsutil.MkdirAll(path); err != nil {
 			return nil, err
 		}
 	}
@@ -1372,7 +1372,7 @@ func (db *ObaDB) saveCaches() {
 // saveCachesInternal saves index caches without acquiring lock.
 func (db *ObaDB) saveCachesInternal() {
 	cacheDir := filepath.Join(db.path, CacheDir)
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+	if err := fsutil.MkdirAll(cacheDir); err != nil {
 		return
 	}
 

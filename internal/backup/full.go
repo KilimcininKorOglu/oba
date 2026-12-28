@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -67,7 +68,7 @@ func (bm *BackupManager) fullBackup(opts *BackupOptions) (*BackupStats, error) {
 	stats := &BackupStats{}
 
 	// Open output file
-	out, err := os.Create(opts.OutputPath)
+	out, err := fsutil.Create(opts.OutputPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}
@@ -181,7 +182,7 @@ func (bm *BackupManager) ldifBackup(opts *BackupOptions) (*BackupStats, error) {
 	stats := &BackupStats{}
 
 	// Open output file
-	out, err := os.Create(opts.OutputPath)
+	out, err := fsutil.Create(opts.OutputPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}
@@ -514,7 +515,7 @@ func (bm *BackupManager) directoryBackup(opts *BackupOptions) (*BackupStats, err
 	stats := &BackupStats{}
 
 	// Open output file
-	out, err := os.Create(opts.OutputPath)
+	out, err := fsutil.Create(opts.OutputPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/password"
@@ -971,7 +972,7 @@ func (s *LDAPServer) writePIDFile() error {
 	pid := os.Getpid()
 	data := []byte(strconv.Itoa(pid))
 
-	if err := os.WriteFile(pidFile, data, 0644); err != nil {
+	if err := fsutil.WriteFile(pidFile, data); err != nil {
 		return fmt.Errorf("failed to write PID file: %w", err)
 	}
 

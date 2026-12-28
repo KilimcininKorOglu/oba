@@ -3,12 +3,13 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // ConfigManager manages runtime configuration with hot reload support.
@@ -411,7 +412,7 @@ func (m *ConfigManager) SaveToFile() error {
 	data := m.configToYAML()
 	m.mu.RUnlock()
 
-	if err := os.WriteFile(m.configFile, []byte(data), 0644); err != nil {
+	if err := fsutil.WriteFile(m.configFile, []byte(data)); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 

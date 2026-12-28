@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Default options for PageManager.
@@ -101,7 +103,7 @@ func OpenPageManager(path string, opts Options) (*PageManager, error) {
 		}
 	}
 
-	pm.file, err = os.OpenFile(path, flags, 0644)
+	pm.file, err = fsutil.OpenFile(path, flags)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}

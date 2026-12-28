@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // Log entry types.
@@ -578,13 +580,13 @@ func NewRaftLogWithDir(dataDir string) (*RaftLog, error) {
 	}
 
 	if dataDir != "" {
-		if err := os.MkdirAll(dataDir, 0755); err != nil {
+		if err := fsutil.MkdirAll(dataDir); err != nil {
 			return nil, err
 		}
 
 		// Open or create log file
 		logPath := filepath.Join(dataDir, "raft.log")
-		f, err := os.OpenFile(logPath, os.O_RDWR|os.O_CREATE, 0644)
+		f, err := fsutil.OpenFile(logPath, os.O_RDWR|os.O_CREATE)
 		if err != nil {
 			return nil, err
 		}

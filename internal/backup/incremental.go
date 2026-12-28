@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -270,7 +271,7 @@ func (ibm *IncrementalBackupManager) IncrementalBackup(opts *BackupOptions) (*Ba
 	}
 
 	// Open output file
-	out, err := os.Create(opts.OutputPath)
+	out, err := fsutil.Create(opts.OutputPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
 	}
@@ -536,7 +537,7 @@ func (ibm *IncrementalBackupManager) readLastBackupLSN() (uint64, error) {
 // writeLastBackupLSN writes the last backup LSN to metadata file.
 func (ibm *IncrementalBackupManager) writeLastBackupLSN(lsn uint64, backupType, backupPath string) error {
 	// Ensure metadata directory exists
-	if err := os.MkdirAll(ibm.metadataDir, 0755); err != nil {
+	if err := fsutil.MkdirAll(ibm.metadataDir); err != nil {
 		return err
 	}
 
@@ -565,7 +566,7 @@ func (ibm *IncrementalBackupManager) writeLastBackupLSN(lsn uint64, backupType, 
 	offset += 2
 	copy(data[offset:], pathBytes)
 
-	return os.WriteFile(metadataPath, data, 0644)
+	return fsutil.WriteFile(metadataPath, data)
 }
 
 // GetLastBackupInfo returns information about the last backup.

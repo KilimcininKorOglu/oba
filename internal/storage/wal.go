@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/crypto"
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // WAL constants.
@@ -59,7 +60,7 @@ func OpenWAL(path string) (*WAL, error) {
 
 // OpenWALWithEncryption opens or creates a WAL file with optional encryption.
 func OpenWALWithEncryption(path string, encryptionKey *crypto.EncryptionKey) (*WAL, error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
+	file, err := fsutil.OpenFile(path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}

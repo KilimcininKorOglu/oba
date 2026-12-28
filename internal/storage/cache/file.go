@@ -4,6 +4,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // WriteFile writes cache data to a file atomically.
@@ -11,7 +13,7 @@ import (
 func WriteFile(path string, cacheType uint8, data []byte, entryCount, lastTxID uint64) error {
 	// Ensure directory exists
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := fsutil.MkdirAll(dir); err != nil {
 		return err
 	}
 
@@ -21,7 +23,7 @@ func WriteFile(path string, cacheType uint8, data []byte, entryCount, lastTxID u
 
 	// Write to temp file
 	tmpPath := path + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := fsutil.Create(tmpPath)
 	if err != nil {
 		return err
 	}

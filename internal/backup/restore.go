@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -162,13 +163,13 @@ func (rm *RestoreManager) restoreFull(in *os.File, opts *RestoreOptions, dataDir
 	}
 
 	// Ensure data directory exists
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
+	if err := fsutil.MkdirAll(dataDir); err != nil {
 		return nil, fmt.Errorf("%w: failed to create data directory: %v", ErrRestoreFailed, err)
 	}
 
 	// Create new data file
 	dataPath := filepath.Join(dataDir, "data.oba")
-	out, err := os.Create(dataPath)
+	out, err := fsutil.Create(dataPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to create data file: %v", ErrRestoreFailed, err)
 	}
@@ -281,7 +282,7 @@ func (rm *RestoreManager) restoreIncremental(in *os.File, opts *RestoreOptions, 
 
 	// Open existing data file for modification
 	dataPath := filepath.Join(dataDir, "data.oba")
-	out, err := os.OpenFile(dataPath, os.O_RDWR, 0644)
+	out, err := fsutil.OpenFile(dataPath, os.O_RDWR)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to open data file (incremental restore requires existing database): %v", ErrRestoreFailed, err)
 	}
@@ -862,7 +863,7 @@ func (rm *RestoreManager) restoreMultiFile(in *os.File, opts *RestoreOptions, da
 	}
 
 	// Ensure data directory exists
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
+	if err := fsutil.MkdirAll(dataDir); err != nil {
 		return nil, fmt.Errorf("%w: failed to create data directory: %v", ErrRestoreFailed, err)
 	}
 
@@ -913,7 +914,7 @@ func (rm *RestoreManager) restoreMultiFile(in *os.File, opts *RestoreOptions, da
 		if !strings.HasPrefix(absOutPath, absDataDir+string(filepath.Separator)) {
 			return nil, fmt.Errorf("%w: path traversal detected: %s", ErrRestoreFailed, fileName)
 		}
-		out, err := os.Create(outPath)
+		out, err := fsutil.Create(outPath)
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed to create file %s: %v", ErrRestoreFailed, fileName, err)
 		}

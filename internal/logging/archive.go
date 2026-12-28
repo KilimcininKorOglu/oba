@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // ArchiveConfig holds configuration for log archiving.
@@ -52,7 +54,7 @@ func NewLogArchive(config ArchiveConfig) (*LogArchive, error) {
 	}
 
 	// Create archive directory if not exists
-	if err := os.MkdirAll(config.ArchiveDir, 0755); err != nil {
+	if err := fsutil.MkdirAll(config.ArchiveDir); err != nil {
 		return nil, fmt.Errorf("failed to create archive directory: %w", err)
 	}
 
@@ -99,7 +101,7 @@ func (a *LogArchive) Archive(entries []LogEntry) (*ArchiveFile, error) {
 	filePath := filepath.Join(a.config.ArchiveDir, filename)
 
 	// Create file
-	file, err := os.Create(filePath)
+	file, err := fsutil.Create(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create archive file: %w", err)
 	}

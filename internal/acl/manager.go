@@ -3,12 +3,12 @@ package acl
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/raft"
 )
@@ -407,7 +407,7 @@ func (m *Manager) SaveToFile() error {
 	data := m.configToYAML()
 	m.mu.RUnlock()
 
-	if err := os.WriteFile(m.filePath, []byte(data), 0644); err != nil {
+	if err := fsutil.WriteFile(m.filePath, []byte(data)); err != nil {
 		return fmt.Errorf("failed to write ACL file: %w", err)
 	}
 
