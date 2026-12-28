@@ -17,7 +17,22 @@ var (
 	ErrNoSuchAttribute = errors.New("backend: no such attribute or value")
 	// ErrValueExists is returned when an attribute would hold a value twice.
 	ErrValueExists = errors.New("backend: the value already exists")
+	// ErrReadOnlyAttribute is returned when a client gives an attribute that only
+	// the server sets.
+	ErrReadOnlyAttribute = errors.New("backend: only the server sets the attribute")
 )
+
+// checkWritable refuses the attributes that the schema marks with
+// NO-USER-MODIFICATION (RFC 4512, 4.1.2).
+func (b *ObaBackend) checkWritable(names ...string) error {
+	for _, name := range names {
+		base, _, _ := strings.Cut(name, ";")
+		if at := b.attributeTypes().GetAttributeType(base); at != nil && at.IsReadOnly() {
+			return fmt.Errorf("%w: %s", ErrReadOnlyAttribute, name)
+		}
+	}
+	return nil
+}
 
 // standardTypes describes the attributes of the standards.
 var standardTypes = sync.OnceValue(schema.LoadDefaultSchema)

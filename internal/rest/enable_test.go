@@ -37,6 +37,7 @@ func TestModifyErrorsHaveTheirCodes(t *testing.T) {
 	}{
 		{`{"operation":"delete","attribute":"title"}`, "no_such_attribute", http.StatusBadRequest},
 		{`{"operation":"add","attribute":"cn","values":["bob"]}`, "value_exists", http.StatusConflict},
+		{`{"operation":"replace","attribute":"entryUUID","values":["x"]}`, "read_only_attribute", http.StatusBadRequest},
 		{`{"operation":"delete","attribute":"uid"}`, "not_allowed_on_rdn", http.StatusBadRequest},
 	} {
 		_, before := root.send(http.MethodGet, entryPath(accessTestBob), "")

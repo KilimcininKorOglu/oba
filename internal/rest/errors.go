@@ -28,6 +28,7 @@ var backendErrors = []struct {
 	{backend.ErrBelowItself, http.StatusBadRequest, "below_itself", ""},
 	{backend.ErrNoSuchAttribute, http.StatusBadRequest, "no_such_attribute", ""},
 	{backend.ErrValueExists, http.StatusConflict, "value_exists", ""},
+	{backend.ErrReadOnlyAttribute, http.StatusBadRequest, "read_only_attribute", ""},
 	{backend.ErrNotAllowedOnRDN, http.StatusBadRequest, "not_allowed_on_rdn", ""},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrEntryTooLarge, http.StatusRequestEntityTooLarge, "entry_too_large", ""},

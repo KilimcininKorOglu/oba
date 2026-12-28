@@ -2279,6 +2279,7 @@ All errors are returned as JSON with consistent structure.
 | `forbidden`               | 403         | Endpoint is only for the administrator   |
 | `below_itself`            | 400         | An entry cannot move below itself        |
 | `no_such_attribute`       | 400         | The entry lacks the attribute or value   |
+| `read_only_attribute`     | 400         | Only the server sets this attribute      |
 | `not_allowed_on_rdn`      | 400         | Only a rename can remove an RDN value    |
 | `value_exists`            | 409         | The attribute already has the value      |
 | `not_found`               | 404         | Entry not found                          |

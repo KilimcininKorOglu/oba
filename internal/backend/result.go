@@ -27,6 +27,7 @@ var ldapResults = []struct {
 	{ErrNoSuchAttribute, ldap.ResultNoSuchAttribute, ""},
 	{ErrValueExists, ldap.ResultAttributeOrValueExists, ""},
 	{ErrNotAllowedOnRDN, ldap.ResultNotAllowedOnRDN, ""},
+	{ErrReadOnlyAttribute, ldap.ResultConstraintViolation, ""},
 	{ErrPasswordRefused, ldap.ResultConstraintViolation, ""},
 	{engine.ErrUIDNotUnique, ldap.ResultConstraintViolation, "the uid belongs to another user"},
 	{engine.ErrEntryTooLarge, ldap.ResultAdminLimitExceeded, ""},

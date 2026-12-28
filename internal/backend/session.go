@@ -179,6 +179,9 @@ func (s *Session) Add(entry *Entry) error {
 	if err := s.require(acl.Add, entry.DN, names...); err != nil {
 		return err
 	}
+	if err := s.backend.checkWritable(names...); err != nil {
+		return err
+	}
 	return s.backend.AddWithBindDN(entry, s.bindDN)
 }
 
@@ -193,6 +196,9 @@ func (s *Session) Modify(dn string, changes []Modification) error {
 		names[i] = change.Attribute
 	}
 	if err := s.require(acl.Write, dn, names...); err != nil {
+		return err
+	}
+	if err := s.backend.checkWritable(names...); err != nil {
 		return err
 	}
 	return s.backend.ModifyWithBindDN(dn, changes, s.bindDN)
@@ -219,7 +225,19 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 		if err := s.require(acl.Delete, oldDN); err != nil {
 			return err
 		}
-		return s.require(acl.Add, newDN)
+		if err := s.require(acl.Add, newDN); err != nil {
+			return err
+		}
+		naming, err := namingValues(newDN)
+		if err != nil {
+			return err
+		}
+		for _, value := range naming {
+			if err := s.backend.checkWritable(value.Type); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
