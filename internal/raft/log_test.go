@@ -248,9 +248,9 @@ func TestRaftLogTruncateEmpty(t *testing.T) {
 
 	// Truncate at 0 - removes everything except initial
 	log.TruncateFrom(0)
-	if log.Len() != 0 {
-		t.Errorf("Truncate at 0 should remove all entries")
-	}
+	testutil.Equal(t, "last index", log.LastIndex(), 0)
+	appendAll(t, log, &LogEntry{Index: 1, Term: 2, Type: LogEntryCommand})
+	testutil.Equal(t, "term of the next entry", log.TermAt(1), 2)
 }
 
 func TestConfigCommandSerialization(t *testing.T) {

@@ -682,7 +682,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ### Log Archiving
 
-When `maxEntries` is exceeded, old logs are automatically archived to gzip-compressed JSON files.
+When `maxEntries` is exceeded, old logs are automatically archived to gzip-compressed JSON files. In a cluster, each node does this for its own copy of the logs (see [Log Replication](cluster.md#log-replication-1)).
 
 #### List Archives
 

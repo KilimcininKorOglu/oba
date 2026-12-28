@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,6 +19,10 @@ const (
 	LogEntryCommand uint8 = iota // LDAP operation command
 	LogEntryConfig               // Cluster configuration change
 	LogEntryNoop                 // No-op entry for leader election
+
+	// LogEntryBase stands for all entries that a snapshot replaced. It holds the
+	// index and the term of the last one and is the first record of the file.
+	LogEntryBase
 )
 
 const (
@@ -57,6 +62,13 @@ func (e *LogEntry) Serialize() []byte {
 	return append(buf, e.Command...)
 }
 
+// record returns the entry in the form of the log file.
+func (e *LogEntry) record() []byte {
+	data := e.Serialize()
+	record := binary.LittleEndian.AppendUint32(nil, uint32(len(data))) // #nosec G115 -- RaftLog.Append refuses entries above maxLogEntrySize
+	return append(record, data...)
+}
+
 // DeserializeLogEntry decodes a log entry from bytes.
 func DeserializeLogEntry(data []byte) (*LogEntry, error) {
 	d := decoder{data: data}
@@ -77,9 +89,13 @@ func DeserializeLogEntry(data []byte) (*LogEntry, error) {
 // The log file is a journal of [length:4][entry] records. A record with index i
 // replaces entry i and drops every entry after it, so a truncation needs no
 // record of its own: it is always followed by an append.
+//
+// The first element of entries is the base: the entry before the first real one.
+// Its index is 0 until a snapshot replaces entries.
 type RaftLog struct {
 	mu       sync.RWMutex
 	entries  []*LogEntry
+	path     string
 	file     *os.File // Log file handle, nil without persistence
 	fileSize int64    // Length of the valid records in file
 	torn     bool     // file can hold a partial record after fileSize
@@ -104,7 +120,8 @@ func NewRaftLogWithDir(dataDir string) (*RaftLog, error) {
 	if err := fsutil.MkdirAll(dataDir); err != nil {
 		return nil, err
 	}
-	f, err := fsutil.OpenFile(filepath.Join(dataDir, "raft.log"), os.O_RDWR|os.O_CREATE)
+	l.path = filepath.Join(dataDir, "raft.log")
+	f, err := fsutil.OpenFile(l.path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}
@@ -170,14 +187,37 @@ func (l *RaftLog) replay(record []byte) error {
 	if err != nil {
 		return err
 	}
+	if entry.Type == LogEntryBase && l.fileSize == 0 {
+		l.entries = []*LogEntry{entry}
+		return nil
+	}
 	if entry.Index == 0 {
 		return nil
 	}
-	if entry.Index > uint64(len(l.entries)) {
-		return fmt.Errorf("%w: entry %d follows entry %d", ErrLogCorrupted, entry.Index, len(l.entries)-1)
+	if entry.Type == LogEntryBase || entry.Index <= l.base() || entry.Index > l.last()+1 {
+		return fmt.Errorf("%w: entry %d follows entry %d", ErrLogCorrupted, entry.Index, l.last())
 	}
-	l.entries = append(l.entries[:entry.Index], entry)
+	l.entries = append(l.entries[:entry.Index-l.base()], entry)
 	return nil
+}
+
+// base returns the index of the base entry. The caller holds l.mu.
+func (l *RaftLog) base() uint64 {
+	return l.entries[0].Index
+}
+
+// last returns the index of the last entry. The caller holds l.mu.
+func (l *RaftLog) last() uint64 {
+	return l.base() + uint64(len(l.entries)) - 1
+}
+
+// from returns the entries from index on, or nil when the log does not hold
+// index. The caller holds l.mu.
+func (l *RaftLog) from(index uint64) []*LogEntry {
+	if index < l.base() || index > l.last() {
+		return nil
+	}
+	return l.entries[index-l.base():]
 }
 
 // persist writes an entry to the log file and syncs it. The caller holds l.mu.
@@ -194,9 +234,7 @@ func (l *RaftLog) persist(entry *LogEntry) error {
 	}
 	l.torn = true
 
-	data := entry.Serialize()
-	record := binary.LittleEndian.AppendUint32(nil, uint32(len(data))) // #nosec G115 -- Append refuses entries above maxLogEntrySize
-	record = append(record, data...)
+	record := entry.record()
 	if _, err := l.file.WriteAt(record, l.fileSize); err != nil {
 		return err
 	}
@@ -228,6 +266,10 @@ func (l *RaftLog) Append(entry *LogEntry) error {
 	if entry.size() > maxLogEntrySize {
 		return fmt.Errorf("%w: raft log entry of %d bytes, limit %d", ErrFieldTooLarge, entry.size(), maxLogEntrySize)
 	}
+	if entry.Index != l.last()+1 {
+		// A snapshot from the leader can move the log between two calls.
+		return fmt.Errorf("%w: entry %d after entry %d", ErrLogIndexOutOfRange, entry.Index, l.last())
+	}
 	if err := l.persist(entry); err != nil {
 		return fmt.Errorf("persist raft log entry %d: %w", entry.Index, err)
 	}
@@ -239,26 +281,31 @@ func (l *RaftLog) Append(entry *LogEntry) error {
 func (l *RaftLog) Get(index uint64) (*LogEntry, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if index >= uint64(len(l.entries)) {
+	entries := l.from(index)
+	if entries == nil {
 		return nil, ErrLogIndexOutOfRange
 	}
-	return l.entries[index], nil
+	return entries[0], nil
 }
 
 // LastIndex returns the index of the last entry.
 func (l *RaftLog) LastIndex() uint64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return uint64(max(len(l.entries), 1) - 1) // #nosec G115 -- never negative
+	return l.last()
+}
+
+// BaseIndex returns the index of the last entry that a snapshot replaced, or 0.
+func (l *RaftLog) BaseIndex() uint64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.base()
 }
 
 // LastTerm returns the term of the last entry.
 func (l *RaftLog) LastTerm() uint64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if len(l.entries) == 0 {
-		return 0
-	}
 	return l.entries[len(l.entries)-1].Term
 }
 
@@ -266,23 +313,23 @@ func (l *RaftLog) LastTerm() uint64 {
 func (l *RaftLog) GetFrom(index uint64) []*LogEntry {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if index >= uint64(len(l.entries)) {
-		return nil
-	}
 	// Return a copy to avoid race conditions
-	return slices.Clone(l.entries[index:])
+	return slices.Clone(l.from(index))
 }
 
-// batchFrom returns the entries from index that fit into one AppendEntries
-// message. It returns at least one entry when index is in the log.
-func (l *RaftLog) batchFrom(index uint64) []*LogEntry {
+// batchFrom returns the entry before index and the entries from index that fit
+// into one AppendEntries message. It returns at least one entry when index is in
+// the log. When a snapshot replaced the entry at index, it returns the base
+// entry, no other entries and false.
+func (l *RaftLog) batchFrom(index uint64) (*LogEntry, []*LogEntry, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if index >= uint64(len(l.entries)) {
-		return nil
+	if index <= l.base() {
+		return l.entries[0], nil, false
 	}
 
-	entries := l.entries[index:]
+	entries := l.from(min(index-1, l.last()))
+	previous, entries := entries[0], entries[1:]
 	size, count := 0, 0
 	for count < min(len(entries), maxBatchEntries) {
 		size += lengthPrefixSize + entries[count].size()
@@ -291,29 +338,77 @@ func (l *RaftLog) batchFrom(index uint64) []*LogEntry {
 		}
 		count++
 	}
-	return slices.Clone(entries[:count])
+	return previous, slices.Clone(entries[:count]), true
 }
 
-// TruncateFrom removes all entries from the given index onwards.
+// TruncateFrom removes all entries from the given index onwards. The entries
+// that a snapshot replaced are committed, so the base stays.
 func (l *RaftLog) TruncateFrom(index uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if index < uint64(len(l.entries)) {
-		l.entries = l.entries[:index]
+	if index = max(index, l.base()+1); index <= l.last() {
+		l.entries = l.entries[:index-l.base()]
 	}
 }
 
-// TruncateBefore removes all entries before the given index.
-// Used after snapshot restore to discard entries included in the snapshot.
-func (l *RaftLog) TruncateBefore(index uint64) {
+// Compact drops the entries that a snapshot replaces, except for the last kept
+// ones. The snapshot ends with the entry index of term. When the log does not
+// hold that entry, its entries are from another history, and all go.
+func (l *RaftLog) Compact(index, term, kept uint64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if index > 0 && index <= uint64(len(l.entries)) {
-		l.entries = l.entries[index:]
-	} else if index > uint64(len(l.entries)) {
-		// If index is beyond log, clear all entries
-		l.entries = nil
+
+	last := l.from(index)
+	if last == nil || last[0].Term != term {
+		return l.replaceAll([]*LogEntry{{Index: index, Term: term, Type: LogEntryBase}})
 	}
+	first := index - min(index, kept)
+	if first <= l.base() {
+		return nil
+	}
+	entries := l.from(first)
+	base := &LogEntry{Index: first, Term: entries[0].Term, Type: LogEntryBase}
+	return l.replaceAll(append([]*LogEntry{base}, entries[1:]...))
+}
+
+// replaceAll replaces the log file and the entries in one step. When the new
+// file cannot be written, the log stays as it is. The caller holds l.mu.
+func (l *RaftLog) replaceAll(entries []*LogEntry) error {
+	if l.file == nil {
+		l.entries = entries
+		return nil
+	}
+
+	closeErr := l.file.Close() // Windows refuses to replace an open file.
+	size, writeErr := writeRecords(l.path, entries)
+	if writeErr == nil {
+		l.entries, l.fileSize, l.torn = entries, size, false
+	}
+	file, openErr := fsutil.OpenFile(l.path, os.O_RDWR)
+	if openErr == nil {
+		l.file = file
+	}
+	if err := errors.Join(closeErr, writeErr, openErr); err != nil {
+		return fmt.Errorf("rewrite raft log: %w", err)
+	}
+	return nil
+}
+
+// writeRecords atomically replaces the log file at path and returns its size.
+func writeRecords(path string, entries []*LogEntry) (int64, error) {
+	var size int64
+	err := fsutil.WriteFileFunc(path, func(f *os.File) error {
+		w := bufio.NewWriter(f)
+		for _, entry := range entries {
+			n, err := w.Write(entry.record())
+			if err != nil {
+				return err
+			}
+			size += int64(n)
+		}
+		return w.Flush()
+	})
+	return size, err
 }
 
 // Len returns the number of entries in the log.
@@ -327,8 +422,9 @@ func (l *RaftLog) Len() int {
 func (l *RaftLog) TermAt(index uint64) uint64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if index >= uint64(len(l.entries)) {
+	entries := l.from(index)
+	if entries == nil {
 		return 0
 	}
-	return l.entries[index].Term
+	return entries[0].Term
 }

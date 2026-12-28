@@ -1,7 +1,6 @@
 package raft
 
 import (
-	"bytes"
 	"reflect"
 	"testing"
 )
@@ -171,72 +170,6 @@ func TestAppendEntriesReplySerialization(t *testing.T) {
 	}
 }
 
-func TestInstallSnapshotSerialization(t *testing.T) {
-	args := &InstallSnapshotArgs{
-		Term:              15,
-		LeaderID:          1,
-		LastIncludedIndex: 100,
-		LastIncludedTerm:  14,
-		Data:              []byte("snapshot data here"),
-	}
-
-	data := args.Serialize()
-	restored, err := DeserializeInstallSnapshotArgs(data)
-	if err != nil {
-		t.Fatalf("Deserialize failed: %v", err)
-	}
-
-	if restored.Term != args.Term {
-		t.Errorf("Term mismatch")
-	}
-	if restored.LeaderID != args.LeaderID {
-		t.Errorf("LeaderID mismatch")
-	}
-	if restored.LastIncludedIndex != args.LastIncludedIndex {
-		t.Errorf("LastIncludedIndex mismatch")
-	}
-	if restored.LastIncludedTerm != args.LastIncludedTerm {
-		t.Errorf("LastIncludedTerm mismatch")
-	}
-	if !bytes.Equal(restored.Data, args.Data) {
-		t.Errorf("Data mismatch")
-	}
-}
-
-func TestInstallSnapshotSerializationEmpty(t *testing.T) {
-	args := &InstallSnapshotArgs{
-		Term:              15,
-		LeaderID:          1,
-		LastIncludedIndex: 100,
-		LastIncludedTerm:  14,
-		Data:              nil,
-	}
-
-	data := args.Serialize()
-	restored, err := DeserializeInstallSnapshotArgs(data)
-	if err != nil {
-		t.Fatalf("Deserialize failed: %v", err)
-	}
-
-	if len(restored.Data) != 0 {
-		t.Errorf("Data should be empty")
-	}
-}
-
-func TestInstallSnapshotReplySerialization(t *testing.T) {
-	reply := &InstallSnapshotReply{Term: 15}
-
-	data := reply.Serialize()
-	restored, err := DeserializeInstallSnapshotReply(data)
-	if err != nil {
-		t.Fatalf("Deserialize failed: %v", err)
-	}
-
-	if restored.Term != reply.Term {
-		t.Errorf("Term mismatch")
-	}
-}
-
 func TestDeserializeCorruptedData(t *testing.T) {
 	shortData := []byte{1, 2, 3}
 
@@ -260,13 +193,37 @@ func TestDeserializeCorruptedData(t *testing.T) {
 		t.Errorf("Expected ErrLogCorrupted for AppendEntriesReply")
 	}
 
-	_, err = DeserializeInstallSnapshotArgs(shortData)
+	_, err = DeserializeSnapshotChunk(shortData)
 	if err != ErrLogCorrupted {
-		t.Errorf("Expected ErrLogCorrupted for InstallSnapshotArgs")
+		t.Errorf("Expected ErrLogCorrupted for SnapshotChunk")
 	}
 
-	_, err = DeserializeInstallSnapshotReply(shortData)
-	if err != ErrLogCorrupted {
-		t.Errorf("Expected ErrLogCorrupted for InstallSnapshotReply")
+	// A node of an older version answers an unknown message with nothing.
+	for _, data := range [][]byte{shortData, nil} {
+		if _, err = DeserializeSnapshotChunkReply(data); err != ErrLogCorrupted {
+			t.Errorf("Expected ErrLogCorrupted for SnapshotChunkReply of %d bytes", len(data))
+		}
+	}
+}
+
+func TestSnapshotChunkSerialization(t *testing.T) {
+	for _, data := range [][]byte{[]byte("part of a snapshot"), {}} {
+		chunk := &SnapshotChunk{Term: 15, LeaderID: 1, Index: 100, SnapshotTerm: 14, Size: 4096, Offset: 512, Data: data}
+		restored, err := DeserializeSnapshotChunk(chunk.Serialize())
+		if err != nil {
+			t.Fatalf("Deserialize failed: %v", err)
+		}
+		if !reflect.DeepEqual(restored, chunk) {
+			t.Errorf("restored %+v, want %+v", restored, chunk)
+		}
+	}
+
+	reply := &SnapshotChunkReply{Term: 15, Next: 512, Installed: true}
+	restored, err := DeserializeSnapshotChunkReply(reply.Serialize())
+	if err != nil {
+		t.Fatalf("Deserialize failed: %v", err)
+	}
+	if *restored != *reply {
+		t.Errorf("restored %+v, want %+v", restored, reply)
 	}
 }

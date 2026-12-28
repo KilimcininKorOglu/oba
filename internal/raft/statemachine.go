@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/mvcc"
@@ -38,6 +39,7 @@ type ObaDBStateMachine struct {
 	logEngine     storage.StorageEngine
 	configApplier ConfigApplier
 	aclApplier    ACLApplier
+	onLogStored   func(id uint64)
 	mu            sync.Mutex
 }
 
@@ -129,6 +131,9 @@ func (sm *ObaDBStateMachine) applyLDAPCommand(cmd *Command) error {
 		// Skip if engine not available (e.g., log engine not set yet)
 		return nil
 	}
+	if cmd.DatabaseID == DBLog {
+		return sm.applyLogCommand(db, cmd)
+	}
 
 	switch cmd.Type {
 	case CmdPut:
@@ -146,23 +151,49 @@ func applyPut(db storage.StorageEngine, cmd *Command) error {
 		return err
 	}
 	return storage.Update(db, func(tx any) error {
-		// A replay finds entries it already wrote. Log entries are immutable by
-		// DN (id=...), so any entry with the DN counts as written.
+		// A replay finds entries it already wrote.
 		existing, err := db.Get(tx, entry.DN)
-		if err == nil && (cmd.DatabaseID == DBLog || entriesEqual(existing, entry)) {
+		if err == nil && entriesEqual(existing, entry) {
 			return NewApplyResultError(ApplyResultIdempotent, nil)
 		}
 		return classifyPutApplyError(db.Put(tx, entry))
 	})
 }
 
-func applyDelete(db storage.StorageEngine, cmd *Command) error {
-	if cmd.DatabaseID == DBLog {
-		// Log retention deletes are best-effort and must never block Raft replay.
-		// Skipping delete apply keeps cluster progress deterministic; retention is
-		// handled separately and can be improved without risking replication stalls.
-		return NewApplyResultError(ApplyResultIdempotent, nil)
+// applyLogCommand stores a log entry, or drops all log entries up to the one
+// that the command names.
+func (sm *ObaDBStateMachine) applyLogCommand(db storage.StorageEngine, cmd *Command) error {
+	if cmd.Type == CmdDelete {
+		return logging.Clear(db, logging.EntryID(cmd.DN))
 	}
+	entry, err := deserializeEntry(cmd.EntryData)
+	if err != nil {
+		return err
+	}
+	err = storage.Update(db, func(tx any) error {
+		stored, err := logging.StoreReplicated(db, tx, entry)
+		if err == nil && !stored {
+			return NewApplyResultError(ApplyResultIdempotent, nil)
+		}
+		return classifyPutApplyError(err)
+	})
+	if err == nil && sm.onLogStored != nil {
+		sm.onLogStored(logging.EntryID(entry.DN))
+	}
+	return err
+}
+
+// DropLogs deletes the log entries up to the ID upTo on this node.
+func (sm *ObaDBStateMachine) DropLogs(upTo uint64) error {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.logEngine == nil {
+		return nil
+	}
+	return logging.Drop(sm.logEngine, upTo)
+}
+
+func applyDelete(db storage.StorageEngine, cmd *Command) error {
 	return storage.Update(db, func(tx any) error {
 		return classifyDeleteApplyError(db.Delete(tx, cmd.DN))
 	})

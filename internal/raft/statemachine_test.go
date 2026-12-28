@@ -237,7 +237,7 @@ func (m *MockStorageEngine) Get(tx any, dn string) (*storage.Entry, error) {
 	if entry, ok := m.entries[dn]; ok {
 		return entry.Clone(), nil
 	}
-	return nil, nil
+	return nil, engine.ErrEntryNotFound
 }
 
 func (m *MockStorageEngine) Put(tx any, entry *storage.Entry) error {

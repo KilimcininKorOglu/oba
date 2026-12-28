@@ -31,6 +31,10 @@ type Transport interface {
 	// Send sends an RPC to a peer and waits for response.
 	Send(peerID uint64, msgType uint8, data []byte) ([]byte, error)
 
+	// SendAlone is like Send, but a slow answer does not hold up other calls of
+	// Send to the same peer.
+	SendAlone(peerID uint64, msgType uint8, data []byte) ([]byte, error)
+
 	// Listen starts listening for incoming RPCs.
 	Listen(handler RPCHandler) error
 
@@ -443,6 +447,12 @@ func (t *InMemoryTransport) Send(peerID uint64, msgType uint8, data []byte) ([]b
 	}
 
 	return handler(msgType, data), nil
+}
+
+// SendAlone is the same as Send, because no call of this transport waits for
+// another one.
+func (t *InMemoryTransport) SendAlone(peerID uint64, msgType uint8, data []byte) ([]byte, error) {
+	return t.Send(peerID, msgType, data)
 }
 
 // Listen starts listening for RPCs.

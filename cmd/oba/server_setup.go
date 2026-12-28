@@ -310,6 +310,7 @@ func (s *LDAPServer) setupCluster() error {
 	if logStore := s.logger.GetStore(); logStore != nil {
 		logStore.SetClusterWriter(clusterBackend)
 		clusterBackend.SetLogReceiver(logStore.ReceiveForwarded)
+		clusterBackend.SetOnLogStored(logStore.EntryStored)
 		// Set log engine on cluster backend for multi-database replication
 		clusterBackend.SetLogEngine(logStore.Engine())
 		sysLogger.Info("log store cluster replication enabled")

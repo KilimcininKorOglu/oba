@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"sync"
@@ -77,6 +78,10 @@ type Node struct {
 	// before Start.
 	storeForwarded func(data []byte) error
 
+	snapshot      snapshotFile
+	snapshotIndex uint64 // The last entry in the snapshot; only the apply loop uses it
+	transfers     snapshotTransfers
+
 	// tasks counts the goroutines of the node, so that Stop can wait for them.
 	tasks sync.WaitGroup
 
@@ -119,6 +124,11 @@ func NewNode(cfg *NodeConfig, sm StateMachine, transport Transport) (*Node, erro
 		stopCh:           make(chan struct{}),
 		applyNotifyCh:    make(chan struct{}, 1),
 		pendingProposals: make(map[uint64]*proposeRequest),
+		snapshot:         newSnapshotFile(cfg.DataDir),
+		transfers:        snapshotTransfers{sending: make(map[uint64]bool)},
+	}
+	if err := n.openSnapshot(); err != nil {
+		return nil, errors.Join(err, state.Log().Close())
 	}
 
 	// Add peers
@@ -484,10 +494,10 @@ func (n *Node) handleRPC(msgType uint8, data []byte) []byte {
 		return n.handleRequestVote(data)
 	case RPCAppendEntries:
 		return n.handleAppendEntries(data)
-	case RPCInstallSnapshot:
-		return n.handleInstallSnapshot(data)
 	case RPCForwardLog:
 		return n.handleForwardLog(data)
+	case RPCSnapshotChunk:
+		return n.handleSnapshotChunk(data)
 	default:
 		return nil
 	}
@@ -541,35 +551,36 @@ func (n *Node) grantVote(args *RequestVoteArgs) bool {
 	return granted
 }
 
+// followLeader accepts a message from the leader of term. It returns false when
+// the term is over or cannot be stored.
+func (n *Node) followLeader(term, leaderID uint64) bool {
+	if term < n.Term() || term == n.Term() && n.IsLeader() {
+		return false // A term has one leader, so another one is never valid.
+	}
+	if term > n.Term() {
+		if !n.stepDown(term) {
+			return false
+		}
+	} else if n.State() == StateCandidate {
+		// Valid leader exists, step down
+		n.stepDown(term)
+	}
+
+	// Reset election timer (valid leader)
+	n.resetElectionTimer()
+	n.state.SetLeaderID(leaderID)
+	return true
+}
+
 func (n *Node) handleAppendEntries(data []byte) []byte {
 	args, err := DeserializeAppendEntriesArgs(data)
 	if err != nil {
 		return (&AppendEntriesReply{Term: n.Term()}).Serialize()
 	}
 
+	accepted := n.followLeader(args.Term, args.LeaderID)
 	reply := &AppendEntriesReply{Term: n.Term()}
-
-	// Reply false if term < currentTerm
-	if args.Term < n.Term() {
-		return reply.Serialize()
-	}
-
-	// Update term if needed
-	if args.Term > n.Term() {
-		if !n.stepDown(args.Term) {
-			return reply.Serialize()
-		}
-		reply.Term = args.Term
-	} else if n.State() == StateCandidate {
-		// Valid leader exists, step down
-		n.stepDown(args.Term)
-	}
-
-	// Reset election timer (valid leader)
-	n.resetElectionTimer()
-	n.state.SetLeaderID(args.LeaderID)
-
-	if !n.checkPrevEntry(args, reply) {
+	if !accepted || !n.checkPrevEntry(args, reply) {
 		return reply.Serialize()
 	}
 	if err := n.appendEntries(args); err != nil {
@@ -594,8 +605,9 @@ func (n *Node) handleAppendEntries(data []byte) []byte {
 // If not, it sets the conflict fields of reply.
 func (n *Node) checkPrevEntry(args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
 	log := n.state.Log()
-	if args.PrevLogIndex == 0 {
-		return true
+	base := log.BaseIndex()
+	if args.PrevLogIndex <= base {
+		return true // Committed entries are the same on every node.
 	}
 	if args.PrevLogIndex > log.LastIndex() {
 		reply.ConflictIndex = log.LastIndex() + 1
@@ -608,7 +620,7 @@ func (n *Node) checkPrevEntry(args *AppendEntriesArgs, reply *AppendEntriesReply
 
 	// Report the first index of the conflicting term
 	first := args.PrevLogIndex
-	for first > 1 && log.TermAt(first-1) == term {
+	for first > base+1 && log.TermAt(first-1) == term {
 		first--
 	}
 	reply.ConflictTerm = term
@@ -626,7 +638,7 @@ func (n *Node) appendEntries(args *AppendEntriesArgs) error {
 			return fmt.Errorf("%w: got entry %d, want %d", ErrLogCorrupted, entry.Index, index)
 		}
 		if index <= log.LastIndex() {
-			if log.TermAt(index) == entry.Term {
+			if index <= log.BaseIndex() || log.TermAt(index) == entry.Term {
 				continue
 			}
 			log.TruncateFrom(index)
@@ -636,52 +648,6 @@ func (n *Node) appendEntries(args *AppendEntriesArgs) error {
 		}
 	}
 	return nil
-}
-
-func (n *Node) handleInstallSnapshot(data []byte) []byte {
-	args, err := DeserializeInstallSnapshotArgs(data)
-	if err != nil {
-		return (&InstallSnapshotReply{Term: n.Term()}).Serialize()
-	}
-
-	reply := &InstallSnapshotReply{Term: n.Term()}
-
-	// Reply if term < currentTerm
-	if args.Term < n.Term() {
-		return reply.Serialize()
-	}
-
-	// Update term if needed
-	if args.Term > n.Term() {
-		if !n.stepDown(args.Term) {
-			return reply.Serialize()
-		}
-		reply.Term = args.Term
-	}
-
-	n.resetElectionTimer()
-	n.state.SetLeaderID(args.LeaderID)
-
-	// Apply snapshot to state machine
-	if n.stateMachine != nil {
-		if err := n.stateMachine.Restore(args.Data); err != nil {
-			n.logger.Error("failed to restore snapshot", "error", err)
-			return reply.Serialize()
-		}
-		n.logger.Info("snapshot restored successfully", "lastIncludedIndex", args.LastIncludedIndex)
-	}
-
-	// Update state - set both commit and applied to snapshot's last index
-	// This prevents re-applying old log entries
-	n.state.SetCommitIndex(args.LastIncludedIndex)
-	n.notifyApply()
-	n.state.SetLastApplied(args.LastIncludedIndex)
-	n.persistLastApplied()
-
-	// Truncate log entries that are included in the snapshot
-	n.state.Log().TruncateBefore(args.LastIncludedIndex + 1)
-
-	return reply.Serialize()
 }
 
 func (n *Node) sendRequestVote(peerID uint64, args *RequestVoteArgs) (*RequestVoteReply, error) {
@@ -714,18 +680,16 @@ func (n *Node) replicateTo(peerID uint64) {
 		return
 	}
 
+	// Without the next entry in the log this is only a heartbeat. It still finds
+	// out whether the peer has everything that the snapshot replaced.
 	nextIndex := n.state.GetNextIndex(peerID)
-	prevLogIndex := nextIndex - 1
-	prevLogTerm := n.state.Log().TermAt(prevLogIndex)
-
-	// Get entries to send
-	entries := n.state.Log().batchFrom(nextIndex)
+	previous, entries, inLog := n.state.Log().batchFrom(nextIndex)
 
 	args := &AppendEntriesArgs{
 		Term:         n.Term(),
 		LeaderID:     n.id,
-		PrevLogIndex: prevLogIndex,
-		PrevLogTerm:  prevLogTerm,
+		PrevLogIndex: previous.Index,
+		PrevLogTerm:  previous.Term,
 		Entries:      entries,
 		LeaderCommit: n.state.CommitIndex(),
 	}
@@ -740,20 +704,18 @@ func (n *Node) replicateTo(peerID uint64) {
 		return
 	}
 
-	if reply.Success {
-		n.state.SetNextIndex(peerID, nextIndex+uint64(len(entries)))
-		n.state.SetMatchIndex(peerID, nextIndex+uint64(len(entries))-1)
+	switch {
+	case reply.Success:
+		matched := previous.Index + uint64(len(entries))
+		n.state.SetNextIndex(peerID, matched+1)
+		n.state.SetMatchIndex(peerID, matched)
 		n.updateCommitIndex()
-	} else {
-		// Decrement nextIndex and retry
-		if reply.ConflictTerm > 0 {
-			n.state.SetNextIndex(peerID, reply.ConflictIndex)
-		} else {
-			newNext := n.state.GetNextIndex(peerID)
-			if newNext > 1 {
-				n.state.SetNextIndex(peerID, newNext-1)
-			}
-		}
+	case !inLog:
+		n.startSnapshot(peerID)
+	case reply.ConflictIndex > 0:
+		n.state.SetNextIndex(peerID, min(reply.ConflictIndex, nextIndex))
+	case nextIndex > 1:
+		n.state.SetNextIndex(peerID, nextIndex-1)
 	}
 }
 
@@ -868,7 +830,7 @@ func (n *Node) notifyApply() {
 func (n *Node) applyLoop() {
 	n.logger.Info("applyLoop started")
 	for {
-		if !n.applyCommitted() {
+		if !n.installReceived() || !n.applyCommitted() {
 			n.shutdown()
 			return
 		}
@@ -904,6 +866,7 @@ func (n *Node) applyCommitted() bool {
 		if !n.applyEntry(index, entry) {
 			return false
 		}
+		n.snapshotIfDue()
 	}
 	return true
 }

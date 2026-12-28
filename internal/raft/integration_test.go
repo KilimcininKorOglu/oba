@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -87,7 +88,7 @@ func TestClusterCommitIndex(t *testing.T) {
 	for i := range 5 {
 		cmd := &Command{
 			Type: CmdPut,
-			DN:   "cn=test" + itoa(uint64(i)) + ",dc=example,dc=com",
+			DN:   "cn=test" + strconv.Itoa(i) + ",dc=example,dc=com",
 		}
 		if err := leader.Propose(cmd); err != nil {
 			t.Fatalf("Propose %d failed: %v", i, err)
@@ -192,7 +193,7 @@ func TestFiveNodeCluster(t *testing.T) {
 	for i := range 10 {
 		cmd := &Command{
 			Type: CmdPut,
-			DN:   "cn=user" + itoa(uint64(i)) + ",dc=example,dc=com",
+			DN:   "cn=user" + strconv.Itoa(i) + ",dc=example,dc=com",
 		}
 		if err := leader.Propose(cmd); err != nil {
 			t.Fatalf("Propose failed: %v", err)
@@ -207,46 +208,6 @@ func TestFiveNodeCluster(t *testing.T) {
 		if node.state.Log().Len() < 5 {
 			t.Errorf("Node %d has too few log entries", node.ID())
 		}
-	}
-}
-
-func TestSnapshotIntegration(t *testing.T) {
-	dir := t.TempDir()
-	store, err := NewSnapshotStore(dir)
-	if err != nil {
-		t.Fatalf("NewSnapshotStore failed: %v", err)
-	}
-
-	sm := NewMockStateMachine()
-	sm.snapshot = []byte("test state data")
-
-	snapshotter := NewSnapshotter(store, sm, &SnapshotPolicy{
-		LogSizeThreshold: 10,
-	})
-
-	// Should snapshot at 10 entries
-	if !snapshotter.ShouldSnapshot(10) {
-		t.Error("Should trigger snapshot at threshold")
-	}
-
-	// Create snapshot
-	snap, err := snapshotter.CreateSnapshot(100, 5)
-	if err != nil {
-		t.Fatalf("CreateSnapshot failed: %v", err)
-	}
-
-	if snap.LastIncludedIndex != 100 {
-		t.Errorf("LastIncludedIndex mismatch")
-	}
-
-	// Load and verify
-	loaded, err := snapshotter.LoadLatest()
-	if err != nil {
-		t.Fatalf("LoadLatest failed: %v", err)
-	}
-
-	if loaded.LastIncludedIndex != 100 {
-		t.Errorf("Loaded snapshot mismatch")
 	}
 }
 
@@ -347,7 +308,7 @@ func TestLogOperations(t *testing.T) {
 			Index:   i,
 			Term:    (i-1)/3 + 1, // Terms: 1,1,1,2,2,2,3,3,3,4
 			Type:    LogEntryCommand,
-			Command: []byte("cmd" + itoa(i)),
+			Command: []byte("cmd" + strconv.FormatUint(i, 10)),
 		})
 	}
 

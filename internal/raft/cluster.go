@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -25,7 +26,6 @@ type ClusterBackend struct {
 	node         *Node
 	config       *config.ClusterConfig
 	transport    *TCPTransport
-	snapStore    *SnapshotStore
 	logger       Logger
 
 	// Config and ACL appliers for replication
@@ -68,12 +68,6 @@ func NewClusterBackend(cfg *ClusterBackendConfig) (*ClusterBackend, error) {
 	// Create transport
 	transport := NewTCPTransport(cc.RaftAddr, peerAddrs)
 
-	// Create snapshot store
-	snapStore, err := NewSnapshotStore(cc.DataDir)
-	if err != nil {
-		return nil, err
-	}
-
 	// Create state machine
 	stateMachine := NewObaDBStateMachine(cfg.Engine)
 
@@ -90,6 +84,7 @@ func NewClusterBackend(cfg *ClusterBackendConfig) (*ClusterBackend, error) {
 		ElectionTimeout:  cmp.Or(cc.ElectionTimeout, 150*time.Millisecond),
 		HeartbeatTimeout: cmp.Or(cc.HeartbeatTimeout, 50*time.Millisecond),
 		DataDir:          cc.DataDir,
+		SnapshotInterval: cc.SnapshotInterval,
 	}
 
 	// Create Raft node
@@ -106,7 +101,6 @@ func NewClusterBackend(cfg *ClusterBackendConfig) (*ClusterBackend, error) {
 		node:         node,
 		config:       cc,
 		transport:    transport,
-		snapStore:    snapStore,
 		logger:       &defaultLogger{},
 	}
 
@@ -147,16 +141,15 @@ func (cb *ClusterBackend) SetACLApplier(applier ACLApplier) {
 }
 
 // Start starts the cluster backend and Raft node.
-// On startup, clears the main engine and replays all Raft logs.
+// It rebuilds the main database from the latest snapshot and the log entries
+// after it. Set the log engine and the config and ACL appliers before.
 func (cb *ClusterBackend) Start() error {
-	// Clear main engine before replaying logs
-	// This ensures the state machine is rebuilt from the Raft log
 	if err := cb.stateMachine.ClearMainEngine(); err != nil {
 		return fmt.Errorf("failed to clear main engine: %w", err)
 	}
-	// Force full replay after clearing state. Persisted lastApplied may be ahead
-	// of zero and would otherwise skip older committed log entries.
-	cb.node.state.SetLastApplied(0)
+	if err := cb.node.restoreState(); err != nil {
+		return err
+	}
 	return cb.node.Start()
 }
 
@@ -268,15 +261,27 @@ func (cb *ClusterBackend) PutLog(entry *storage.Entry) error {
 	return cb.node.Propose(cmd)
 }
 
-// DeleteLog removes a log entry through Raft consensus.
+// DeleteLogs removes the log entries up to the ID upTo on all nodes.
 // Only the leader can accept writes.
-func (cb *ClusterBackend) DeleteLog(dn string) error {
+func (cb *ClusterBackend) DeleteLogs(upTo uint64) error {
 	if !cb.IsLeader() {
 		return ErrNotLeader
 	}
 
-	cmd := CreateDeleteCommandForDB(dn, DBLog)
+	cmd := CreateDeleteCommandForDB(logging.EntryDN(upTo), DBLog)
 	return cb.node.Propose(cmd)
+}
+
+// DropLogs removes the log entries up to the ID upTo on this node only. Each
+// node keeps its log database within its own limit.
+func (cb *ClusterBackend) DropLogs(upTo uint64) error {
+	return cb.stateMachine.DropLogs(upTo)
+}
+
+// SetOnLogStored sets the function that learns the ID of each new log entry. It
+// runs in the apply loop and must not wait. Call it before Start.
+func (cb *ClusterBackend) SetOnLogStored(stored func(id uint64)) {
+	cb.stateMachine.onLogStored = stored
 }
 
 // Get retrieves an entry from local storage.

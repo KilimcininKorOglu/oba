@@ -48,6 +48,7 @@ type NodeConfig struct {
 	ElectionTimeout  time.Duration // Election timeout base
 	HeartbeatTimeout time.Duration // Heartbeat interval
 	DataDir          string        // Directory for persistent state
+	SnapshotInterval uint64        // Entries between two snapshots (0 = no snapshots)
 }
 
 // DefaultNodeConfig returns default configuration.
@@ -321,6 +322,14 @@ func (s *NodeState) LastApplied() uint64 {
 func (s *NodeState) SetLastApplied(index uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.lastApplied = index
+}
+
+// advanceTo records that the state machine stands at index, which is committed.
+func (s *NodeState) advanceTo(index uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.commitIndex = max(s.commitIndex, index)
 	s.lastApplied = index
 }
 

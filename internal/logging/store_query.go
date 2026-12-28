@@ -84,6 +84,11 @@ func (o QueryOptions) newestFirst(entries []LogEntry) []LogEntry {
 // Query searches log entries with the given filters.
 // It returns the requested page and the total number of matches.
 func (s *LogStore) Query(opts QueryOptions) ([]LogEntry, int, error) {
+	if opts.IncludeArchive {
+		// An entry on its way to the archive is in both places for a moment.
+		s.dropMu.Lock()
+		defer s.dropMu.Unlock()
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 

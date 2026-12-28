@@ -90,7 +90,7 @@ cluster:
       addr: "node3:4445"
   electionTimeout: 150ms       # Leader election timeout
   heartbeatTimeout: 50ms       # Heartbeat interval
-  snapshotInterval: 10000      # Entries before snapshot
+  snapshotInterval: 10000      # Log entries between two snapshots (default 10000, 0 = never)
   dataDir: "/var/lib/oba/raft" # Raft data directory
 ```
 
@@ -260,6 +260,16 @@ done
 4. Once majority acknowledges, entry is committed
 5. Leader applies to state machine and responds to client
 
+### Snapshots and Log Compaction
+
+Each node writes every change to `raft.log` in its `dataDir`. To keep this file short, a node saves its complete state in `snapshot.dat` after each `snapshotInterval` entries and then removes the older entries from the log. The last tenth of the interval stays in the log for followers that are only a little behind.
+
+- At start, a node loads the snapshot and applies the log entries after it
+- A new node, or a node that was away for a long time, gets the snapshot from the leader over the Raft address and then the entries after it
+- `snapshot.dat` and `raft.log` belong together. If the snapshot is missing or damaged, the node does not start. To repair the node, stop it, move its `dataDir` away and start it again, so that it gets the state from the leader. Do this for one node at a time, while the majority of the cluster runs
+- With `snapshotInterval: 0` the log grows without limit
+- During an upgrade from a version without snapshots, a node of the older version that is far behind stays behind until you upgrade it. Upgrade all nodes, and do not go back to the older version after the first snapshot, because it cannot read the shorter log
+
 ### Consistency Guarantees
 
 - All writes go through the leader
@@ -309,7 +319,7 @@ docker compose -f docker-compose.cluster.yml logs oba-node1 | grep "entry commit
 3. Use dedicated network for Raft traffic
 4. Monitor cluster health with `/api/v1/cluster/health`
 5. Set up alerting for leader changes
-6. Regular backup of Raft snapshots
+6. Back up the directory with `oba backup`. The snapshots of Raft are not a backup, because each one replaces the one before
 7. Use TLS for Raft RPC in production (configure `raftTLSCert`, `raftTLSKey`)
 
 ## Configuration and ACL Synchronization
@@ -335,6 +345,8 @@ All logs from any node are replicated to all nodes in the cluster:
 - Leader writes logs through Raft consensus for cluster-wide replication
 - Each log entry includes `nodeId` in fields to identify which node generated the log
 - Failed forwards are buffered and retried automatically (no log loss)
+- `logging.store.maxEntries` limits the log database of each node. Each node moves older entries to its own `archiveDir`. Without an `archiveDir` it deletes them
+- The nodes move old entries in groups of a tenth of `maxEntries`, but at least 100, or `maxEntries` when that is less than 100. The database can hold that many entries more than the limit
 - Web UI shows "Node" column to identify log source
 
 Example log entry with nodeId:

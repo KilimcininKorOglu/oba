@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -59,12 +60,20 @@ type LogStore struct {
 
 	idMu   sync.Mutex // guards idTerm; taken before mu
 	idTerm uint64     // the term as the leader for which nextID is current
+
+	dropMu   sync.Mutex    // held while entries move to the archive; taken before mu
+	dropped  atomic.Uint64 // the ID of the last dropped entry of a cluster node
+	newest   atomic.Uint64 // the ID of the last stored entry of a cluster node
+	trimming atomic.Bool   // a background job removes old entries
 }
 
 // ClusterWriter interface for cluster-aware write operations.
 type ClusterWriter interface {
 	PutLog(entry *storage.Entry) error
-	DeleteLog(dn string) error
+	// DeleteLogs deletes the entries up to an ID on all nodes, DropLogs only on
+	// this node.
+	DeleteLogs(upTo uint64) error
+	DropLogs(upTo uint64) error
 	IsLeader() bool
 	LeaderAddr() string
 	NodeID() uint64
@@ -139,10 +148,15 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	return store, nil
 }
 
-// loadNextID continues after the highest stored ID. It never lowers nextID.
+// loadNextID continues after the highest ID that was ever stored. It never lowers
+// nextID.
 func (s *LogStore) loadNextID() error {
-	var maxID uint64
-	err := s.forEachEntry(func(_ string, entry LogEntry) {
+	maxID, err := Dropped(s.db)
+	if err != nil {
+		return err
+	}
+	s.dropped.Store(maxID)
+	err = s.forEachEntry(func(_ string, entry LogEntry) {
 		maxID = max(maxID, entry.ID)
 	})
 	s.nextID = max(s.nextID, maxID+1)
@@ -198,9 +212,9 @@ func (s *LogStore) Write(level, msg, source, user, requestID string, fields map[
 	return s.writeCluster(cw, stored)
 }
 
-// accept gives the entry an ID. In a cluster the leader replaces that ID. Without
-// a cluster writer accept also stores or buffers the entry and returns a nil
-// writer.
+// accept prepares an entry for the cluster writer. Its ID comes later from the
+// leader. Without a cluster writer accept stores or buffers the entry and returns
+// a nil writer.
 func (s *LogStore) accept(entry LogEntry) (ClusterWriter, *storage.Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -208,9 +222,6 @@ func (s *LogStore) accept(entry LogEntry) (ClusterWriter, *storage.Entry, error)
 	if s.db == nil {
 		return nil, nil, nil
 	}
-
-	entry.ID = s.nextID
-	s.nextID++
 
 	if s.clusterWriter != nil {
 		entry.Fields = withNodeID(entry.Fields, s.clusterWriter.NodeID())
@@ -226,6 +237,8 @@ func (s *LogStore) accept(entry LogEntry) (ClusterWriter, *storage.Entry, error)
 		return nil, nil, nil
 	}
 
+	entry.ID = s.nextID
+	s.nextID++
 	return nil, nil, s.writeLocal(logEntryToEntry(entry))
 }
 
@@ -258,8 +271,7 @@ func (s *LogStore) writeLocal(entry *storage.Entry) error {
 }
 
 // trimOldEntries archives and removes the oldest entries above maxEntries.
-// It is for the standalone mode; in cluster mode deletes through Raft would
-// stall the apply loop, so replicated entries stay append-only.
+// It is for the standalone mode; EntryStored does it in a cluster.
 // The caller holds s.mu.
 func (s *LogStore) trimOldEntries() error {
 	type storedEntry struct {
@@ -312,22 +324,18 @@ func (s *LogStore) deleteLocal(dns []string) error {
 	})
 }
 
-// deleteEntries deletes the entries, through Raft in cluster mode.
-// The caller holds s.mu.
-func (s *LogStore) deleteEntries(dns []string) error {
-	if s.clusterWriter == nil {
-		return s.deleteLocal(dns)
-	}
-	for _, dn := range dns {
-		if err := s.clusterWriter.DeleteLog(dn); err != nil {
-			return fmt.Errorf("delete %s: %w", dn, err)
-		}
-	}
-	return nil
+// writer returns the cluster writer, or nil in standalone mode.
+func (s *LogStore) writer() ClusterWriter {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.clusterWriter
 }
 
 // Clear removes all log entries.
 func (s *LogStore) Clear() error {
+	if cw := s.writer(); cw != nil {
+		return s.takeAll(cw, func([]LogEntry) error { return nil })
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -340,15 +348,10 @@ func (s *LogStore) Clear() error {
 	if err != nil {
 		return err
 	}
-	if err := s.deleteEntries(dns); err != nil {
+	if err := s.deleteLocal(dns); err != nil {
 		return err
 	}
-
-	// In cluster mode the state machine keeps the entries, and it skips a new
-	// entry whose ID exists. The IDs therefore continue there.
-	if s.clusterWriter == nil {
-		s.nextID = 1
-	}
+	s.nextID = 1
 	return nil
 }
 
@@ -356,6 +359,15 @@ func (s *LogStore) Clear() error {
 func (s *LogStore) ArchiveNow() (*ArchiveFile, error) {
 	if s.archive == nil {
 		return nil, fmt.Errorf("archiving not enabled")
+	}
+	if cw := s.writer(); cw != nil {
+		var file *ArchiveFile
+		err := s.takeAll(cw, func(entries []LogEntry) error {
+			var err error
+			file, err = s.archive.Archive(entries)
+			return err
+		})
+		return file, err
 	}
 
 	s.mu.Lock()
@@ -379,11 +391,13 @@ func (s *LogStore) ArchiveNow() (*ArchiveFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return archiveFile, s.deleteEntries(dns)
+	return archiveFile, s.deleteLocal(dns)
 }
 
 // Close closes the log store and releases resources.
 func (s *LogStore) Close() error {
+	s.dropMu.Lock() // A running archive job ends first.
+	defer s.dropMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

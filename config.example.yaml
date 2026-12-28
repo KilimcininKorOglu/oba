@@ -155,7 +155,8 @@ cluster:
   electionTimeout: 150ms
   # Heartbeat interval (must be less than electionTimeout)
   heartbeatTimeout: 50ms
-  # Snapshot after N log entries (0 = disabled)
+  # Save the state and shorten the Raft log after N log entries
+  # (default 10000, 0 = never, the log then grows without limit)
   snapshotInterval: 10000
   # Raft data directory (for persistent state and snapshots)
   dataDir: "/var/lib/oba/raft"

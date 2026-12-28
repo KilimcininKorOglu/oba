@@ -566,7 +566,7 @@ Response includes replication status:
 }
 ```
 
-A replicated change is stored in the Raft log and not in the config files. Each node applies it again at start.
+A replicated change is stored in the Raft log and its snapshot, and not in the config files. Each node applies it again at start.
 
 Note: File-based operations (reload, save) only affect the local node. For cluster-wide changes, use the REST API on the leader node.
 

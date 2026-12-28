@@ -20,12 +20,13 @@ func (f *fakeCluster) PutLog(entry *storage.Entry) error {
 	f.put = append(f.put, entry.DN)
 	return nil
 }
-func (f *fakeCluster) DeleteLog(string) error { return nil }
-func (f *fakeCluster) IsLeader() bool         { return true }
-func (f *fakeCluster) LeaderAddr() string     { return "" }
-func (f *fakeCluster) NodeID() uint64         { return 1 }
-func (f *fakeCluster) Term() uint64           { return 1 }
-func (f *fakeCluster) LeaderReady() bool      { return true }
+func (f *fakeCluster) DeleteLogs(uint64) error { return nil }
+func (f *fakeCluster) DropLogs(uint64) error   { return nil }
+func (f *fakeCluster) IsLeader() bool          { return true }
+func (f *fakeCluster) LeaderAddr() string      { return "" }
+func (f *fakeCluster) NodeID() uint64          { return 1 }
+func (f *fakeCluster) Term() uint64            { return 1 }
+func (f *fakeCluster) LeaderReady() bool       { return true }
 
 func (f *fakeCluster) ForwardLog([]byte) (bool, error) {
 	return false, errors.New("a leader does not forward")

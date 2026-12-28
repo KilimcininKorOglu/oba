@@ -62,36 +62,42 @@ func startCluster(t *testing.T, dir string, peers []config.PeerConfig, changes .
 	t.Helper()
 	var servers []*LDAPServer
 	for _, peer := range peers {
-		nodeDir := filepath.Join(dir, strconv.FormatUint(peer.ID, 10))
-		cfg := config.DefaultConfig()
-		cfg.ACLFile = aclFileIn(t, nodeDir)
-		cfg.Directory = config.DirectoryConfig{BaseDN: "dc=example,dc=com", RootDN: rootDN, RootPassword: rootPW}
-		cfg.REST.Enabled = true
-		cfg.REST.Address = freeAddr(t)
-		cfg.Cluster = config.ClusterConfig{
-			Enabled:  true,
-			NodeID:   peer.ID,
-			RaftAddr: peer.Addr,
-			DataDir:  filepath.Join(nodeDir, "raft"),
-			Peers:    peers,
-			// A busy test machine must not cause an election.
-			ElectionTimeout:  time.Second,
-			HeartbeatTimeout: 100 * time.Millisecond,
-		}
-		for _, change := range changes {
-			change(nodeDir, cfg)
-		}
-		srv, err := newOfflineServer(cfg, filepath.Join(nodeDir, "data"))
-		if err != nil {
-			t.Fatalf("NewServer: %v", err)
-		}
-		srv.setConfigFile(&serveOptions{configFile: filepath.Join(nodeDir, "config.yaml")}) // The settings replicate only with a file.
-		if err := srv.Start(); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		servers = append(servers, srv)
+		servers = append(servers, startNode(t, dir, peer, peers, changes...))
 	}
 	return servers
+}
+
+// startNode starts the server of one peer.
+func startNode(t *testing.T, dir string, peer config.PeerConfig, peers []config.PeerConfig, changes ...func(nodeDir string, cfg *config.Config)) *LDAPServer {
+	t.Helper()
+	nodeDir := filepath.Join(dir, strconv.FormatUint(peer.ID, 10))
+	cfg := config.DefaultConfig()
+	cfg.ACLFile = aclFileIn(t, nodeDir)
+	cfg.Directory = config.DirectoryConfig{BaseDN: "dc=example,dc=com", RootDN: rootDN, RootPassword: rootPW}
+	cfg.REST.Enabled = true
+	cfg.REST.Address = freeAddr(t)
+	cfg.Cluster = config.ClusterConfig{
+		Enabled:  true,
+		NodeID:   peer.ID,
+		RaftAddr: peer.Addr,
+		DataDir:  filepath.Join(nodeDir, "raft"),
+		Peers:    peers,
+		// A busy test machine must not cause an election.
+		ElectionTimeout:  time.Second,
+		HeartbeatTimeout: 100 * time.Millisecond,
+	}
+	for _, change := range changes {
+		change(nodeDir, cfg)
+	}
+	srv, err := newOfflineServer(cfg, filepath.Join(nodeDir, "data"))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.setConfigFile(&serveOptions{configFile: filepath.Join(nodeDir, "config.yaml")}) // The settings replicate only with a file.
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return srv
 }
 
 func stopCluster(t *testing.T, servers []*LDAPServer) {

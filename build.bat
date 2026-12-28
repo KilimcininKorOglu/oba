@@ -122,7 +122,7 @@ goto %~1
 :clean-cluster-data
     for %%d in (docker-cluster\node1 docker-cluster\node2 docker-cluster\node3) do (
         if exist %%d (
-            for /r %%d %%f in (*.oba *.dat raft.log oba.pid) do del /q "%%f" 2>nul
+            for /r %%d %%f in (*.oba *.dat raft.log oba.pid logs_*.json*) do del /q "%%f" 2>nul
         )
     )
     goto end

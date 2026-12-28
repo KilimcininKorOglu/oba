@@ -63,5 +63,8 @@ func DefaultConfig() *Config {
 			RateLimit:   100,
 			CORSOrigins: []string{"*"},
 		},
+		Cluster: ClusterConfig{
+			SnapshotInterval: 10000,
+		},
 	}
 }

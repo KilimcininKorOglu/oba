@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
+	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -112,10 +115,20 @@ func (sm *ObaDBStateMachine) Restore(data []byte) error {
 		return err
 	}
 
-	if err := restoreEngine(sm.mainEngine, sections.main); err != nil {
+	// Decode everything first: a corrupt snapshot must not change a database.
+	entries, err := decodeEntries(sections.main)
+	if err != nil {
+		return fmt.Errorf("read main database: %w", err)
+	}
+	logs, err := decodeEntries(sections.log)
+	if err != nil {
+		return fmt.Errorf("read log database: %w", err)
+	}
+
+	if err := replaceEntries(sm.mainEngine, entries); err != nil {
 		return fmt.Errorf("restore main database: %w", err)
 	}
-	if err := restoreEngine(sm.logEngine, sections.log); err != nil {
+	if err := mergeLogs(sm.logEngine, logs); err != nil {
 		return fmt.Errorf("restore log database: %w", err)
 	}
 	if err := sm.restoreConfig(sections.config); err != nil {
@@ -172,33 +185,123 @@ func readSnapshot(data []byte) (*snapshotSections, error) {
 	return sections, nil
 }
 
-// restoreEngine replaces all entries of one database with the snapshot data. It
-// does nothing when the snapshot or the node does not have the database.
-func restoreEngine(db storage.StorageEngine, data []byte) error {
-	if len(data) == 0 || db == nil {
-		return nil
-	}
+// restoreBatch is the number of entries that a restore writes in one transaction.
+const restoreBatch = 500
 
-	// Decode everything first: a corrupt snapshot must not empty the database.
-	entries, err := decodeEntries(data)
+// replaceEntries makes entries the content of the database. It writes only what
+// is different, because clients of a running node search at the same time.
+func replaceEntries(db storage.StorageEngine, entries []*storage.Entry) error {
+	changed := make(map[string]*storage.Entry, len(entries))
+	for _, entry := range entries {
+		changed[entry.DN] = entry
+	}
+	var removed []string
+	var renamed []*storage.Entry
+	err := forEachEntry(db, func(old *storage.Entry) {
+		entry, exists := changed[old.DN]
+		switch {
+		case !exists:
+			removed = append(removed, old.DN)
+		case entriesEqual(old, entry):
+			delete(changed, old.DN)
+		case extractCanonicalUID(old.Attributes) != extractCanonicalUID(entry.Attributes):
+			renamed = append(renamed, withoutUID(entry))
+		}
+	})
 	if err != nil {
 		return err
 	}
-	if err := deleteAllEntries(db); err != nil {
+
+	if err := deleteEntries(db, removed); err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	// Two entries can have exchanged their uid, and the database refuses the same
+	// uid twice. So each old uid goes before a new one comes.
+	if err := putEntries(db, renamed); err != nil {
+		return err
+	}
+	return putEntries(db, slices.DeleteFunc(entries, func(entry *storage.Entry) bool {
+		return changed[entry.DN] == nil
+	}))
+}
+
+// withoutUID returns a copy of the entry that has no uid.
+func withoutUID(entry *storage.Entry) *storage.Entry {
+	copied := entry.Clone()
+	maps.DeleteFunc(copied.Attributes, func(name string, _ [][]byte) bool {
+		return strings.EqualFold(name, "uid")
+	})
+	return copied
+}
+
+func putEntries(db storage.StorageEngine, entries []*storage.Entry) error {
+	return inBatches(db, entries, func(tx any, entry *storage.Entry) error {
+		return db.Put(tx, entry)
+	})
+}
+
+// inBatches calls write for each entry, with one transaction for many entries.
+func inBatches(db storage.StorageEngine, entries []*storage.Entry, write func(tx any, entry *storage.Entry) error) error {
+	for batch := range slices.Chunk(entries, restoreBatch) {
 		if err := storage.Update(db, func(tx any) error {
-			return db.Put(tx, entry)
+			for _, entry := range batch {
+				if err := write(tx, entry); err != nil {
+					return fmt.Errorf("put entry %q: %w", entry.DN, err)
+				}
+			}
+			return nil
 		}); err != nil {
-			return fmt.Errorf("put entry %q: %w", entry.DN, err)
+			return err
 		}
 	}
 	return nil
 }
 
-// decodeEntries decodes the output of snapshotEngine.
+// mergeLogs adds the log entries of a snapshot and drops those that an
+// administrator removed. The node keeps newer entries, which it can have already,
+// because the log database stays as it is at a start. It also keeps older ones
+// than the sender has, until it moves them to its own archive.
+func mergeLogs(db storage.StorageEngine, entries []*storage.Entry) error {
+	if db == nil || len(entries) == 0 {
+		return nil
+	}
+	if err := inBatches(db, entries, func(tx any, entry *storage.Entry) error {
+		_, err := logging.StoreReplicated(db, tx, entry)
+		return err
+	}); err != nil {
+		return err
+	}
+	cleared, err := logging.ClearedIn(entries)
+	if err != nil {
+		return err
+	}
+	if cleared > 0 {
+		if err := logging.Clear(db, cleared); err != nil {
+			return err
+		}
+	}
+	return skipMissingLogs(db)
+}
+
+// skipMissingLogs marks the IDs before the oldest log entry as dropped, so that a
+// new node does not look for millions of entries that it never had.
+func skipMissingLogs(db storage.StorageEngine) error {
+	var oldest uint64
+	if err := forEachEntry(db, func(entry *storage.Entry) {
+		if id := logging.EntryID(entry.DN); id > 0 && (oldest == 0 || id < oldest) {
+			oldest = id
+		}
+	}); err != nil || oldest == 0 {
+		return err
+	}
+	return logging.Skip(db, oldest-1)
+}
+
+// decodeEntries decodes the output of snapshotEngine. No data means no entries.
 func decodeEntries(data []byte) ([]*storage.Entry, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
 	d := decoder{data: data}
 	var entries []*storage.Entry
 	for range d.uint32() {
@@ -215,7 +318,7 @@ func decodeEntries(data []byte) ([]*storage.Entry, error) {
 	return entries, d.err()
 }
 
-// deleteAllEntries deletes every entry of db in one transaction.
+// deleteAllEntries deletes every entry of db.
 func deleteAllEntries(db storage.StorageEngine) error {
 	var dns []string
 	if err := forEachEntry(db, func(entry *storage.Entry) {
@@ -225,6 +328,11 @@ func deleteAllEntries(db storage.StorageEngine) error {
 	}); err != nil {
 		return err
 	}
+	return deleteEntries(db, dns)
+}
+
+// deleteEntries deletes the entries in one transaction.
+func deleteEntries(db storage.StorageEngine, dns []string) error {
 	if len(dns) == 0 {
 		return nil
 	}

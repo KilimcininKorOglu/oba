@@ -94,7 +94,7 @@ logs-cluster:
 	docker compose -f docker-compose.cluster.yml logs -f
 
 clean-cluster-data:
-	find docker-cluster/node1 docker-cluster/node2 docker-cluster/node3 -type f \( -name '*.oba' -o -name '*.dat' -o -name 'raft.log' -o -name 'oba.pid' \) -delete
+	find docker-cluster/node1 docker-cluster/node2 docker-cluster/node3 -type f \( -name '*.oba' -o -name '*.dat' -o -name 'raft.log' -o -name 'oba.pid' -o -name 'logs_*.json*' \) -delete
 	find docker-cluster/node1 docker-cluster/node2 docker-cluster/node3 -mindepth 1 -type d -empty -delete
 
 verify-cluster:
