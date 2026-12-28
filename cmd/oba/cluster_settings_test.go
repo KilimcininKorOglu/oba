@@ -38,6 +38,16 @@ func startRESTCluster(t *testing.T) *restCluster {
 	c := &restCluster{t: t, dir: filepath.Join(t.TempDir(), "nodes"), peers: peers}
 	c.servers = startCluster(t, c.dir, peers)
 	t.Cleanup(func() { stopCluster(t, c.servers) })
+	// The other nodes learn of a new leader from its first message.
+	waitFor(t, "every node knows the leader", func() bool {
+		id := c.leader().config.Cluster.NodeID
+		for _, srv := range c.servers {
+			if srv.clusterBackend.LeaderID() != id {
+				return false
+			}
+		}
+		return true
+	})
 	return c
 }
 
