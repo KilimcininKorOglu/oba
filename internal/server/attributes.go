@@ -2,6 +2,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -53,57 +54,29 @@ func (s *AttributeSelector) Select(entry *storage.Entry) map[string][][]byte {
 		return make(map[string][][]byte)
 	}
 
-	// Special case: if "1.1" was the only attribute requested, return no attributes
-	if len(s.requestedAttrs) == 1 && strings.TrimSpace(s.requestedAttrs[0]) == "1.1" {
-		return make(map[string][][]byte)
-	}
-
-	// If no attributes requested, return all user attributes (default behavior)
-	if len(s.requestedAttrs) == 0 {
-		return s.selectAllUserAttributes(entry)
-	}
-
-	// "*" selects all user attributes and "+" all operational attributes
 	result := make(map[string][][]byte)
 	for name, values := range entry.Attributes {
-		selected := s.hasAllUser
-		if IsOperationalAttribute(name) {
-			selected = s.hasAllOp
-		}
-		if selected {
-			result[name] = values
-		}
-	}
-
-	// Add specifically requested attributes
-	for _, attrName := range s.specificAttrs {
-		s.addAttribute(result, entry, attrName)
-	}
-
-	return result
-}
-
-// selectAllUserAttributes returns all non-operational attributes from an entry.
-func (s *AttributeSelector) selectAllUserAttributes(entry *storage.Entry) map[string][][]byte {
-	result := make(map[string][][]byte)
-	for name, values := range entry.Attributes {
-		if !IsOperationalAttribute(name) {
+		if s.Selects(name) {
 			result[name] = values
 		}
 	}
 	return result
 }
 
-// addAttribute adds an attribute to the result if it exists in the entry.
-// Uses case-insensitive matching.
-func (s *AttributeSelector) addAttribute(result map[string][][]byte, entry *storage.Entry, attrName string) {
-	// Case-insensitive attribute lookup
-	for name, values := range entry.Attributes {
-		if strings.EqualFold(name, attrName) {
-			result[name] = values
-			return
+// Selects tells if the client asked for the attribute. "*" selects all user
+// attributes and "+" all operational attributes. A request without a list
+// selects all user attributes, and "1.1" alone selects none.
+func (s *AttributeSelector) Selects(name string) bool {
+	if IsOperationalAttribute(name) {
+		if s.hasAllOp {
+			return true
 		}
+	} else if s.hasAllUser || len(s.requestedAttrs) == 0 {
+		return true
 	}
+	return slices.ContainsFunc(s.specificAttrs, func(requested string) bool {
+		return strings.EqualFold(requested, name)
+	})
 }
 
 // SelectAttributes is a convenience function that selects attributes from an entry.
@@ -148,7 +121,7 @@ func IsOperationalAttribute(name string) bool {
 		"pwdaccountlockedtime": true,
 		"pwdfailuretime":       true,
 		"pwdhistory":           true,
-		"pwdgraceuseTime":      true,
+		"pwdgraceusetime":      true,
 		"pwdreset":             true,
 		"pwdmustchange":        true,
 		"pwdpolicysubentry":    true,

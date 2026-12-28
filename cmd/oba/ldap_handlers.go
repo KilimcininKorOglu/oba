@@ -2,14 +2,18 @@ package main
 
 import (
 	"errors"
+	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// ldapHandlers answers LDAP operations from the backend.
+// ldapHandlers answers LDAP operations from the backend. Its interface holds no
+// operation without an access check, so each one runs in the session of the
+// connected user.
 type ldapHandlers struct {
 	backend backend.Backend
 }
@@ -24,28 +28,37 @@ func setupHandlers(h *server.Handler, be backend.Backend) {
 	h.SetModifyHandler(handlers.modify)
 }
 
+// ldapResults maps backend errors to LDAP results.
+var ldapResults = []struct {
+	err     error
+	code    ldap.ResultCode
+	message string
+}{
+	{backend.ErrInsufficientAccess, ldap.ResultInsufficientAccessRights, "insufficient access rights"},
+	{backend.ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
+	{backend.ErrEntryNotFound, ldap.ResultNoSuchObject, "entry not found"},
+	{backend.ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
+	{backend.ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
+	{backend.ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},
+	{backend.ErrPasswordRefused, ldap.ResultConstraintViolation, ""},
+}
+
 // operationResult returns the LDAP result for a backend error, or success for
 // nil.
 func operationResult(err error) *server.OperationResult {
-	switch {
-	case err == nil:
+	if err == nil {
 		return &server.OperationResult{ResultCode: ldap.ResultSuccess}
-	case errors.Is(err, backend.ErrEntryExists):
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultEntryAlreadyExists,
-			DiagnosticMessage: "entry already exists",
-		}
-	case errors.Is(err, backend.ErrEntryNotFound):
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultNoSuchObject,
-			DiagnosticMessage: "entry not found",
-		}
-	default:
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: err.Error(),
+	}
+	for _, m := range ldapResults {
+		if errors.Is(err, m.err) {
+			message := m.message
+			if message == "" {
+				message = err.Error()
+			}
+			return &server.OperationResult{ResultCode: m.code, DiagnosticMessage: message}
 		}
 	}
+	return &server.OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
 }
 
 func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {
@@ -73,27 +86,22 @@ func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server
 	return operationResult(nil)
 }
 
-func (h *ldapHandlers) search(_ *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
-	entries, err := h.backend.Search(req.BaseObject, int(req.Scope), convertSearchFilter(req.Filter))
-	if err != nil {
-		return &server.SearchResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: err.Error(),
-		}
-	}
+func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+	entries, err := h.backend.As(conn.BindDN()).Search(backend.SearchRequest{
+		BaseDN:    req.BaseObject,
+		Scope:     storage.Scope(req.Scope),
+		Filter:    convertSearchFilter(req.Filter),
+		SizeLimit: req.SizeLimit,
+		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
+	})
 
-	// Convert backend entries to server entries
-	serverEntries := make([]*server.SearchEntry, len(entries))
-	for i, entry := range entries {
-		serverEntries[i] = &server.SearchEntry{
-			DN:         entry.DN,
-			Attributes: convertAttributes(entry),
-		}
+	// A search that ends at a limit has entries and an error.
+	result := &server.SearchResult{OperationResult: *operationResult(err)}
+	selector := server.NewAttributeSelector(req.Attributes)
+	for _, entry := range entries {
+		result.Entries = append(result.Entries, searchEntry(entry, selector, req.TypesOnly))
 	}
-	return &server.SearchResult{
-		ResultCode: ldap.ResultSuccess,
-		Entries:    serverEntries,
-	}
+	return result
 }
 
 func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
@@ -101,24 +109,11 @@ func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *serve
 	for _, attr := range req.Attributes {
 		entry.SetAttribute(attr.Type, toStrings(attr.Values)...)
 	}
-	return operationResult(h.backend.AddWithBindDN(entry, conn.BindDN()))
+	return operationResult(h.backend.As(conn.BindDN()).Add(entry))
 }
 
-func (h *ldapHandlers) delete(_ *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-	hasChildren, err := h.backend.HasChildren(req.DN)
-	if err != nil {
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultOperationsError,
-			DiagnosticMessage: err.Error(),
-		}
-	}
-	if hasChildren {
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultNotAllowedOnNonLeaf,
-			DiagnosticMessage: "entry has children",
-		}
-	}
-	return operationResult(h.backend.Delete(req.DN))
+func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
+	return operationResult(h.backend.As(conn.BindDN()).Delete(req.DN))
 }
 
 func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
@@ -130,7 +125,7 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 			Values:    toStrings(change.Attribute.Values),
 		}
 	}
-	return operationResult(h.backend.ModifyWithBindDN(req.Object, changes, conn.BindDN()))
+	return operationResult(h.backend.As(conn.BindDN()).Modify(req.Object, changes))
 }
 
 // toStrings converts attribute values to strings.
@@ -171,18 +166,21 @@ func convertSearchFilter(sf *ldap.SearchFilter) *filter.Filter {
 	return f
 }
 
-// convertAttributes converts backend entry attributes to LDAP attributes.
-func convertAttributes(entry *backend.Entry) []ldap.Attribute {
-	attrs := make([]ldap.Attribute, 0, len(entry.Attributes))
+// searchEntry builds a search result with the attributes that the client asked
+// for.
+func searchEntry(entry *backend.Entry, selector *server.AttributeSelector, typesOnly bool) *server.SearchEntry {
+	result := &server.SearchEntry{DN: entry.DN}
 	for name, values := range entry.Attributes {
-		byteValues := make([][]byte, len(values))
-		for i, v := range values {
-			byteValues[i] = []byte(v)
+		if !selector.Selects(name) {
+			continue
 		}
-		attrs = append(attrs, ldap.Attribute{
-			Type:   name,
-			Values: byteValues,
-		})
+		attribute := ldap.Attribute{Type: name}
+		if !typesOnly {
+			for _, value := range values {
+				attribute.Values = append(attribute.Values, []byte(value))
+			}
+		}
+		result.Attributes = append(result.Attributes, attribute)
 	}
-	return attrs
+	return result
 }

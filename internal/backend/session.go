@@ -1,0 +1,307 @@
+package backend
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/acl"
+	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/server"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
+)
+
+// Session errors.
+var (
+	// ErrInsufficientAccess is returned when the access rules do not allow an
+	// operation. It does not tell if the entry exists.
+	ErrInsufficientAccess = errors.New("backend: insufficient access rights")
+	// ErrSizeLimitExceeded is returned with the entries found so far.
+	ErrSizeLimitExceeded = errors.New("backend: size limit exceeded")
+	// ErrTimeLimitExceeded is returned with the entries found so far.
+	ErrTimeLimitExceeded = errors.New("backend: time limit exceeded")
+)
+
+// AccessPolicy decides what each user may do. *acl.Manager implements it.
+type AccessPolicy interface {
+	// AccessTo returns the access of a user to an entry. An empty bind DN is an
+	// anonymous user.
+	AccessTo(bindDN, targetDN string) acl.Access
+}
+
+// SetAccessPolicy sets the access policy. Call it before the server answers
+// clients. Without a policy only the root account has access.
+func (b *ObaBackend) SetAccessPolicy(policy AccessPolicy) {
+	b.accessPolicy = policy
+}
+
+// Session runs the operations of one client with the rights of its user. Every
+// operation that a client asks for goes through a session. The methods of
+// ObaBackend itself check no rights and serve only the server's own work.
+type Session struct {
+	backend *ObaBackend
+	bindDN  string
+	root    bool
+}
+
+// As returns the session of the user who logged in as bindDN. An empty DN is an
+// anonymous user. The access rules do not limit the root account of the
+// configuration, so a wrong rule cannot lock out the administrator.
+func (b *ObaBackend) As(bindDN string) *Session {
+	return &Session{backend: b, bindDN: normalizeDN(bindDN), root: b.isRoot(bindDN)}
+}
+
+// access returns what the user may do with the entry dn.
+func (s *Session) access(dn string) acl.Access {
+	if s.root {
+		return acl.FullAccess()
+	}
+	if s.backend.accessPolicy == nil {
+		return acl.Access{}
+	}
+	return s.backend.accessPolicy.AccessTo(s.bindDN, dn)
+}
+
+// require returns ErrInsufficientAccess when the user does not have the right on
+// the entry and on each of the attributes.
+func (s *Session) require(right acl.Right, dn string, attributes ...string) error {
+	access := s.access(normalizeDN(dn))
+	if !access.Allows(right) {
+		return ErrInsufficientAccess
+	}
+	for _, name := range attributes {
+		if !access.AllowsAttribute(right, name) {
+			return ErrInsufficientAccess
+		}
+	}
+	return nil
+}
+
+// SearchRequest describes a search.
+type SearchRequest struct {
+	BaseDN string
+	Scope  storage.Scope
+	Filter *filter.Filter // nil matches every entry
+
+	SizeLimit int           // most entries to return, 0 for no limit
+	TimeLimit time.Duration // longest duration, 0 for no limit
+}
+
+// Search returns the entries that match the request and that the user may find,
+// with the attributes that the user may read. At a limit it returns the entries
+// found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded.
+func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
+	var deadline time.Time
+	if req.TimeLimit > 0 {
+		deadline = time.Now().Add(req.TimeLimit)
+	}
+
+	var results []*Entry
+	err := s.backend.scan(normalizeDN(req.BaseDN), req.Scope, func(stored *storage.Entry) error {
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return ErrTimeLimitExceeded
+		}
+		entry := s.Show(stored, req.Filter)
+		if entry == nil {
+			return nil
+		}
+		if req.SizeLimit > 0 && len(results) == req.SizeLimit {
+			return ErrSizeLimitExceeded
+		}
+		results = append(results, entry)
+		return nil
+	})
+	return results, err
+}
+
+// Get returns the entry dn as the user may see it. An entry that the user may
+// not find gives ErrEntryNotFound.
+func (s *Session) Get(dn string) (*Entry, error) {
+	entries, err := s.Search(SearchRequest{BaseDN: dn, Scope: storage.ScopeBase})
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, ErrEntryNotFound
+	}
+	return entries[0], nil
+}
+
+// Show returns the part of a stored entry that the user may read, or nil when
+// the user may not find the entry or the filter does not match it. The filter
+// sees only the attributes that the user may search, so a client cannot guess
+// the values of the others. Nobody can search or read a password.
+func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
+	access := s.access(normalizeDN(stored.DN))
+	if !access.Allows(acl.Search) {
+		return nil
+	}
+
+	searchable := filter.NewEntry(stored.DN)
+	shown := NewEntry(stored.DN)
+	for name, values := range stored.Attributes {
+		if isPasswordAttribute(name) {
+			continue
+		}
+		if access.AllowsAttribute(acl.Search, name) {
+			searchable.SetAttribute(name, values...)
+		}
+		if access.AllowsAttribute(acl.Read, name) {
+			shown.SetAttribute(name, toStrings(values)...)
+		}
+	}
+	if f != nil && !filter.NewEvaluator(s.backend.schema).Evaluate(f, searchable) {
+		return nil
+	}
+	return shown
+}
+
+// CanFind tells if the user may find an entry with this DN.
+func (s *Session) CanFind(dn string) bool {
+	return s.access(normalizeDN(dn)).Allows(acl.Search)
+}
+
+// Add adds an entry. The user needs the add right on the entry and on each of
+// its attributes.
+func (s *Session) Add(entry *Entry) error {
+	if entry == nil || entry.DN == "" {
+		return ErrInvalidEntry
+	}
+	if err := s.require(acl.Add, entry.DN, slices.Collect(maps.Keys(entry.Attributes))...); err != nil {
+		return err
+	}
+	return s.backend.AddWithBindDN(entry, s.bindDN)
+}
+
+// Modify changes an entry. The user needs the write right on each changed
+// attribute.
+func (s *Session) Modify(dn string, changes []Modification) error {
+	if dn == "" {
+		return ErrInvalidDN
+	}
+	names := make([]string, len(changes))
+	for i, change := range changes {
+		names[i] = change.Attribute
+	}
+	if err := s.require(acl.Write, dn, names...); err != nil {
+		return err
+	}
+	return s.backend.ModifyWithBindDN(dn, changes, s.bindDN)
+}
+
+// Delete removes an entry. The user needs the delete right on it.
+func (s *Session) Delete(dn string) error {
+	if dn == "" {
+		return ErrInvalidDN
+	}
+	if err := s.require(acl.Delete, dn); err != nil {
+		return err
+	}
+	return s.backend.Delete(dn)
+}
+
+// ModifyDN renames or moves an entry with everything below it. The user needs
+// the delete right on every old DN and the add right on every new DN.
+func (s *Session) ModifyDN(req *ModifyDNRequest) error {
+	if req == nil || req.DN == "" || req.NewRDN == "" {
+		return ErrInvalidDN
+	}
+	b := s.backend
+	oldDN := normalizeDN(req.DN)
+	newDN, err := b.calculateNewDN(oldDN, normalizeDN(req.NewRDN), req.NewSuperior)
+	if err != nil {
+		return err
+	}
+
+	check := func(dn string) error {
+		if err := s.require(acl.Delete, dn); err != nil {
+			return err
+		}
+		return s.require(acl.Add, b.replaceParentDN(dn, oldDN, newDN))
+	}
+	if err := check(oldDN); err != nil {
+		return err
+	}
+	err = b.scan(oldDN, storage.ScopeSubtree, func(entry *storage.Entry) error {
+		return check(normalizeDN(entry.DN))
+	})
+	if err != nil {
+		return err
+	}
+	return b.ModifyDN(req)
+}
+
+// Compare tells if the attribute has the value. The user needs the compare right
+// on the attribute. The value of a password is the plain password, and a compare
+// counts as a login attempt, because it can find a password in the same way.
+func (s *Session) Compare(dn, attribute, value string) (bool, error) {
+	if err := s.require(acl.Compare, dn, attribute); err != nil {
+		return false, err
+	}
+	entry, err := s.backend.getEntry(normalizeDN(dn))
+	if err != nil {
+		return false, err
+	}
+	if isPasswordAttribute(attribute) {
+		return s.backend.comparePassword(entry, attribute, value)
+	}
+	return slices.Contains(entry.GetAttribute(attribute), value), nil
+}
+
+func (b *ObaBackend) comparePassword(entry *Entry, attribute, value string) (bool, error) {
+	if b.IsAccountLocked(entry.DN) {
+		return false, ErrAccountLocked
+	}
+	matches := slices.ContainsFunc(entry.GetAttribute(attribute), func(stored string) bool {
+		return server.VerifyPassword(value, stored) == nil
+	})
+	if !matches {
+		b.RecordAuthFailure(entry.DN)
+	}
+	return matches, nil
+}
+
+// UnlockAccount unlocks an account. The user needs the write right on the
+// attribute that holds the lock.
+func (s *Session) UnlockAccount(dn string) error {
+	if err := s.require(acl.Write, dn, AccountLockedAttribute); err != nil {
+		return err
+	}
+	return s.backend.UnlockAccount(dn, s.bindDN)
+}
+
+// LockStatus tells if an account is locked. The user needs the read right on the
+// attribute that holds the lock.
+func (s *Session) LockStatus(dn string) (bool, error) {
+	if err := s.require(acl.Read, dn, AccountLockedAttribute); err != nil {
+		return false, err
+	}
+	return s.backend.LockStatus(dn)
+}
+
+// scan calls visit for each stored entry in the scope and stops at its first
+// error. Errors of visit are returned unchanged.
+func (b *ObaBackend) scan(baseDN string, scope storage.Scope, visit func(*storage.Entry) error) error {
+	return b.view(func(txn any) error {
+		iter := b.engine.SearchByDN(txn, baseDN, scope)
+		defer iter.Close()
+
+		for iter.Next() {
+			if entry := iter.Entry(); entry != nil {
+				if err := visit(entry); err != nil {
+					return err
+				}
+			}
+		}
+		return wrapStorageError(iter.Error())
+	})
+}
+
+func toStrings(values [][]byte) []string {
+	result := make([]string, len(values))
+	for i, value := range values {
+		result[i] = string(value)
+	}
+	return result
+}

@@ -55,44 +55,16 @@ const AccountDisabledAttribute = "obadisabled"
 // account, for example with "oba user lock".
 const AccountLockedAttribute = "pwdaccountlockedtime"
 
-// Backend defines the interface for LDAP backend operations.
-// It wraps the storage engine and provides LDAP-specific functionality.
+// Backend is what a protocol handler needs to serve clients. It holds no
+// operation without an access check: a handler reaches the entries only through
+// the session of its user.
 type Backend interface {
 	// Bind authenticates a user with the given DN and password.
 	// Returns nil if authentication succeeds, or an error otherwise.
 	Bind(dn, password string) error
 
-	// Search searches for entries matching the given criteria.
-	// baseDN is the base distinguished name for the search.
-	// scope is the search scope (base, one-level, or subtree).
-	// f is the search filter.
-	// Returns matching entries or an error.
-	Search(baseDN string, scope int, f *filter.Filter) ([]*Entry, error)
-
-	// Add adds a new entry to the directory.
-	// Returns an error if the entry already exists or is invalid.
-	Add(entry *Entry) error
-
-	// AddWithBindDN adds a new entry to the directory with operational attributes.
-	// The bindDN is used to set creatorsName and modifiersName.
-	// Returns an error if the entry already exists or is invalid.
-	AddWithBindDN(entry *Entry, bindDN string) error
-
-	// Delete removes an entry from the directory.
-	// Returns an error if the entry does not exist.
-	Delete(dn string) error
-
-	// HasChildren returns true if the entry has child entries.
-	HasChildren(dn string) (bool, error)
-
-	// Modify modifies an existing entry.
-	// Returns an error if the entry does not exist or the modifications are invalid.
-	Modify(dn string, changes []Modification) error
-
-	// ModifyWithBindDN modifies an existing entry with operational attributes.
-	// The bindDN is used to set modifiersName.
-	// Returns an error if the entry does not exist or the modifications are invalid.
-	ModifyWithBindDN(dn string, changes []Modification, bindDN string) error
+	// As returns the session of the user who logged in as bindDN.
+	As(bindDN string) *Session
 
 	// IsAccountLocked checks if an account is locked due to too many failed attempts.
 	IsAccountLocked(dn string) bool
@@ -115,7 +87,8 @@ type ObaBackend struct {
 	// Cluster mode support
 	clusterWriter ClusterWriter
 
-	locks *entryLocks
+	locks        *entryLocks
+	accessPolicy AccessPolicy
 
 	// Security settings (hot-reloadable)
 	rateLimitEnabled  bool

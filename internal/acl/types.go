@@ -153,6 +153,18 @@ func (a *ACL) AppliesToAttribute(attr string) bool {
 	})
 }
 
+// accountStateAttributes disable or lock an account.
+var accountStateAttributes = []string{"obadisabled", "pwdaccountlockedtime"}
+
+// excludesAccountState tells if attr is the state of an account that this rule
+// does not let its owner change. A user who may change the own entry could else
+// lift the lock of an administrator. A rule that names the attribute allows it.
+func (a *ACL) excludesAccountState(attr string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(attr), ";")
+	return !a.Deny && strings.EqualFold(a.Subject, "self") && a.coversAllAttributes() &&
+		slices.Contains(accountStateAttributes, name)
+}
+
 // coversAllAttributes tells if the rule is not limited to single attributes.
 func (a *ACL) coversAllAttributes() bool {
 	return len(a.Attributes) == 0 || slices.Contains(a.Attributes, "*")

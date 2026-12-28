@@ -149,15 +149,22 @@ func (s *LDAPServer) setupTLS() error {
 	return nil
 }
 
-// setupACL loads the ACL from its file or from the config file. Only the ACL
-// file supports hot reload.
+// setupACL loads the ACL and makes the backend obey it. Without rules the
+// default policy decides, so a server never runs without access control.
 func (s *LDAPServer) setupACL() error {
+	if err := s.loadACL(); err != nil {
+		return err
+	}
+	s.backend.SetAccessPolicy(s.aclManager)
+	return nil
+}
+
+// loadACL loads the ACL from its file or from the config file. Only the ACL file
+// supports hot reload.
+func (s *LDAPServer) loadACL() error {
 	sysLogger := s.logger.WithSource("system")
 
 	if s.config.ACLFile == "" {
-		if len(s.config.ACL.Rules) == 0 {
-			return nil
-		}
 		embedded, err := convertACLConfig(&s.config.ACL)
 		if err != nil {
 			return fmt.Errorf("failed to load ACL rules: %w", err)
@@ -230,9 +237,7 @@ func (s *LDAPServer) setupREST() error {
 		IdleTimeout:    120 * time.Second,
 	}, s.backend, s.logger)
 
-	if s.aclManager != nil {
-		s.restServer.SetACLManager(s.aclManager)
-	}
+	s.restServer.SetACLManager(s.aclManager)
 	s.restServer.SetLogger(s.logger)
 
 	s.logger.WithSource("system").Info("REST API enabled", "address", cfg.Address)

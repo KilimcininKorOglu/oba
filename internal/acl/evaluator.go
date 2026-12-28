@@ -97,6 +97,11 @@ type Access struct {
 	defaultAllow bool
 }
 
+// FullAccess returns the access of an account that no rule limits.
+func FullAccess() Access {
+	return Access{defaultAllow: true}
+}
+
 // AccessTo returns the access of the user to the target entry. An empty bind DN
 // is an anonymous user.
 func (e *Evaluator) AccessTo(bindDN, targetDN string) Access {
@@ -120,7 +125,9 @@ func (a Access) Allows(operation Right) bool {
 
 // AllowsAttribute checks the operation on one attribute of the entry.
 func (a Access) AllowsAttribute(operation Right, attr string) bool {
-	return a.decide(operation, func(rule *ACL) bool { return rule.AppliesToAttribute(attr) })
+	return a.decide(operation, func(rule *ACL) bool {
+		return rule.AppliesToAttribute(attr) && (operation == Read || !rule.excludesAccountState(attr))
+	})
 }
 
 // decide returns the decision of the first rule that has the right and applies,
