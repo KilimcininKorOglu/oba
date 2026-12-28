@@ -436,30 +436,6 @@ func TestIsClosedError(t *testing.T) {
 	}
 }
 
-func TestContainsString(t *testing.T) {
-	tests := []struct {
-		name     string
-		s        string
-		substr   string
-		expected bool
-	}{
-		{"contains", "hello world", "world", true},
-		{"not contains", "hello world", "foo", false},
-		{"empty string", "", "foo", false},
-		{"empty substr", "hello", "", true},
-		{"exact match", "hello", "hello", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := containsString(tt.s, tt.substr)
-			if result != tt.expected {
-				t.Errorf("expected %v, got %v", tt.expected, result)
-			}
-		})
-	}
-}
-
 func TestConfigPrecedence(t *testing.T) {
 	// Test that precedence is: env vars > CLI flags > config file > defaults
 	tmpDir := t.TempDir()

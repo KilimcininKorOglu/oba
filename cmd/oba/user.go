@@ -5,12 +5,15 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
@@ -48,19 +51,11 @@ func (t *termPasswordReader) ReadPassword() (string, error) {
 // For simplicity, this reads until newline. In production, you would
 // disable echo using terminal-specific syscalls.
 func readPasswordFromStdin(r io.Reader) (string, error) {
-	reader := bufio.NewReader(r)
-	password, err := reader.ReadString('\n')
-	if err != nil && err != io.EOF {
+	password, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
-	// Trim newline
-	if len(password) > 0 && password[len(password)-1] == '\n' {
-		password = password[:len(password)-1]
-	}
-	if len(password) > 0 && password[len(password)-1] == '\r' {
-		password = password[:len(password)-1]
-	}
-	return password, nil
+	return strings.TrimSuffix(strings.TrimSuffix(password, "\n"), "\r"), nil
 }
 
 // userCmdImpl handles the user command with dependency injection for testing.
@@ -83,12 +78,128 @@ func newUserCmdImpl() *userCmdImpl {
 	}
 }
 
+// userOption is an option of a user subcommand in its help message.
+type userOption struct {
+	name string
+	text string
+}
+
+var (
+	dnOption      = userOption{"-dn string", "User DN (required)"}
+	dataDirOption = userOption{"-data-dir string", fmt.Sprintf("Data directory (default %q)", defaultDataDir)}
+)
+
+// userCommand is a user subcommand.
+type userCommand struct {
+	name    string
+	summary string
+	options []userOption
+
+	// define adds the flags of this subcommand besides -data-dir. It is nil
+	// when there are none.
+	define func(fs *flag.FlagSet)
+
+	// run does the work and returns the message for a success.
+	run func(dataDir string) (string, error)
+}
+
+// execute parses args, runs the subcommand and returns the exit code.
+func (u *userCmdImpl) execute(cmd userCommand, args []string) int {
+	fs := flag.NewFlagSet("user "+cmd.name, flag.ContinueOnError)
+	fs.SetOutput(u.stderr)
+	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
+	help := fs.Bool("h", false, "Show help message")
+	helpLong := fs.Bool("help", false, "Show help message")
+	if cmd.define != nil {
+		cmd.define(fs)
+	}
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	if *help || *helpLong {
+		return u.print(cmd.usage())
+	}
+
+	message, err := cmd.run(*dataDir)
+	if err != nil {
+		return u.fail(err)
+	}
+	return u.print(message)
+}
+
+// usage returns the help message.
+func (cmd userCommand) usage() string {
+	var b strings.Builder
+	b.WriteString(cmd.summary + "\n\nUsage:\n  oba user " + cmd.name + " [options]\n\nOptions:")
+	for _, option := range cmd.options {
+		b.WriteString("\n  " + option.name + "\n        " + option.text)
+	}
+	return b.String()
+}
+
+// print writes a message to stdout and returns the exit code.
+func (u *userCmdImpl) print(message string) int {
+	if _, err := fmt.Fprintln(u.stdout, message); err != nil {
+		return u.fail(err)
+	}
+	return 0
+}
+
+// fail writes err to stderr and returns the exit code 1, which also reports a
+// failed write.
+func (u *userCmdImpl) fail(err error) int {
+	if _, writeErr := fmt.Fprintf(u.stderr, "Error: %v\n", err); writeErr != nil {
+		return 1
+	}
+	return 1
+}
+
+// executeForDN runs a subcommand that works on the user of the -dn flag.
+func (u *userCmdImpl) executeForDN(cmd userCommand, args []string, run func(dataDir, dn string) (string, error)) int {
+	var dn string
+	define := cmd.define
+	cmd.define = func(fs *flag.FlagSet) {
+		fs.StringVar(&dn, "dn", "", "User DN (required)")
+		if define != nil {
+			define(fs)
+		}
+	}
+	cmd.options = append([]userOption{dnOption}, cmd.options...)
+	cmd.options = append(cmd.options, dataDirOption)
+	cmd.run = func(dataDir string) (string, error) {
+		if dn == "" {
+			return "", errors.New("-dn is required")
+		}
+		return run(dataDir, dn)
+	}
+	return u.execute(cmd, args)
+}
+
 // promptPassword prompts for a password and returns it.
 func (u *userCmdImpl) promptPassword(prompt string) (string, error) {
-	fmt.Fprint(u.stdout, prompt)
+	if _, err := fmt.Fprint(u.stdout, prompt); err != nil {
+		return "", err
+	}
 	password, err := u.passwordReader.ReadPassword()
 	if err != nil {
+		return "", fmt.Errorf("reading password: %w", err)
+	}
+	return password, nil
+}
+
+// promptNewPassword prompts for a password twice and returns it.
+func (u *userCmdImpl) promptNewPassword(prompt, confirmPrompt string) (string, error) {
+	password, err := u.promptPassword(prompt)
+	if err != nil {
 		return "", err
+	}
+	confirm, err := u.promptPassword(confirmPrompt)
+	if err != nil {
+		return "", err
+	}
+	if password != confirm {
+		return "", errors.New("passwords do not match")
 	}
 	return password, nil
 }
@@ -100,256 +211,157 @@ func hashPassword(password string) string {
 	return "{SHA256}" + hex.EncodeToString(hash[:])
 }
 
+// withDB opens the database, calls fn and closes the database. Closing writes
+// data to disk, so its error is an error of the command.
+func (u *userCmdImpl) withDB(dataDir string, create bool, fn func(db *engine.ObaDB) error) (err error) {
+	opts := storage.DefaultEngineOptions().
+		WithDataDir(dataDir).
+		WithCreateIfNotExists(create)
+
+	db, err := u.openDB(dataDir, opts)
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer fsutil.CloseInto(&err, db)
+	return fn(db)
+}
+
+// updateUser changes the entry of a user in one transaction. An error of change
+// leaves the entry as it was.
+func (u *userCmdImpl) updateUser(dataDir, dn string, change func(entry *storage.Entry) error) error {
+	return u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+		return storage.Update(db, func(tx any) error {
+			entry, err := db.Get(tx, dn)
+			if errors.Is(err, engine.ErrEntryNotFound) {
+				return fmt.Errorf("user not found: %s", dn)
+			}
+			if err != nil {
+				return fmt.Errorf("failed to get user: %w", err)
+			}
+			if err := change(entry); err != nil {
+				return err
+			}
+			if err := db.Put(tx, entry); err != nil {
+				return fmt.Errorf("failed to update user: %w", err)
+			}
+			return nil
+		})
+	})
+}
+
 // userAddCmdImpl handles the user add subcommand.
 func (u *userCmdImpl) userAddCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user add", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
-
-	dn := fs.String("dn", "", "User DN (required)")
-	password := fs.Bool("password", false, "Prompt for password")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
+	var askPassword bool
+	cmd := userCommand{
+		name:    "add",
+		summary: "Add a new user",
+		options: []userOption{{"-password", "Prompt for password"}},
+		define: func(fs *flag.FlagSet) {
+			fs.BoolVar(&askPassword, "password", false, "Prompt for password")
+		},
 	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "Add a new user")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user add [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -dn string")
-		fmt.Fprintln(u.stdout, "        User DN (required)")
-		fmt.Fprintln(u.stdout, "  -password")
-		fmt.Fprintln(u.stdout, "        Prompt for password")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	if *dn == "" {
-		fmt.Fprintln(u.stderr, "Error: -dn is required")
-		return 1
-	}
-
-	// Get password if requested
-	var pw string
-	if *password {
-		var err error
-		pw, err = u.promptPassword("Enter password: ")
-		if err != nil {
-			fmt.Fprintf(u.stderr, "Error reading password: %v\n", err)
-			return 1
+	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+		entry := storage.NewEntry(dn)
+		entry.SetStringAttribute(objectClassAttr, "top", "person", "inetOrgPerson")
+		if askPassword {
+			password, err := u.promptNewPassword("Enter password: ", "Confirm password: ")
+			if err != nil {
+				return "", err
+			}
+			if password != "" {
+				entry.SetStringAttribute(userPasswordAttr, hashPassword(password))
+			}
 		}
+		return "User added: " + dn, u.addUser(dataDir, entry)
+	})
+}
 
-		confirm, err := u.promptPassword("Confirm password: ")
-		if err != nil {
-			fmt.Fprintf(u.stderr, "Error reading password: %v\n", err)
-			return 1
-		}
-
-		if pw != confirm {
-			fmt.Fprintln(u.stderr, "Error: passwords do not match")
-			return 1
-		}
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(true)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Begin transaction
-	txIface, err := db.Begin()
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to begin transaction: %v\n", err)
-		return 1
-	}
-
-	// Create entry
-	entry := storage.NewEntry(*dn)
-	entry.SetStringAttribute(objectClassAttr, "top", "person", "inetOrgPerson")
-
-	if pw != "" {
-		entry.SetStringAttribute(userPasswordAttr, hashPassword(pw))
-	}
-
-	// Put entry
-	if err := db.Put(txIface, entry); err != nil {
-		db.Rollback(txIface)
-		if err == engine.ErrEntryExists {
-			fmt.Fprintf(u.stderr, "Error: user already exists: %s\n", *dn)
-		} else {
-			fmt.Fprintf(u.stderr, "Error: failed to add user: %v\n", err)
-		}
-		return 1
-	}
-
-	// Commit transaction
-	if err := db.Commit(txIface); err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to commit transaction: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintf(u.stdout, "User added: %s\n", *dn)
-	return 0
+// addUser stores the entry of a new user.
+func (u *userCmdImpl) addUser(dataDir string, entry *storage.Entry) error {
+	return u.withDB(dataDir, true, func(db *engine.ObaDB) error {
+		return storage.Update(db, func(tx any) error {
+			err := db.Put(tx, entry)
+			if errors.Is(err, engine.ErrEntryExists) {
+				return fmt.Errorf("user already exists: %s", entry.DN)
+			}
+			if err != nil {
+				return fmt.Errorf("failed to add user: %w", err)
+			}
+			return nil
+		})
+	})
 }
 
 // userDeleteCmdImpl handles the user delete subcommand.
 func (u *userCmdImpl) userDeleteCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user delete", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
+	cmd := userCommand{name: "delete", summary: "Delete a user"}
+	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+		return "User deleted: " + dn, u.deleteUser(dataDir, dn)
+	})
+}
 
-	dn := fs.String("dn", "", "User DN (required)")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "Delete a user")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user delete [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -dn string")
-		fmt.Fprintln(u.stdout, "        User DN (required)")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	if *dn == "" {
-		fmt.Fprintln(u.stderr, "Error: -dn is required")
-		return 1
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(false)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Begin transaction
-	txIface, err := db.Begin()
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to begin transaction: %v\n", err)
-		return 1
-	}
-
-	// Delete entry
-	if err := db.Delete(txIface, *dn); err != nil {
-		db.Rollback(txIface)
-		if err == engine.ErrEntryNotFound {
-			fmt.Fprintf(u.stderr, "Error: user not found: %s\n", *dn)
-		} else {
-			fmt.Fprintf(u.stderr, "Error: failed to delete user: %v\n", err)
-		}
-		return 1
-	}
-
-	// Commit transaction
-	if err := db.Commit(txIface); err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to commit transaction: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintf(u.stdout, "User deleted: %s\n", *dn)
-	return 0
+// deleteUser removes the entry of a user.
+func (u *userCmdImpl) deleteUser(dataDir, dn string) error {
+	return u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+		return storage.Update(db, func(tx any) error {
+			err := db.Delete(tx, dn)
+			if errors.Is(err, engine.ErrEntryNotFound) {
+				return fmt.Errorf("user not found: %s", dn)
+			}
+			if err != nil {
+				return fmt.Errorf("failed to delete user: %w", err)
+			}
+			return nil
+		})
+	})
 }
 
 // userListCmdImpl handles the user list subcommand.
 func (u *userCmdImpl) userListCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user list", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
+	var base string
+	return u.execute(userCommand{
+		name:    "list",
+		summary: "List users",
+		options: []userOption{{"-base string", "Base DN for search"}, dataDirOption},
+		define: func(fs *flag.FlagSet) {
+			fs.StringVar(&base, "base", "", "Base DN for search")
+		},
+		run: func(dataDir string) (string, error) {
+			var count int
+			err := u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+				var err error
+				count, err = u.listUsers(db, base)
+				return err
+			})
+			return fmt.Sprintf("\nTotal: %d user(s)", count), err
+		},
+	}, args)
+}
 
-	base := fs.String("base", "", "Base DN for search")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "List users")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user list [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -base string")
-		fmt.Fprintln(u.stdout, "        Base DN for search")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(false)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Search for entries
-	iter := db.SearchByDN(nil, *base, storage.ScopeSubtree)
+// listUsers prints the users under base and returns their number.
+func (u *userCmdImpl) listUsers(db *engine.ObaDB, base string) (int, error) {
+	iter := db.SearchByDN(nil, base, storage.ScopeSubtree)
 	defer iter.Close()
 
 	count := 0
 	for iter.Next() {
 		entry := iter.Entry()
-		if entry == nil {
+		if !isUserEntry(entry) {
 			continue
 		}
-
-		// Check if entry is a user (has person or inetOrgPerson objectClass)
-		if isUserEntry(entry) {
-			// Check if account is locked
-			locked := isAccountLocked(entry)
-			status := ""
-			if locked {
-				status = " [LOCKED]"
-			}
-			fmt.Fprintf(u.stdout, "%s%s\n", entry.DN, status)
-			count++
+		status := ""
+		if isAccountLocked(entry) {
+			status = " [LOCKED]"
 		}
+		if _, err := fmt.Fprintf(u.stdout, "%s%s\n", entry.DN, status); err != nil {
+			return count, err
+		}
+		count++
 	}
-
 	if err := iter.Error(); err != nil {
-		fmt.Fprintf(u.stderr, "Error: search failed: %v\n", err)
-		return 1
+		return count, fmt.Errorf("search failed: %w", err)
 	}
-
-	fmt.Fprintf(u.stdout, "\nTotal: %d user(s)\n", count)
-	return 0
+	return count, nil
 }
 
 // isUserEntry checks if an entry is a user entry.
@@ -372,285 +384,45 @@ func isAccountLocked(entry *storage.Entry) bool {
 
 // userPasswdCmdImpl handles the user passwd subcommand.
 func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user passwd", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
-
-	dn := fs.String("dn", "", "User DN (required)")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "Change user password")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user passwd [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -dn string")
-		fmt.Fprintln(u.stdout, "        User DN (required)")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	if *dn == "" {
-		fmt.Fprintln(u.stderr, "Error: -dn is required")
-		return 1
-	}
-
-	// Prompt for new password
-	pw, err := u.promptPassword("Enter new password: ")
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error reading password: %v\n", err)
-		return 1
-	}
-
-	confirm, err := u.promptPassword("Confirm new password: ")
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error reading password: %v\n", err)
-		return 1
-	}
-
-	if pw != confirm {
-		fmt.Fprintln(u.stderr, "Error: passwords do not match")
-		return 1
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(false)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Begin transaction
-	txIface, err := db.Begin()
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to begin transaction: %v\n", err)
-		return 1
-	}
-
-	// Get existing entry
-	entry, err := db.Get(txIface, *dn)
-	if err != nil {
-		db.Rollback(txIface)
-		if err == engine.ErrEntryNotFound {
-			fmt.Fprintf(u.stderr, "Error: user not found: %s\n", *dn)
-		} else {
-			fmt.Fprintf(u.stderr, "Error: failed to get user: %v\n", err)
+	cmd := userCommand{name: "passwd", summary: "Change user password"}
+	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+		password, err := u.promptNewPassword("Enter new password: ", "Confirm new password: ")
+		if err != nil {
+			return "", err
 		}
-		return 1
-	}
-
-	// Update password
-	entry.SetStringAttribute(userPasswordAttr, hashPassword(pw))
-
-	// Put updated entry
-	if err := db.Put(txIface, entry); err != nil {
-		db.Rollback(txIface)
-		fmt.Fprintf(u.stderr, "Error: failed to update password: %v\n", err)
-		return 1
-	}
-
-	// Commit transaction
-	if err := db.Commit(txIface); err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to commit transaction: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintf(u.stdout, "Password changed for: %s\n", *dn)
-	return 0
+		return "Password changed for: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
+			entry.SetStringAttribute(userPasswordAttr, hashPassword(password))
+			return nil
+		})
+	})
 }
 
 // userLockCmdImpl handles the user lock subcommand.
 func (u *userCmdImpl) userLockCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user lock", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
-
-	dn := fs.String("dn", "", "User DN (required)")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "Lock a user account")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user lock [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -dn string")
-		fmt.Fprintln(u.stdout, "        User DN (required)")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	if *dn == "" {
-		fmt.Fprintln(u.stderr, "Error: -dn is required")
-		return 1
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(false)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Begin transaction
-	txIface, err := db.Begin()
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to begin transaction: %v\n", err)
-		return 1
-	}
-
-	// Get existing entry
-	entry, err := db.Get(txIface, *dn)
-	if err != nil {
-		db.Rollback(txIface)
-		if err == engine.ErrEntryNotFound {
-			fmt.Fprintf(u.stderr, "Error: user not found: %s\n", *dn)
-		} else {
-			fmt.Fprintf(u.stderr, "Error: failed to get user: %v\n", err)
-		}
-		return 1
-	}
-
-	// Check if already locked
-	if isAccountLocked(entry) {
-		db.Rollback(txIface)
-		fmt.Fprintf(u.stderr, "Error: user is already locked: %s\n", *dn)
-		return 1
-	}
-
-	// Set lock time (LDAP generalized time format)
-	lockTime := time.Now().UTC().Format("20060102150405Z")
-	entry.SetStringAttribute(pwdAccountLockedTimeAttr, lockTime)
-
-	// Put updated entry
-	if err := db.Put(txIface, entry); err != nil {
-		db.Rollback(txIface)
-		fmt.Fprintf(u.stderr, "Error: failed to lock user: %v\n", err)
-		return 1
-	}
-
-	// Commit transaction
-	if err := db.Commit(txIface); err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to commit transaction: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintf(u.stdout, "User locked: %s\n", *dn)
-	return 0
+	cmd := userCommand{name: "lock", summary: "Lock a user account"}
+	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+		return "User locked: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
+			if isAccountLocked(entry) {
+				return fmt.Errorf("user is already locked: %s", dn)
+			}
+			// LDAP generalized time format
+			lockTime := time.Now().UTC().Format("20060102150405Z")
+			entry.SetStringAttribute(pwdAccountLockedTimeAttr, lockTime)
+			return nil
+		})
+	})
 }
 
 // userUnlockCmdImpl handles the user unlock subcommand.
 func (u *userCmdImpl) userUnlockCmdImpl(args []string) int {
-	fs := flag.NewFlagSet("user unlock", flag.ContinueOnError)
-	fs.SetOutput(u.stderr)
-
-	dn := fs.String("dn", "", "User DN (required)")
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
-	help := fs.Bool("h", false, "Show help message")
-	helpLong := fs.Bool("help", false, "Show help message")
-
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	if *help || *helpLong {
-		fmt.Fprintln(u.stdout, "Unlock a user account")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Usage:")
-		fmt.Fprintln(u.stdout, "  oba user unlock [options]")
-		fmt.Fprintln(u.stdout)
-		fmt.Fprintln(u.stdout, "Options:")
-		fmt.Fprintln(u.stdout, "  -dn string")
-		fmt.Fprintln(u.stdout, "        User DN (required)")
-		fmt.Fprintln(u.stdout, "  -data-dir string")
-		fmt.Fprintf(u.stdout, "        Data directory (default %q)\n", defaultDataDir)
-		return 0
-	}
-
-	if *dn == "" {
-		fmt.Fprintln(u.stderr, "Error: -dn is required")
-		return 1
-	}
-
-	// Open database
-	opts := storage.DefaultEngineOptions().
-		WithDataDir(*dataDir).
-		WithCreateIfNotExists(false)
-
-	db, err := u.openDB(*dataDir, opts)
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to open database: %v\n", err)
-		return 1
-	}
-	defer db.Close()
-
-	// Begin transaction
-	txIface, err := db.Begin()
-	if err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to begin transaction: %v\n", err)
-		return 1
-	}
-
-	// Get existing entry
-	entry, err := db.Get(txIface, *dn)
-	if err != nil {
-		db.Rollback(txIface)
-		if err == engine.ErrEntryNotFound {
-			fmt.Fprintf(u.stderr, "Error: user not found: %s\n", *dn)
-		} else {
-			fmt.Fprintf(u.stderr, "Error: failed to get user: %v\n", err)
-		}
-		return 1
-	}
-
-	// Check if not locked
-	if !isAccountLocked(entry) {
-		db.Rollback(txIface)
-		fmt.Fprintf(u.stderr, "Error: user is not locked: %s\n", *dn)
-		return 1
-	}
-
-	// Remove lock time attribute
-	delete(entry.Attributes, pwdAccountLockedTimeAttr)
-
-	// Put updated entry
-	if err := db.Put(txIface, entry); err != nil {
-		db.Rollback(txIface)
-		fmt.Fprintf(u.stderr, "Error: failed to unlock user: %v\n", err)
-		return 1
-	}
-
-	// Commit transaction
-	if err := db.Commit(txIface); err != nil {
-		fmt.Fprintf(u.stderr, "Error: failed to commit transaction: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintf(u.stdout, "User unlocked: %s\n", *dn)
-	return 0
+	cmd := userCommand{name: "unlock", summary: "Unlock a user account"}
+	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+		return "User unlocked: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
+			if !isAccountLocked(entry) {
+				return fmt.Errorf("user is not locked: %s", dn)
+			}
+			delete(entry.Attributes, pwdAccountLockedTimeAttr)
+			return nil
+		})
+	})
 }
