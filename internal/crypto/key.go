@@ -26,6 +26,7 @@ var (
 	ErrDecryptFailed     = errors.New("decryption failed: authentication error")
 	ErrInvalidNonce      = errors.New("invalid nonce: must be 12 bytes")
 	ErrInvalidCiphertext = errors.New("invalid ciphertext: too short")
+	ErrRecordTooLarge    = errors.New("encrypted record does not fit the 4-byte length")
 	ErrKeyFileNotFound   = errors.New("encryption key file not found")
 	ErrInvalidKeyFormat  = errors.New("invalid key format: must be 32 bytes or 64 hex chars")
 )

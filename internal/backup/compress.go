@@ -100,8 +100,8 @@ func (cw *CompressWriter) flushBuffer() error {
 
 	// Write block header: original size (4 bytes) + compressed size (4 bytes)
 	header := make([]byte, 8)
-	binary.LittleEndian.PutUint32(header[0:4], uint32(cw.bufferPos))
-	binary.LittleEndian.PutUint32(header[4:8], uint32(len(compressed)))
+	binary.LittleEndian.PutUint32(header[0:4], uint32(cw.bufferPos))    // #nosec G115 -- at most CompressBlockSize
+	binary.LittleEndian.PutUint32(header[4:8], uint32(len(compressed))) // #nosec G115 -- at most maxCompressedBlock
 
 	if _, err := cw.w.Write(header); err != nil {
 		return err
@@ -225,82 +225,39 @@ func (cw *CompressWriter) findMatchLength(src []byte, matchPos, srcPos int) int 
 
 // encodeLiteralsAndMatch encodes literals followed by a match.
 func (cw *CompressWriter) encodeLiteralsAndMatch(dst, literals []byte, offset, matchLen int) []byte {
-	literalLen := len(literals)
 	matchLenEncoded := matchLen - MinMatchLength
+	dst = appendLiterals(dst, literals, matchLenEncoded)
+	dst = binary.LittleEndian.AppendUint16(dst, uint16(offset)) // #nosec G115 -- compress finds matches up to MaxOffset
+	return appendExtendedLength(dst, matchLenEncoded)
+}
 
-	// Token byte: high 4 bits = literal length, low 4 bits = match length
-	token := byte(0)
-	if literalLen >= 15 {
-		token = 0xF0
-	} else {
-		token = byte(literalLen << 4)
+// appendLiterals appends the token, the literal length and the literals. The
+// high 4 bits of the token hold the literal length, the low 4 bits the match
+// length. 15 means that the rest of the length follows.
+func appendLiterals(dst, literals []byte, matchLen int) []byte {
+	dst = append(dst, byte(min(len(literals), 15)<<4|min(matchLen, 15))) // #nosec G115 -- two values of 4 bits
+	dst = appendExtendedLength(dst, len(literals))
+	return append(dst, literals...)
+}
+
+// appendExtendedLength appends the part of a length that the token cannot hold.
+func appendExtendedLength(dst []byte, length int) []byte {
+	if length < 15 {
+		return dst
 	}
-	if matchLenEncoded >= 15 {
-		token |= 0x0F
-	} else {
-		token |= byte(matchLenEncoded)
+	rest := length - 15
+	for ; rest >= 255; rest -= 255 {
+		dst = append(dst, 255)
 	}
-	dst = append(dst, token)
-
-	// Extended literal length
-	if literalLen >= 15 {
-		remaining := literalLen - 15
-		for remaining >= 255 {
-			dst = append(dst, 255)
-			remaining -= 255
-		}
-		dst = append(dst, byte(remaining))
-	}
-
-	// Literals
-	dst = append(dst, literals...)
-
-	// Offset (little-endian 16-bit)
-	dst = append(dst, byte(offset), byte(offset>>8))
-
-	// Extended match length
-	if matchLenEncoded >= 15 {
-		remaining := matchLenEncoded - 15
-		for remaining >= 255 {
-			dst = append(dst, 255)
-			remaining -= 255
-		}
-		dst = append(dst, byte(remaining))
-	}
-
-	return dst
+	return append(dst, byte(rest)) // #nosec G115 -- below 255 after the loop
 }
 
 // encodeLiterals encodes only literals (no match).
 func (cw *CompressWriter) encodeLiterals(dst, literals []byte) []byte {
-	literalLen := len(literals)
-	if literalLen == 0 {
+	if len(literals) == 0 {
 		return dst
 	}
-
-	// Token byte: high 4 bits = literal length, low 4 bits = 0 (no match)
-	token := byte(0)
-	if literalLen >= 15 {
-		token = 0xF0
-	} else {
-		token = byte(literalLen << 4)
-	}
-	dst = append(dst, token)
-
-	// Extended literal length
-	if literalLen >= 15 {
-		remaining := literalLen - 15
-		for remaining >= 255 {
-			dst = append(dst, 255)
-			remaining -= 255
-		}
-		dst = append(dst, byte(remaining))
-	}
-
-	// Literals
-	dst = append(dst, literals...)
-
-	return dst
+	return appendLiterals(dst, literals, 0)
 }
 
 // DecompressReader wraps an io.Reader and decompresses LZ4-style compressed data.

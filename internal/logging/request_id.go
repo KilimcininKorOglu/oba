@@ -4,6 +4,7 @@ package logging
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"sync/atomic"
 	"time"
 )
@@ -32,15 +33,10 @@ func GenerateRequestID() string {
 
 // formatRequestID formats the request ID components.
 func formatRequestID(ts int64, counter uint64, random string) string {
-	// Use a simple format: hex timestamp + counter + random
-	return hex.EncodeToString([]byte{
-		byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
-	}) + "-" + formatCounter(counter) + "-" + random
+	return fmt.Sprintf("%08x-%s-%s", ts&0xFFFFFFFF, formatCounter(counter), random)
 }
 
-// formatCounter formats the counter as a hex string.
+// formatCounter formats the low 16 bits of the counter as a hex string.
 func formatCounter(counter uint64) string {
-	return hex.EncodeToString([]byte{
-		byte(counter >> 8), byte(counter),
-	})
+	return fmt.Sprintf("%04x", counter&0xFFFF)
 }

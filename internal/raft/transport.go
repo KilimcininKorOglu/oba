@@ -111,7 +111,7 @@ func writeMessage(w io.Writer, msgType uint8, data []byte) error {
 	}
 	message := make([]byte, 0, messageHeaderSize+len(data))
 	message = append(message, msgType)
-	message = binary.LittleEndian.AppendUint32(message, uint32(len(data)))
+	message = binary.LittleEndian.AppendUint32(message, uint32(len(data))) // #nosec G115 -- at most maxMessageSize
 	_, err := w.Write(append(message, data...))
 	return err
 }

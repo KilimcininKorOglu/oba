@@ -3,14 +3,16 @@
 package ber
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"slices"
 )
 
 // Errors returned by the encoder
 var (
 	ErrInvalidTagClass  = errors.New("ber: invalid tag class")
 	ErrInvalidTagNumber = errors.New("ber: invalid tag number")
-	ErrLengthOverflow   = errors.New("ber: length value overflow")
 	ErrNegativeLength   = errors.New("ber: negative length not allowed")
 )
 
@@ -60,21 +62,21 @@ func (e *BEREncoder) WriteTag(class, constructed, number int) error {
 		return ErrInvalidTagNumber
 	}
 
+	e.appendTag(class|constructed, number)
+	return nil
+}
+
+// appendTag writes a tag. The flags are the class and the constructed bit.
+func (e *BEREncoder) appendTag(flags, number int) {
 	// Short form: tag number fits in 5 bits (0-30)
 	if number <= 30 {
-		tag := byte(class) | byte(constructed) | byte(number)
-		e.buf = append(e.buf, tag)
-		return nil
+		e.buf = append(e.buf, byte(flags|number)) // #nosec G115 -- the flags use the 3 bits above the number
+		return
 	}
 
-	// Long form: tag number > 30
-	// First byte: class | constructed | 0x1F (all 5 bits set)
-	firstByte := byte(class) | byte(constructed) | 0x1F
-	e.buf = append(e.buf, firstByte)
-
-	// Encode tag number in subsequent bytes using base-128
+	// Long form: all 5 bits set, then the tag number in base-128
+	e.buf = append(e.buf, byte(flags|0x1F)) // #nosec G115 -- the flags use the 3 high bits of the byte
 	e.writeBase128(number)
-	return nil
 }
 
 // writeBase128 encodes an integer in base-128 format (high bit indicates continuation)
@@ -107,36 +109,23 @@ func (e *BEREncoder) WriteLength(length int) error {
 	if length < 0 {
 		return ErrNegativeLength
 	}
+	e.buf = appendLength(e.buf, length)
+	return nil
+}
 
+// appendLength appends the shortest form of a length that is not negative.
+func appendLength(dst []byte, length int) []byte {
 	// Short form: length fits in 7 bits (0-127)
 	if length <= MaxShortFormLength {
-		e.buf = append(e.buf, byte(length))
-		return nil
+		return append(dst, byte(length)) // #nosec G115 -- at most 127
 	}
 
-	// Long form: first byte indicates number of length bytes
-	// Calculate number of bytes needed for length
-	numBytes := 0
-	temp := length
-	for temp > 0 {
-		numBytes++
-		temp >>= 8
-	}
-
-	// Check for overflow (length byte can only indicate up to 127 subsequent bytes)
-	if numBytes > 127 {
-		return ErrLengthOverflow
-	}
-
-	// Write first byte: 0x80 | number of length bytes
-	e.buf = append(e.buf, byte(LengthLongFormBit|numBytes))
-
-	// Write length bytes in big-endian order
-	for i := numBytes - 1; i >= 0; i-- {
-		e.buf = append(e.buf, byte(length>>(i*8)))
-	}
-
-	return nil
+	// Long form: the number of length bytes, then the length in big-endian order
+	var octets [8]byte
+	binary.BigEndian.PutUint64(octets[:], uint64(length)) // #nosec G115 -- the callers refuse negative lengths
+	value := bytes.TrimLeft(octets[:], "\x00")
+	dst = append(dst, LengthLongFormBit|byte(len(value))) // #nosec G115 -- at most 8 bytes
+	return append(dst, value...)
 }
 
 // WriteBoolean writes a BER-encoded boolean value.
@@ -175,49 +164,14 @@ func (e *BEREncoder) WriteInteger(v int64) error {
 
 // encodeInteger encodes an int64 as a minimal two's complement byte slice.
 func encodeInteger(v int64) []byte {
-	// Special case for zero
-	if v == 0 {
-		return []byte{0x00}
+	octets := make([]byte, 8)
+	binary.BigEndian.PutUint64(octets, uint64(v)) // #nosec G115 -- keeps the two's complement bits
+
+	// A first byte that only repeats the sign bit of the second one is not needed.
+	for len(octets) > 1 && (octets[0] == 0x00 && octets[1] < 0x80 || octets[0] == 0xFF && octets[1] >= 0x80) {
+		octets = octets[1:]
 	}
-
-	// Convert to unsigned for bit manipulation
-	var bytes []byte
-	uv := uint64(v)
-
-	// For negative numbers, we need to handle two's complement
-	if v < 0 {
-		// Find the minimum number of bytes needed
-		// A negative number needs enough bytes to preserve the sign bit
-		for i := 7; i >= 0; i-- {
-			b := byte(uv >> (i * 8))
-			if len(bytes) > 0 || b != 0xFF || (i > 0 && (uv>>((i-1)*8))&0x80 == 0) {
-				bytes = append(bytes, b)
-			}
-		}
-		// Ensure at least one byte
-		if len(bytes) == 0 {
-			bytes = []byte{0xFF}
-		}
-		// Ensure sign bit is set (for negative numbers)
-		if bytes[0]&0x80 == 0 {
-			bytes = append([]byte{0xFF}, bytes...)
-		}
-	} else {
-		// Positive number: find first non-zero byte
-		for i := 7; i >= 0; i-- {
-			b := byte(uv >> (i * 8))
-			if len(bytes) > 0 || b != 0 {
-				bytes = append(bytes, b)
-			}
-		}
-		// Ensure sign bit is clear (for positive numbers)
-		// If high bit is set, prepend 0x00
-		if len(bytes) > 0 && bytes[0]&0x80 != 0 {
-			bytes = append([]byte{0x00}, bytes...)
-		}
-	}
-
-	return bytes
+	return octets
 }
 
 // WriteOctetString writes a BER-encoded octet string.
@@ -328,14 +282,7 @@ func (e *BEREncoder) WriteContextTag(num int, constructed bool) int {
 		constructedFlag = TypeConstructed
 	}
 
-	// Write context-specific tag
-	if num <= 30 {
-		e.buf = append(e.buf, byte(ClassContextSpecific|constructedFlag|num))
-	} else {
-		// Long form tag
-		e.buf = append(e.buf, byte(ClassContextSpecific|constructedFlag|0x1F))
-		e.writeBase128(num)
-	}
+	e.appendTag(ClassContextSpecific|constructedFlag, num)
 
 	// Reserve space for length
 	pos := len(e.buf)
@@ -356,14 +303,7 @@ func (e *BEREncoder) WriteApplicationTag(num int, constructed bool) int {
 		constructedFlag = TypeConstructed
 	}
 
-	// Write application tag
-	if num <= 30 {
-		e.buf = append(e.buf, byte(ClassApplication|constructedFlag|num))
-	} else {
-		// Long form tag
-		e.buf = append(e.buf, byte(ClassApplication|constructedFlag|0x1F))
-		e.writeBase128(num)
-	}
+	e.appendTag(ClassApplication|constructedFlag, num)
 
 	// Reserve space for length
 	pos := len(e.buf)
@@ -386,46 +326,8 @@ func (e *BEREncoder) fixupLength(pos int) error {
 		return ErrNegativeLength
 	}
 
-	// Determine the most compact encoding
-	if contentLength <= MaxShortFormLength {
-		// Short form: single byte
-		// We need to shift the content and reduce the reserved space
-		e.buf[pos] = byte(contentLength)
-		// Move content 3 bytes earlier (we reserved 4, only need 1)
-		copy(e.buf[pos+1:], e.buf[pos+4:])
-		e.buf = e.buf[:len(e.buf)-3]
-	} else if contentLength <= 0xFF {
-		// Long form: 1 length byte
-		e.buf[pos] = 0x81
-		e.buf[pos+1] = byte(contentLength)
-		// Move content 2 bytes earlier
-		copy(e.buf[pos+2:], e.buf[pos+4:])
-		e.buf = e.buf[:len(e.buf)-2]
-	} else if contentLength <= 0xFFFF {
-		// Long form: 2 length bytes
-		e.buf[pos] = 0x82
-		e.buf[pos+1] = byte(contentLength >> 8)
-		e.buf[pos+2] = byte(contentLength)
-		// Move content 1 byte earlier
-		copy(e.buf[pos+3:], e.buf[pos+4:])
-		e.buf = e.buf[:len(e.buf)-1]
-	} else if contentLength <= 0xFFFFFF {
-		// Long form: 3 length bytes (uses all 4 reserved bytes)
-		e.buf[pos] = 0x83
-		e.buf[pos+1] = byte(contentLength >> 16)
-		e.buf[pos+2] = byte(contentLength >> 8)
-		e.buf[pos+3] = byte(contentLength)
-	} else {
-		// Need 4 length bytes - expand buffer
-		e.buf[pos] = 0x84
-		// Insert one more byte
-		e.buf = append(e.buf, 0)
-		copy(e.buf[pos+5:], e.buf[pos+4:len(e.buf)-1])
-		e.buf[pos+1] = byte(contentLength >> 24)
-		e.buf[pos+2] = byte(contentLength >> 16)
-		e.buf[pos+3] = byte(contentLength >> 8)
-		e.buf[pos+4] = byte(contentLength)
-	}
-
+	// The content moves when the length does not need exactly the reserved bytes.
+	var length [9]byte
+	e.buf = slices.Replace(e.buf, pos, pos+4, appendLength(length[:0], contentLength)...)
 	return nil
 }

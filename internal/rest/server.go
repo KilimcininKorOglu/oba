@@ -58,7 +58,7 @@ type Server struct {
 	tlsServer *http.Server
 
 	// Hot-reloadable settings
-	rateLimit   int32 // atomic
+	rateLimit   atomic.Int64
 	tokenTTL    int64 // atomic (nanoseconds)
 	corsOrigins []string
 	corsMu      sync.RWMutex
@@ -78,10 +78,10 @@ func NewServer(cfg *ServerConfig, be *backend.ObaBackend, logger logging.Logger)
 		auth:        auth,
 		handlers:    handlers,
 		router:      router,
-		rateLimit:   int32(cfg.RateLimit),
 		tokenTTL:    int64(cfg.TokenTTL),
 		corsOrigins: cfg.CORSOrigins,
 	}
+	s.SetRateLimit(cfg.RateLimit)
 
 	s.setupRoutes()
 	s.setupMiddleware()
@@ -267,12 +267,12 @@ func (s *Server) Stop(ctx context.Context) error {
 
 // SetRateLimit updates the rate limit at runtime.
 func (s *Server) SetRateLimit(requestsPerSecond int) {
-	atomic.StoreInt32(&s.rateLimit, int32(requestsPerSecond))
+	s.rateLimit.Store(int64(requestsPerSecond))
 }
 
 // GetRateLimit returns the current rate limit.
 func (s *Server) GetRateLimit() int {
-	return int(atomic.LoadInt32(&s.rateLimit))
+	return int(s.rateLimit.Load())
 }
 
 // SetTokenTTL updates the JWT token TTL at runtime.

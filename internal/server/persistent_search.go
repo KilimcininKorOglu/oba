@@ -133,6 +133,7 @@ func (ecn *EntryChangeNotification) Encode() ([]byte, error) {
 
 	// Write changeNumber if non-zero
 	if ecn.ChangeNumber > 0 {
+		// #nosec G115 -- a counter from 0 does not reach 2^63 changes
 		if err := encoder.WriteInteger(int64(ecn.ChangeNumber)); err != nil {
 			return nil, err
 		}

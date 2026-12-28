@@ -3,6 +3,7 @@ package crypto
 import (
 	"encoding/binary"
 	"io"
+	"math"
 )
 
 // RecordOverhead is the total overhead added to each encrypted record.
@@ -29,7 +30,10 @@ func (cw *CryptoWriter) WriteRecord(data []byte) (int, error) {
 	}
 
 	// Write length prefix (4 bytes)
-	length := uint32(len(encrypted))
+	if uint64(len(encrypted)) > math.MaxUint32 {
+		return 0, ErrRecordTooLarge
+	}
+	length := uint32(len(encrypted)) // #nosec G115 -- checked above
 	if err := binary.Write(cw.w, binary.LittleEndian, length); err != nil {
 		return 0, err
 	}
