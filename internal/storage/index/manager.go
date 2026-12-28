@@ -210,6 +210,8 @@ func (im *IndexManager) saveMetadata() error {
 		offset++
 
 		// Write root page ID
+		// The root moves when the tree grows or shrinks by a level.
+		idx.RootPageID = idx.Tree.Root()
 		binary.LittleEndian.PutUint64(page.Data[offset:], uint64(idx.RootPageID))
 		offset += 8
 
@@ -568,6 +570,18 @@ func (im *IndexManager) ListIndexes() []string {
 	return attrs
 }
 
+// Definitions returns the type of each index by attribute name.
+func (im *IndexManager) Definitions() map[string]IndexType {
+	im.mu.RLock()
+	defer im.mu.RUnlock()
+
+	definitions := make(map[string]IndexType, len(im.indexes))
+	for attr, idx := range im.indexes {
+		definitions[attr] = idx.Type
+	}
+	return definitions
+}
+
 // IndexCount returns the number of indexes.
 func (im *IndexManager) IndexCount() int {
 	im.mu.RLock()
@@ -586,23 +600,13 @@ func (im *IndexManager) ClearAll() error {
 	}
 
 	// Recreate each index with a fresh B+ tree
-	for attr, idx := range im.indexes {
-		// Allocate new root page
-		rootPageID, err := im.pageManager.AllocatePage(storage.PageTypeAttrIndex)
+	for _, idx := range im.indexes {
+		newTree, err := btree.NewBPlusTree(im.pageManager, 0)
 		if err != nil {
 			return err
 		}
-
-		// Create new B+ tree
-		newTree, err := btree.NewBPlusTree(im.pageManager, int(rootPageID))
-		if err != nil {
-			return err
-		}
-
-		// Update index
 		idx.Tree = newTree
-		idx.RootPageID = rootPageID
-		im.indexes[attr] = idx
+		idx.RootPageID = newTree.Root()
 	}
 
 	return im.saveMetadata()
