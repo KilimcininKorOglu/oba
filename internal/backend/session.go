@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -280,8 +281,9 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 	})
 }
 
-// Compare tells if the attribute has the value. The user needs the compare right
-// on the attribute. The value of a password is the plain password, and a compare
+// Compare tells if the attribute has the value, by the equality rule of its type.
+// An entry without the attribute gives ErrNoSuchAttribute. The user needs the
+// compare right on the attribute. The value of a password is the plain password, and a compare
 // counts as a login attempt, because it can find a password in the same way.
 func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if err := s.require(acl.Compare, dn, attribute); err != nil {
@@ -291,10 +293,16 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !entry.HasAttribute(attribute) {
+		return false, fmt.Errorf("%w: %s", ErrNoSuchAttribute, attribute)
+	}
 	if isPasswordAttribute(attribute) {
 		return s.backend.comparePassword(entry, attribute, value)
 	}
-	return slices.Contains(entry.GetAttribute(attribute), value), nil
+	key := s.backend.valueKeys(attribute)
+	return slices.ContainsFunc(entry.GetAttribute(attribute), func(stored string) bool {
+		return key(stored) == key(value)
+	}), nil
 }
 
 func (b *ObaBackend) comparePassword(entry *Entry, attribute, value string) (bool, error) {

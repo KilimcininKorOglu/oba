@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
@@ -39,6 +40,8 @@ func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
 	h.SetAddHandler(handlers.add)
 	h.SetDeleteHandler(handlers.delete)
 	h.SetModifyHandler(handlers.modify)
+	h.SetModifyDNHandler(handlers.modifyDN)
+	h.SetCompareHandler(handlers.compare)
 }
 
 // operationResult returns the LDAP result for a backend error, or success for
@@ -152,6 +155,33 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 	}
 	session := h.backend.As(conn.BindDN())
 	return resultFor(session, req.Object, session.Modify(req.Object, changes))
+}
+
+func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
+	session := h.backend.As(conn.BindDN())
+	err := session.ModifyDN(&backend.ModifyDNRequest{
+		DN:           req.Entry,
+		NewRDN:       req.NewRDN,
+		DeleteOldRDN: req.DeleteOldRDN,
+		NewSuperior:  req.NewSuperior,
+	})
+	missing := req.Entry
+	if errors.Is(err, backend.ErrNewSuperiorNotFound) {
+		missing = req.NewSuperior
+	}
+	return resultFor(session, missing, err)
+}
+
+func (h *ldapHandlers) compare(conn *server.Connection, req *ldap.CompareRequest) *server.OperationResult {
+	session := h.backend.As(conn.BindDN())
+	matches, err := session.Compare(req.DN, req.Attribute, string(req.Value))
+	switch {
+	case err != nil:
+		return resultFor(session, req.DN, err)
+	case matches:
+		return &server.OperationResult{ResultCode: ldap.ResultCompareTrue}
+	}
+	return &server.OperationResult{ResultCode: ldap.ResultCompareFalse}
 }
 
 // persistentSearchView gives a persistent search the same view of the directory

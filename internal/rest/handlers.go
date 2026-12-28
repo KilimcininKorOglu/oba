@@ -665,7 +665,7 @@ func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	match, err := h.session(r).Compare(req.DN, req.Attribute, req.Value)
-	if err != nil {
+	if err != nil && !errors.Is(err, backend.ErrNoSuchAttribute) {
 		status, code, msg := mapBackendError(err)
 		if errors.Is(err, backend.ErrAccountLocked) {
 			status = http.StatusForbidden // The login of the client itself is valid.

@@ -29,6 +29,20 @@ func TestEnableEntry(t *testing.T) {
 	testutil.Equal(t, "the missing entry", status, http.StatusNotFound)
 }
 
+// docs/REST_API.md: the equality of the type counts, and an entry without the
+// attribute gives false.
+func TestCompareAnswers(t *testing.T) {
+	root := requestsOf(t, newAccessTestServer(t), cookieTestRootDN)
+	for assertion, want := range map[string]bool{
+		`"attribute":"cn","value":"BOB"`:     true,
+		`"attribute":"cn","value":"Alice"`:   false,
+		`"attribute":"title","value":"Boss"`: false,
+	} {
+		answer := root.decode(http.MethodPost, "/api/v1/compare", `{"dn":"`+accessTestBob+`",`+assertion+`}`)
+		testutil.Equal(t, assertion, answer["match"], any(want))
+	}
+}
+
 func TestModifyErrorsHaveTheirCodes(t *testing.T) {
 	root := requestsOf(t, newAccessTestServer(t), cookieTestRootDN)
 	for _, tt := range []struct {

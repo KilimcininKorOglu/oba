@@ -35,6 +35,7 @@ var ldapResults = []struct {
 	{ErrInvalidPlacement, ldap.ResultNamingViolation, ""},
 	{ErrInvalidDN, ldap.ResultInvalidDNSyntax, "invalid DN"},
 	{ErrInvalidEntry, ldap.ResultInvalidDNSyntax, "the entry has no DN"},
+	{ErrAccountLocked, ldap.ResultUnwillingToPerform, "the account is locked"},
 	{ErrBelowItself, ldap.ResultUnwillingToPerform, ""},
 	{replica.ErrUnknown, ldap.ResultUnavailable, "the result is not known, the change can still take effect"},
 	{replica.ErrUnavailable, ldap.ResultUnavailable, "no server takes changes now, nothing was changed"},

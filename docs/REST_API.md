@@ -1258,6 +1258,8 @@ POST /api/v1/compare
 |---------|------|--------------------------------------------|
 | `match` | bool | `true` if value matches, `false` otherwise |
 
+The type of the attribute decides which values are equal. For `mail`, `cn` and `uid` the case does not count. An entry without the attribute gives `false`.
+
 #### Example
 
 ```bash
