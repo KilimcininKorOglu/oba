@@ -3,6 +3,8 @@ package raft
 import (
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNodeConfig(t *testing.T) {
@@ -101,12 +103,8 @@ func TestNodeStateTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BecomeCandidate: %v", err)
 	}
-	if term != 1 {
-		t.Errorf("Term after BecomeCandidate should be 1, got %d", term)
-	}
-	if state.VotedFor() != 1 {
-		t.Errorf("candidate should vote for itself, voted for %d", state.VotedFor())
-	}
+	testutil.Equal(t, "term of the candidate", term, 1)
+	testutil.Equal(t, "vote of the candidate", state.VotedFor(), 1)
 	if !state.IsCandidate() {
 		t.Error("Should be candidate")
 	}

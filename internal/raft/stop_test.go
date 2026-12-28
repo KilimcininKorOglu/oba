@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // slowStateMachine needs a moment for each command.
@@ -30,13 +32,8 @@ func TestStopWaitsForRunningApply(t *testing.T) {
 		ID: 1, Addr: "localhost:4445", DataDir: t.TempDir(),
 		ElectionTimeout: 20 * time.Millisecond, HeartbeatTimeout: 5 * time.Millisecond,
 	}
-	node, err := NewNode(cfg, sm, NewInMemoryNetwork().NewTransport(1, cfg.Addr))
-	if err != nil {
-		t.Fatalf("NewNode: %v", err)
-	}
-	if err := node.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	node := testutil.Must(NewNode(cfg, sm, NewInMemoryNetwork().NewTransport(1, cfg.Addr)))(t)
+	testutil.NoError(t, node.Start())
 	t.Cleanup(node.Stop)
 
 	proposed := make(chan error, 1)

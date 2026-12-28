@@ -2,6 +2,7 @@ package raft
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 )
 
@@ -100,20 +101,8 @@ func TestAppendEntriesSerialization(t *testing.T) {
 	if restored.LeaderCommit != args.LeaderCommit {
 		t.Errorf("LeaderCommit mismatch")
 	}
-	if len(restored.Entries) != len(args.Entries) {
-		t.Fatalf("Entries count mismatch: got %d, want %d", len(restored.Entries), len(args.Entries))
-	}
-
-	for i, entry := range restored.Entries {
-		if entry.Index != args.Entries[i].Index {
-			t.Errorf("Entry[%d] Index mismatch", i)
-		}
-		if entry.Term != args.Entries[i].Term {
-			t.Errorf("Entry[%d] Term mismatch", i)
-		}
-		if !bytes.Equal(entry.Command, args.Entries[i].Command) {
-			t.Errorf("Entry[%d] Command mismatch", i)
-		}
+	if !reflect.DeepEqual(restored.Entries, args.Entries) {
+		t.Errorf("restored entries = %+v, want %+v", restored.Entries, args.Entries)
 	}
 }
 

@@ -2,6 +2,7 @@ package raft
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -196,15 +197,9 @@ func TestRaftLog(t *testing.T) {
 		&LogEntry{Index: 3, Term: 2, Type: LogEntryCommand, Command: []byte("cmd3")},
 	)
 
-	if log.Len() != 4 {
-		t.Errorf("Log should have 4 entries, got %d", log.Len())
-	}
-	if log.LastIndex() != 3 {
-		t.Errorf("LastIndex should be 3, got %d", log.LastIndex())
-	}
-	if log.LastTerm() != 2 {
-		t.Errorf("LastTerm should be 2, got %d", log.LastTerm())
-	}
+	testutil.Equal(t, "log length", log.Len(), 4)
+	testutil.Equal(t, "last index", log.LastIndex(), 3)
+	testutil.Equal(t, "last term", log.LastTerm(), 2)
 
 	// Get entry
 	entry, err := log.Get(2)
@@ -228,12 +223,8 @@ func TestRaftLog(t *testing.T) {
 	}
 
 	// TermAt
-	if log.TermAt(1) != 1 {
-		t.Errorf("TermAt(1) should be 1, got %d", log.TermAt(1))
-	}
-	if log.TermAt(3) != 2 {
-		t.Errorf("TermAt(3) should be 2, got %d", log.TermAt(3))
-	}
+	testutil.Equal(t, "TermAt(1)", log.TermAt(1), 1)
+	testutil.Equal(t, "TermAt(3)", log.TermAt(3), 2)
 
 	// TruncateFrom
 	log.TruncateFrom(2)
@@ -337,37 +328,8 @@ func TestACLCommandSerialization(t *testing.T) {
 		t.Fatalf("DeserializeACLCommand failed: %v", err)
 	}
 
-	// Verify
-	if restored.DefaultPolicy != cmd.DefaultPolicy {
-		t.Errorf("DefaultPolicy mismatch: got %s, want %s", restored.DefaultPolicy, cmd.DefaultPolicy)
-	}
-	if restored.Version != cmd.Version {
-		t.Errorf("Version mismatch: got %d, want %d", restored.Version, cmd.Version)
-	}
-	if len(restored.Rules) != len(cmd.Rules) {
-		t.Fatalf("Rules length mismatch: got %d, want %d", len(restored.Rules), len(cmd.Rules))
-	}
-
-	for i, rule := range cmd.Rules {
-		restoredRule := restored.Rules[i]
-		if restoredRule.Target != rule.Target {
-			t.Errorf("Rule[%d].Target mismatch: got %s, want %s", i, restoredRule.Target, rule.Target)
-		}
-		if restoredRule.Subject != rule.Subject {
-			t.Errorf("Rule[%d].Subject mismatch: got %s, want %s", i, restoredRule.Subject, rule.Subject)
-		}
-		if restoredRule.Scope != rule.Scope {
-			t.Errorf("Rule[%d].Scope mismatch: got %s, want %s", i, restoredRule.Scope, rule.Scope)
-		}
-		if restoredRule.Deny != rule.Deny {
-			t.Errorf("Rule[%d].Deny mismatch: got %v, want %v", i, restoredRule.Deny, rule.Deny)
-		}
-		if len(restoredRule.Rights) != len(rule.Rights) {
-			t.Errorf("Rule[%d].Rights length mismatch", i)
-		}
-		if len(restoredRule.Attributes) != len(rule.Attributes) {
-			t.Errorf("Rule[%d].Attributes length mismatch", i)
-		}
+	if !reflect.DeepEqual(restored, cmd) {
+		t.Errorf("restored command = %+v, want %+v", restored, cmd)
 	}
 }
 
