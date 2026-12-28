@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/raft"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -46,6 +48,9 @@ func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPSe
 			RaftAddr: peer.Addr,
 			DataDir:  filepath.Join(nodeDir, "raft"),
 			Peers:    peers,
+			// A busy test machine must not cause an election.
+			ElectionTimeout:  time.Second,
+			HeartbeatTimeout: 100 * time.Millisecond,
 		}
 		srv, err := newOfflineServer(cfg, filepath.Join(nodeDir, "data"))
 		if err != nil {
@@ -110,25 +115,33 @@ func sameEntries(t *testing.T, servers []*LDAPServer, dns []string) map[string]s
 	return ids
 }
 
+// addClusterUser adds a user through the leader. Like a client, it tries again
+// when the leader changes. An add that a leader change interrupted can still be
+// stored, so the entry can exist on a later try.
 func addClusterUser(t *testing.T, servers []*LDAPServer, uid string) {
 	t.Helper()
-	var leader *LDAPServer
-	waitFor(t, "one node is the leader", func() bool {
-		for _, srv := range servers {
-			if srv.clusterBackend.IsLeader() {
-				leader = srv
-			}
-		}
-		return leader != nil
-	})
 	entry := backend.NewEntry("uid=" + uid + "," + clusterUsers)
 	entry.SetAttribute("objectClass", "inetOrgPerson", "organizationalPerson", "person", "top")
 	entry.SetAttribute("uid", uid)
 	entry.SetAttribute("cn", uid)
 	entry.SetAttribute("sn", uid)
-	if err := leader.backend.Add(entry); err != nil {
-		t.Fatalf("add %s: %v", uid, err)
-	}
+	interrupted := false
+	waitFor(t, "a leader stores uid="+uid, func() bool {
+		for _, srv := range servers {
+			if !srv.clusterBackend.IsLeader() {
+				continue
+			}
+			err := srv.backend.Add(entry)
+			if err == nil || interrupted && errors.Is(err, backend.ErrEntryExists) {
+				return true
+			}
+			if !errors.Is(err, raft.ErrNotLeader) {
+				t.Fatalf("add %s: %v", uid, err)
+			}
+			interrupted = true
+		}
+		return false
+	})
 }
 
 // Every node of a cluster must find the base entries, as the same entries on
