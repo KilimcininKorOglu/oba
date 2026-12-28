@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"slices"
+
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
@@ -32,21 +34,31 @@ func (e *Evaluator) Evaluate(filter *Filter, entry *Entry) bool {
 		return e.evaluateOr(filter, entry)
 	case FilterNot:
 		return e.evaluateNot(filter, entry)
-	case FilterEquality:
-		return e.evaluateEquality(filter.Attribute, filter.Value, entry)
 	case FilterSubstring:
 		return e.evaluateSubstring(filter.Substring, entry)
 	case FilterPresent:
 		return e.evaluatePresent(filter.Attribute, entry)
-	case FilterGreaterOrEqual:
-		return e.evaluateGreaterOrEqual(filter.Attribute, filter.Value, entry)
-	case FilterLessOrEqual:
-		return e.evaluateLessOrEqual(filter.Attribute, filter.Value, entry)
-	case FilterApproxMatch:
-		return e.evaluateApproxMatch(filter.Attribute, filter.Value, entry)
 	default:
-		return false
+		return e.evaluateComparison(filter, entry)
 	}
+}
+
+// comparisons holds the filter types that compare each value of an attribute
+// with the value of the filter.
+var comparisons = map[FilterType]func(value, filterValue []byte) bool{
+	FilterEquality:       matchEquality,
+	FilterGreaterOrEqual: matchGreaterOrEqual,
+	FilterLessOrEqual:    matchLessOrEqual,
+	FilterApproxMatch:    matchApprox,
+}
+
+// evaluateComparison tests if one value of the attribute matches the filter.
+// An unknown filter type matches nothing.
+func (e *Evaluator) evaluateComparison(filter *Filter, entry *Entry) bool {
+	match, known := comparisons[filter.Type]
+	return known && slices.ContainsFunc(e.getAttributeValues(filter.Attribute, entry), func(value []byte) bool {
+		return match(value, filter.Value)
+	})
 }
 
 // evaluateAnd evaluates an AND filter.
@@ -90,22 +102,6 @@ func (e *Evaluator) evaluateNot(filter *Filter, entry *Entry) bool {
 	return !e.Evaluate(filter.Child, entry)
 }
 
-// evaluateEquality tests if an entry has an attribute with the given value.
-// Uses case-insensitive matching for string attributes.
-func (e *Evaluator) evaluateEquality(attr string, value []byte, entry *Entry) bool {
-	values := e.getAttributeValues(attr, entry)
-	if values == nil {
-		return false
-	}
-
-	for _, v := range values {
-		if matchEquality(v, value) {
-			return true
-		}
-	}
-	return false
-}
-
 // evaluateSubstring tests if an entry has an attribute matching the substring pattern.
 func (e *Evaluator) evaluateSubstring(sf *SubstringFilter, entry *Entry) bool {
 	if sf == nil {
@@ -129,51 +125,6 @@ func (e *Evaluator) evaluateSubstring(sf *SubstringFilter, entry *Entry) bool {
 func (e *Evaluator) evaluatePresent(attr string, entry *Entry) bool {
 	values := e.getAttributeValues(attr, entry)
 	return len(values) > 0
-}
-
-// evaluateGreaterOrEqual tests if an entry has an attribute >= the given value.
-func (e *Evaluator) evaluateGreaterOrEqual(attr string, value []byte, entry *Entry) bool {
-	values := e.getAttributeValues(attr, entry)
-	if values == nil {
-		return false
-	}
-
-	for _, v := range values {
-		if matchGreaterOrEqual(v, value) {
-			return true
-		}
-	}
-	return false
-}
-
-// evaluateLessOrEqual tests if an entry has an attribute <= the given value.
-func (e *Evaluator) evaluateLessOrEqual(attr string, value []byte, entry *Entry) bool {
-	values := e.getAttributeValues(attr, entry)
-	if values == nil {
-		return false
-	}
-
-	for _, v := range values {
-		if matchLessOrEqual(v, value) {
-			return true
-		}
-	}
-	return false
-}
-
-// evaluateApproxMatch tests if an entry has an attribute approximately matching the value.
-func (e *Evaluator) evaluateApproxMatch(attr string, value []byte, entry *Entry) bool {
-	values := e.getAttributeValues(attr, entry)
-	if values == nil {
-		return false
-	}
-
-	for _, v := range values {
-		if matchApprox(v, value) {
-			return true
-		}
-	}
-	return false
 }
 
 // getAttributeValues retrieves attribute values from an entry.

@@ -2,6 +2,8 @@
 // for the Oba LDAP server.
 package filter
 
+import "cmp"
+
 // FilterType represents the type of LDAP filter operation.
 type FilterType int
 
@@ -28,32 +30,22 @@ const (
 	FilterExtensibleMatch
 )
 
+var filterTypeNames = map[FilterType]string{
+	FilterAnd:             "AND",
+	FilterOr:              "OR",
+	FilterNot:             "NOT",
+	FilterEquality:        "EQUALITY",
+	FilterSubstring:       "SUBSTRING",
+	FilterGreaterOrEqual:  "GREATER_OR_EQUAL",
+	FilterLessOrEqual:     "LESS_OR_EQUAL",
+	FilterPresent:         "PRESENT",
+	FilterApproxMatch:     "APPROX_MATCH",
+	FilterExtensibleMatch: "EXTENSIBLE_MATCH",
+}
+
 // String returns the string representation of the FilterType.
 func (ft FilterType) String() string {
-	switch ft {
-	case FilterAnd:
-		return "AND"
-	case FilterOr:
-		return "OR"
-	case FilterNot:
-		return "NOT"
-	case FilterEquality:
-		return "EQUALITY"
-	case FilterSubstring:
-		return "SUBSTRING"
-	case FilterGreaterOrEqual:
-		return "GREATER_OR_EQUAL"
-	case FilterLessOrEqual:
-		return "LESS_OR_EQUAL"
-	case FilterPresent:
-		return "PRESENT"
-	case FilterApproxMatch:
-		return "APPROX_MATCH"
-	case FilterExtensibleMatch:
-		return "EXTENSIBLE_MATCH"
-	default:
-		return "UNKNOWN"
-	}
+	return cmp.Or(filterTypeNames[ft], "UNKNOWN")
 }
 
 // Filter represents an LDAP search filter.

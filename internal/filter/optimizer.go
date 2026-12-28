@@ -3,6 +3,7 @@
 package filter
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
@@ -169,19 +170,7 @@ func (o *Optimizer) optimizeAnd(filter *Filter) *QueryPlan {
 		return NewFullScanPlan(filter)
 	}
 
-	// Find the child with the lowest cost index
-	var bestPlan *QueryPlan
-	var bestChildIdx = -1
-
-	for i, child := range filter.Children {
-		plan := o.Optimize(child)
-		if plan.UseIndex {
-			if bestPlan == nil || plan.EstimatedCost < bestPlan.EstimatedCost {
-				bestPlan = plan
-				bestChildIdx = i
-			}
-		}
-	}
+	bestPlan, bestChildIdx := o.cheapestIndexPlan(filter.Children)
 
 	// If no index can be used, fall back to full scan
 	if bestPlan == nil {
@@ -189,12 +178,7 @@ func (o *Optimizer) optimizeAnd(filter *Filter) *QueryPlan {
 	}
 
 	// Build post-filter from remaining children
-	remainingChildren := make([]*Filter, 0, len(filter.Children)-1)
-	for i, child := range filter.Children {
-		if i != bestChildIdx {
-			remainingChildren = append(remainingChildren, child)
-		}
-	}
+	remainingChildren := slices.Delete(slices.Clone(filter.Children), bestChildIdx, bestChildIdx+1)
 
 	var postFilter *Filter
 	if len(remainingChildren) == 1 {
@@ -219,6 +203,21 @@ func (o *Optimizer) optimizeAnd(filter *Filter) *QueryPlan {
 		EstimatedCost:    cost,
 		OriginalFilter:   filter,
 	}
+}
+
+// cheapestIndexPlan returns the index plan with the lowest cost and the position
+// of its filter. The plan is nil when no filter can use an index.
+func (o *Optimizer) cheapestIndexPlan(filters []*Filter) (*QueryPlan, int) {
+	var best *QueryPlan
+	position := -1
+	for i, filter := range filters {
+		plan := o.Optimize(filter)
+		if plan.UseIndex && (best == nil || plan.EstimatedCost < best.EstimatedCost) {
+			best = plan
+			position = i
+		}
+	}
+	return best, position
 }
 
 // optimizeOr optimizes an OR filter.
@@ -306,13 +305,7 @@ func (o *Optimizer) estimateCost(filter *Filter) int {
 	}
 
 	switch filter.Type {
-	case FilterAnd:
-		cost := 0
-		for _, child := range filter.Children {
-			cost += o.estimateCost(child)
-		}
-		return cost
-	case FilterOr:
+	case FilterAnd, FilterOr:
 		cost := 0
 		for _, child := range filter.Children {
 			cost += o.estimateCost(child)
@@ -320,14 +313,10 @@ func (o *Optimizer) estimateCost(filter *Filter) int {
 		return cost
 	case FilterNot:
 		return o.estimateCost(filter.Child)
-	case FilterEquality:
-		return CostPostFilter
 	case FilterPresent:
 		return CostPostFilter / 2 // Presence checks are cheap
 	case FilterSubstring:
 		return CostPostFilter * 2 // Substring matching is expensive
-	case FilterGreaterOrEqual, FilterLessOrEqual:
-		return CostPostFilter
 	case FilterApproxMatch:
 		return CostPostFilter * 3 // Approximate matching is very expensive
 	default:
@@ -342,31 +331,29 @@ func (o *Optimizer) canUseIndex(filter *Filter) (string, index.IndexType, bool) 
 		return "", 0, false
 	}
 
-	var attr string
+	attr := filter.Attribute
+	var needed index.IndexType
 	switch filter.Type {
 	case FilterEquality:
-		attr = normalizeAttr(filter.Attribute)
-		idx, exists := o.indexManager.GetIndex(attr)
-		if exists && idx.Type == index.IndexEquality {
-			return attr, index.IndexEquality, true
-		}
+		needed = index.IndexEquality
 	case FilterPresent:
-		attr = normalizeAttr(filter.Attribute)
-		idx, exists := o.indexManager.GetIndex(attr)
-		if exists && idx.Type == index.IndexPresence {
-			return attr, index.IndexPresence, true
-		}
+		needed = index.IndexPresence
 	case FilterSubstring:
-		if filter.Substring != nil {
-			attr = normalizeAttr(filter.Substring.Attribute)
-			idx, exists := o.indexManager.GetIndex(attr)
-			if exists && idx.Type == index.IndexSubstring {
-				return attr, index.IndexSubstring, true
-			}
+		if filter.Substring == nil {
+			return "", 0, false
 		}
+		attr = filter.Substring.Attribute
+		needed = index.IndexSubstring
+	default:
+		return "", 0, false
 	}
 
-	return "", 0, false
+	attr = normalizeAttr(attr)
+	idx, exists := o.indexManager.GetIndex(attr)
+	if !exists || idx.Type != needed {
+		return "", 0, false
+	}
+	return attr, needed, true
 }
 
 // normalizeAttr normalizes an attribute name for index lookup.

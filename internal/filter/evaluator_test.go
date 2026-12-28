@@ -658,6 +658,9 @@ func TestEntryMethods(t *testing.T) {
 		}
 	})
 
+}
+
+func TestEntryClone(t *testing.T) {
 	t.Run("Clone", func(t *testing.T) {
 		entry := NewEntry("uid=test,dc=example,dc=com")
 		entry.SetStringAttribute("uid", "test")
