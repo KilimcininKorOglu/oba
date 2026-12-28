@@ -3,6 +3,7 @@ package rest
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 	"sync"
@@ -18,17 +19,17 @@ import (
 
 // ServerConfig holds REST server configuration.
 type ServerConfig struct {
-	Address      string
-	TLSAddress   string
-	TLSCert      string
-	TLSKey       string
-	JWTSecret    string
-	TokenTTL     time.Duration
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
-	RateLimit    int
-	CORSOrigins  []string
+	Address        string
+	TLSAddress     string
+	TLSCert        string
+	TLSKey         string
+	JWTSecret      string
+	TokenTTL       time.Duration
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	RateLimit      int
+	CORSOrigins    []string
 	AdminDNs       []string
 	InternalSecret string
 }
@@ -211,7 +212,7 @@ func (s *Server) Start() error {
 
 	s.logger.WithSource("system").Info("REST server started", "address", s.config.Address)
 
-	go s.server.Serve(listener)
+	go s.serve(s.server, listener)
 
 	if s.config.TLSAddress != "" && s.config.TLSCert != "" && s.config.TLSKey != "" {
 		cert, err := tls.LoadX509KeyPair(s.config.TLSCert, s.config.TLSKey)
@@ -240,10 +241,18 @@ func (s *Server) Start() error {
 
 		s.logger.WithSource("system").Info("REST TLS server started", "address", s.config.TLSAddress)
 
-		go s.tlsServer.Serve(tlsListener)
+		go s.serve(s.tlsServer, tlsListener)
 	}
 
 	return nil
+}
+
+// serve accepts connections until the server stops. An earlier end is logged,
+// because the API is then no longer reachable.
+func (s *Server) serve(server *http.Server, listener net.Listener) {
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		s.logger.WithSource("system").Error("REST server failed", "address", server.Addr, "error", err)
+	}
 }
 
 // Stop gracefully stops the REST server.
