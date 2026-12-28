@@ -204,60 +204,22 @@ func userCmd(args []string) int {
 		return showHelp(printUserUsage)
 	}
 
-	switch args[0] {
-	case "add":
-		return userAddCmd(args[1:])
-	case "delete":
-		return userDeleteCmd(args[1:])
-	case "passwd":
-		return userPasswdCmd(args[1:])
-	case "list":
-		return userListCmd(args[1:])
-	case "lock":
-		return userLockCmd(args[1:])
-	case "unlock":
-		return userUnlockCmd(args[1:])
-	default:
+	impl := newUserCmdImpl()
+	subcommands := map[string]func([]string) int{
+		"add":    impl.userAddCmdImpl,
+		"delete": impl.userDeleteCmdImpl,
+		"passwd": impl.userPasswdCmdImpl,
+		"list":   impl.userListCmdImpl,
+		"lock":   impl.userLockCmdImpl,
+		"unlock": impl.userUnlockCmdImpl,
+	}
+	run, known := subcommands[args[0]]
+	if !known {
 		fmt.Fprintf(os.Stderr, "Unknown user subcommand: %s\n", args[0])
 		fmt.Fprintln(os.Stderr, "Run 'oba user help' for usage.")
 		return 1
 	}
-}
-
-// userAddCmd handles the user add subcommand.
-func userAddCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userAddCmdImpl(args)
-}
-
-// userDeleteCmd handles the user delete subcommand.
-func userDeleteCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userDeleteCmdImpl(args)
-}
-
-// userPasswdCmd handles the user passwd subcommand.
-func userPasswdCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userPasswdCmdImpl(args)
-}
-
-// userListCmd handles the user list subcommand.
-func userListCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userListCmdImpl(args)
-}
-
-// userLockCmd handles the user lock subcommand.
-func userLockCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userLockCmdImpl(args)
-}
-
-// userUnlockCmd handles the user unlock subcommand.
-func userUnlockCmd(args []string) int {
-	impl := newUserCmdImpl()
-	return impl.userUnlockCmdImpl(args)
+	return run(args[1:])
 }
 
 // valueOrDefault returns the value if non-empty, otherwise returns the default.
