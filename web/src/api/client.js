@@ -28,8 +28,10 @@ class ObaAPI {
     }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Request failed' }));
-      throw new Error(error.message || 'Request failed');
+      const body = await response.json().catch(() => ({}));
+      const error = new Error(body.message || 'Request failed');
+      error.status = response.status;
+      throw error;
     }
 
     if (response.status === 204) return null;

@@ -189,6 +189,8 @@ func (s *Server) setupMiddleware() {
 			"/api/v1/acl",
 			"/api/v1/config",
 			"/api/v1/cluster/repair",
+			"/api/v1/logs",
+			"/api/v1/activities",
 		}, []string{
 			"/api/v1/config/public",
 		}))

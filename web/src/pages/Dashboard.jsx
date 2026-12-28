@@ -131,6 +131,8 @@ export default function Dashboard() {
 
       if (activitiesResult.status === 'fulfilled') {
         setActivities(activitiesResult.value.activities || []);
+      } else if (activitiesResult.reason?.status === 403) {
+        setActivities(null); // Only an administrator may read the activities.
       } else {
         unavailable.push('activities');
       }
@@ -419,7 +421,7 @@ export default function Dashboard() {
         </div>
 
         {/* Recent Activity */}
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
+        {activities && <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Activity className="w-5 h-5 text-emerald-500" />
@@ -438,7 +440,7 @@ export default function Dashboard() {
               <p className="text-sm text-zinc-500 text-center py-4">No recent activity</p>
             )}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

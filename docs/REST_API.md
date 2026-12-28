@@ -345,7 +345,7 @@ Get recent activity log entries.
 GET /api/v1/activities
 ```
 
-Requires authentication.
+Requires admin authentication (rootDN).
 
 #### Query Parameters
 
@@ -1933,7 +1933,7 @@ Response:
 
 ### Log Management
 
-Query and export server logs. Requires persistent log storage to be enabled (`logging.store.enabled: true`). These endpoints require authentication.
+Query and export server logs. Requires persistent log storage to be enabled (`logging.store.enabled: true`). These endpoints require admin authentication (rootDN).
 
 #### Query Logs
 
@@ -2572,7 +2572,7 @@ curl -X POST http://localhost:8080/api/v1/compare \
 |--------|------------------------------------|--------------------------------|---------------|
 | GET    | `/api/v1/health`                   | Health check                   | No            |
 | GET    | `/api/v1/stats`                    | Server statistics              | Yes           |
-| GET    | `/api/v1/activities`               | Recent activity log            | Yes           |
+| GET    | `/api/v1/activities`               | Recent activity log            | Admin         |
 | POST   | `/api/v1/auth/bind`                | Authenticate and get JWT       | No            |
 | GET    | `/api/v1/config/public`            | Get public config (baseDN)     | No            |
 | GET    | `/api/v1/entries/{dn}`             | Get single entry               | Yes           |
@@ -2605,5 +2605,5 @@ curl -X POST http://localhost:8080/api/v1/compare \
 | POST   | `/api/v1/config/reload`            | Reload config from file        | Admin         |
 | POST   | `/api/v1/config/save`              | Save config to file            | Admin         |
 | POST   | `/api/v1/config/validate`          | Validate configuration         | Admin         |
-| GET    | `/api/v1/logs`                     | Query logs with filtering      | Yes           |
-| GET    | `/api/v1/logs/export`              | Export logs (json/csv/ndjson)  | Yes           |
+| GET    | `/api/v1/logs`                     | Query logs with filtering      | Admin         |
+| GET    | `/api/v1/logs/export`              | Export logs (json/csv/ndjson)  | Admin         |
