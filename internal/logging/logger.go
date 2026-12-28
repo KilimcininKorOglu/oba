@@ -118,17 +118,47 @@ type Logger interface {
 	CloseStore() error
 }
 
-// logger is the default implementation of Logger.
+// logger is the default implementation of Logger. The loggers that the With
+// methods return share its sink, so a change of a setting reaches them too.
 type logger struct {
-	level     Level
-	format    Format
-	output    io.Writer
+	sink      *sink
 	fields    map[string]any
-	mu        sync.Mutex
 	requestID string
 	source    string
 	user      string
-	store     *LogStore
+}
+
+// sink is where a logger and all loggers derived from it write.
+type sink struct {
+	mu       sync.RWMutex // guards settings
+	settings sinkSettings
+	lineMu   sync.Mutex // keeps the lines apart
+}
+
+type sinkSettings struct {
+	level  Level
+	format Format
+	output io.Writer
+	store  *LogStore
+}
+
+func newLogger(level Level, format Format, output io.Writer) *logger {
+	return &logger{
+		sink:   &sink{settings: sinkSettings{level: level, format: format, output: output}},
+		fields: make(map[string]any),
+	}
+}
+
+func (s *sink) get() sinkSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.settings
+}
+
+func (s *sink) change(apply func(*sinkSettings)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	apply(&s.settings)
 }
 
 // Config holds the logger configuration.
@@ -156,22 +186,12 @@ func New(cfg Config) Logger {
 		}
 	}
 
-	return &logger{
-		level:  ParseLevel(cfg.Level),
-		format: ParseFormat(cfg.Format),
-		output: output,
-		fields: make(map[string]any),
-	}
+	return newLogger(ParseLevel(cfg.Level), ParseFormat(cfg.Format), output)
 }
 
 // NewDefault creates a new Logger with default settings.
 func NewDefault() Logger {
-	return &logger{
-		level:  LevelInfo,
-		format: FormatText,
-		output: os.Stdout,
-		fields: make(map[string]any),
-	}
+	return newLogger(LevelInfo, FormatText, os.Stdout)
 }
 
 // NewNop creates a no-op logger that discards all output.
@@ -291,87 +311,61 @@ func fieldValue(v any) any {
 
 // SetLevel changes the log level at runtime.
 func (l *logger) SetLevel(level Level) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.level = level
+	l.sink.change(func(s *sinkSettings) { s.level = level })
 }
 
 // SetFormat changes the log format at runtime.
 func (l *logger) SetFormat(format Format) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.format = format
+	l.sink.change(func(s *sinkSettings) { s.format = format })
 }
 
 // SetOutput changes the log output at runtime.
 func (l *logger) SetOutput(output io.Writer) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.output = output
+	l.sink.change(func(s *sinkSettings) { s.output = output })
 }
 
 // GetLevel returns the current log level.
 func (l *logger) GetLevel() Level {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.level
+	return l.sink.get().level
 }
 
 // GetFormat returns the current log format.
 func (l *logger) GetFormat() Format {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.format
+	return l.sink.get().format
 }
 
 // SetStore sets the log store for persistent logging.
 func (l *logger) SetStore(store *LogStore) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.store = store
+	l.sink.change(func(s *sinkSettings) { s.store = store })
 }
 
 // GetStore returns the log store.
 func (l *logger) GetStore() *LogStore {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.store
+	return l.sink.get().store
 }
 
 // CloseStore closes the log store if it exists.
 func (l *logger) CloseStore() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.store != nil {
-		err := l.store.Close()
-		l.store = nil
-		return err
+	var store *LogStore
+	l.sink.change(func(s *sinkSettings) { store, s.store = s.store, nil })
+	if store == nil {
+		return nil
 	}
-	return nil
+	return store.Close()
 }
 
-// clone creates a copy of the logger.
+// clone creates a logger with the same sink and a copy of the fields.
 func (l *logger) clone() *logger {
-	newFields := make(map[string]any, len(l.fields))
-	maps.Copy(newFields, l.fields)
-	return &logger{
-		level:     l.level,
-		format:    l.format,
-		output:    l.output,
-		fields:    newFields,
-		requestID: l.requestID,
-		source:    l.source,
-		user:      l.user,
-		store:     l.store,
-	}
+	newLogger := *l
+	newLogger.fields = maps.Clone(l.fields)
+	return &newLogger
 }
 
-// log writes a log entry.
+// log writes a log entry. It holds no lock while the store writes, because a
+// store in a cluster waits for other nodes and for code that logs too.
 func (l *logger) log(level Level, msg string, keysAndValues ...any) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if level < l.level {
+	settings := l.sink.get()
+	if level < settings.level {
 		return
 	}
 
@@ -396,10 +390,10 @@ func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 		}
 	}
 
-	l.emit(entry)
+	l.emit(settings, entry)
 
-	if err := l.persist(level, msg, entry); err != nil {
-		l.emit(map[string]any{
+	if err := l.persist(settings.store, level, msg, entry); err != nil {
+		l.emit(settings, map[string]any{
 			"ts":    entry["ts"],
 			"level": LevelError.String(),
 			"msg":   "log store write failed",
@@ -409,8 +403,8 @@ func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 }
 
 // persist writes the entry to the log store when one is set.
-func (l *logger) persist(level Level, msg string, entry map[string]any) error {
-	if l.store == nil {
+func (l *logger) persist(store *LogStore, level Level, msg string, entry map[string]any) error {
+	if store == nil {
 		return nil
 	}
 	fields := make(map[string]any)
@@ -421,13 +415,13 @@ func (l *logger) persist(level Level, msg string, entry map[string]any) error {
 			fields[k] = v
 		}
 	}
-	return l.store.Write(level.String(), msg, l.source, l.user, l.requestID, fields)
+	return store.Write(level.String(), msg, l.source, l.user, l.requestID, fields)
 }
 
 // emit formats the entry and writes it to the log output.
-func (l *logger) emit(entry map[string]any) {
+func (l *logger) emit(settings sinkSettings, entry map[string]any) {
 	line := ""
-	if l.format == FormatJSON {
+	if settings.format == FormatJSON {
 		data, err := json.Marshal(entry)
 		if err != nil {
 			data = fmt.Appendf(nil, `{"ts":%q,"level":"error","msg":"failed to marshal log entry"}`, entry["ts"])
@@ -437,7 +431,9 @@ func (l *logger) emit(entry map[string]any) {
 		line = l.formatText(entry)
 	}
 
-	if _, err := fmt.Fprintln(l.output, line); err != nil {
+	l.sink.lineMu.Lock()
+	defer l.sink.lineMu.Unlock()
+	if _, err := fmt.Fprintln(settings.output, line); err != nil {
 		reportError("write log line", err)
 	}
 }

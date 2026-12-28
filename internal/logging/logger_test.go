@@ -76,12 +76,7 @@ func TestParseFormat(t *testing.T) {
 
 func TestLoggerJSON(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatJSON,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatJSON, &buf)
 
 	l.Info("test message", "key1", "value1", "key2", 42)
 
@@ -111,12 +106,7 @@ func TestLoggerJSON(t *testing.T) {
 
 func TestLoggerText(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatText,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatText, &buf)
 
 	l.Info("test message", "key1", "value1")
 
@@ -134,12 +124,7 @@ func TestLoggerText(t *testing.T) {
 
 func TestLoggerLevelFiltering(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelWarn,
-		format: FormatText,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelWarn, FormatText, &buf)
 
 	l.Debug("debug message")
 	l.Info("info message")
@@ -163,12 +148,7 @@ func TestLoggerLevelFiltering(t *testing.T) {
 
 func TestLoggerWithRequestID(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatJSON,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatJSON, &buf)
 
 	reqLogger := l.WithRequestID("req-123")
 	reqLogger.Info("test message")
@@ -185,12 +165,7 @@ func TestLoggerWithRequestID(t *testing.T) {
 
 func TestLoggerWithFields(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatJSON,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatJSON, &buf)
 
 	fieldLogger := l.WithFields("client", "192.168.1.100", "tls", true)
 	fieldLogger.Info("test message")
@@ -210,12 +185,7 @@ func TestLoggerWithFields(t *testing.T) {
 
 func TestLoggerCloneIsolation(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatJSON,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatJSON, &buf)
 
 	// Create a child logger with fields
 	child := l.WithFields("child_field", "value")
@@ -294,12 +264,7 @@ func TestNopLogger(t *testing.T) {
 
 func TestLoggerAllLevels(t *testing.T) {
 	var buf bytes.Buffer
-	l := &logger{
-		level:  LevelDebug,
-		format: FormatJSON,
-		output: &buf,
-		fields: make(map[string]any),
-	}
+	l := newLogger(LevelDebug, FormatJSON, &buf)
 
 	tests := []struct {
 		logFunc func(string, ...any)
