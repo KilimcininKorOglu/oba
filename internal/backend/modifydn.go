@@ -50,9 +50,14 @@ func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
 	}
 
 	oldDN := normalizeDN(req.DN)
+	newDN, err := b.calculateNewDN(oldDN, normalizeDN(req.NewRDN), req.NewSuperior)
+	if err != nil {
+		return err
+	}
+	defer b.locks.lock(oldDN, newDN)()
 
 	var move *entryMove
-	err := b.view(func(txn any) error {
+	err = b.view(func(txn any) error {
 		var err error
 		move, err = b.planMove(txn, oldDN, req)
 		return err

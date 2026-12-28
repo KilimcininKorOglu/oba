@@ -112,6 +112,8 @@ type ObaBackend struct {
 	// Cluster mode support
 	clusterWriter ClusterWriter
 
+	locks *entryLocks
+
 	// Security settings (hot-reloadable)
 	rateLimitEnabled  bool
 	rateLimitAttempts int
@@ -135,6 +137,7 @@ func NewBackend(engine storage.StorageEngine, cfg *config.Config) *ObaBackend {
 	b := &ObaBackend{
 		engine:          engine,
 		changeStream:    stream.NewBroker(),
+		locks:           newEntryLocks(),
 		accountLockouts: make(map[string]*password.AccountLockout),
 	}
 
@@ -361,6 +364,7 @@ func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
 		return err
 	}
 
+	defer b.locks.lock(normalizedDN)()
 	storageEntry := convertToStorageEntry(entry)
 	if err := b.insert(storageEntry); err != nil {
 		return err
@@ -406,6 +410,7 @@ func (b *ObaBackend) Delete(dn string) error {
 	}
 
 	normalizedDN := normalizeDN(dn)
+	defer b.locks.lock(normalizedDN)()
 
 	var err error
 	if b.clusterWriter != nil {
@@ -463,6 +468,7 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 
 	normalizedDN := normalizeDN(dn)
 
+	defer b.locks.lock(normalizedDN)()
 	entry, err := b.getEntry(normalizedDN)
 	if err != nil {
 		return err
