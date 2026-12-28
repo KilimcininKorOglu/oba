@@ -78,29 +78,35 @@ func (r *Router) OPTIONS(pattern string, handler http.HandlerFunc) {
 
 // ServeHTTP implements http.Handler.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	handler, params := r.find(req)
+	if handler == nil {
+		r.notFound(w, req)
+		return
+	}
+	for _, v := range slices.Backward(r.middleware) {
+		handler = v(handler)
+	}
+	handler.ServeHTTP(w, req.WithContext(withParams(req.Context(), params)))
+}
+
+// find returns the handler of the request and the parameters in its path. A
+// browser asks with OPTIONS before it sends a request to another origin. No
+// route answers that, but the CORS middleware does.
+func (r *Router) find(req *http.Request) (http.Handler, map[string]string) {
 	for _, route := range r.routes {
-		if route.Method != req.Method {
+		if route.Method != req.Method && req.Method != http.MethodOptions {
 			continue
 		}
-
 		params, ok := matchPattern(route.Pattern, req.URL.Path)
 		if !ok {
 			continue
 		}
-
-		ctx := withParams(req.Context(), params)
-		req = req.WithContext(ctx)
-
-		var handler http.Handler = route.Handler
-		for _, v := range slices.Backward(r.middleware) {
-			handler = v(handler)
+		if route.Method != req.Method {
+			return r.notFound, params
 		}
-
-		handler.ServeHTTP(w, req)
-		return
+		return route.Handler, params
 	}
-
-	r.notFound(w, req)
+	return nil, nil
 }
 
 type paramsKey struct{}
