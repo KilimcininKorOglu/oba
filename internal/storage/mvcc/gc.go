@@ -207,8 +207,10 @@ func (gc *GarbageCollector) runBackground(stopCh <-chan struct{}, doneCh chan<- 
 		case <-stopCh:
 			return
 		case <-ticker.C:
-			// Run GC cycle
-			_, _ = gc.Collect()
+			// Collect only fails when the collector is closed.
+			if _, err := gc.Collect(); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -282,22 +284,16 @@ func (gc *GarbageCollector) CollectEntry(dn string) error {
 	}
 
 	// Collect garbage for this specific entry
-	gc.collectEntryVersions(dn, oldestSnapshot)
-
-	return nil
+	return gc.collectEntryVersions(dn, oldestSnapshot)
 }
 
-// collectEntryVersions collects old versions for a specific entry.
-func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint64) int {
-	if gc.versionStore == nil {
-		return 0
-	}
-
+// collectEntryVersions frees the pages of the old versions of an entry.
+func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint64) error {
 	// Get the version chain for this entry
 	chain := gc.versionStore.GetVersionChain(dn)
 	if len(chain) <= 1 {
 		// No old versions to collect
-		return 0
+		return nil
 	}
 
 	// Find versions that can be collected
@@ -305,9 +301,6 @@ func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint6
 	// 1. It is committed (CommitTS > 0)
 	// 2. Its CommitTS < oldestSnapshot
 	// 3. There is a newer committed version visible to the oldest snapshot
-
-	collected := 0
-	pagesToFree := make([]storage.PageID, 0)
 
 	// Find the first version visible to the oldest snapshot
 	var visibleVersion *Version
@@ -319,10 +312,11 @@ func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint6
 	}
 
 	if visibleVersion == nil {
-		return 0
+		return nil
 	}
 
-	// Collect all versions older than the visible version
+	// Free the pages of all versions older than the visible version
+	var errs []error
 	foundVisible := false
 	for _, v := range chain {
 		if v == visibleVersion {
@@ -330,21 +324,12 @@ func (gc *GarbageCollector) collectEntryVersions(dn string, oldestSnapshot uint6
 			continue
 		}
 		if foundVisible && v.IsCommitted() {
-			// This version is older than the visible version and can be collected
-			pageID, _ := v.GetLocation()
-			if pageID != 0 {
-				pagesToFree = append(pagesToFree, pageID)
+			if pageID, _ := v.GetLocation(); pageID != 0 {
+				errs = append(errs, gc.freePage(pageID))
 			}
-			collected++
 		}
 	}
-
-	// Free the pages
-	for _, pageID := range pagesToFree {
-		gc.freePage(pageID)
-	}
-
-	return collected
+	return errors.Join(errs...)
 }
 
 // getOldestVisibleTimestamp returns the oldest timestamp that is still visible

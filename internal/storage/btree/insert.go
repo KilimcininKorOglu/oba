@@ -2,6 +2,8 @@
 package btree
 
 import (
+	"errors"
+
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -97,13 +99,8 @@ func (t *BPlusTree) splitLeaf(leaf *BPlusNode) (*BPlusNode, []byte, error) {
 	newLeaf.Prev = leaf.PageID
 	leaf.Next = newLeaf.PageID
 
-	// Update the next leaf's prev pointer if it exists
-	if newLeaf.Next != InvalidPageID {
-		nextLeaf, err := t.readNode(newLeaf.Next)
-		if err == nil {
-			nextLeaf.Prev = newLeaf.PageID
-			t.writeNode(nextLeaf)
-		}
+	if err := t.setPrev(newLeaf.Next, newLeaf.PageID); err != nil {
+		return nil, nil, errors.Join(err, t.freeNode(newLeaf.PageID))
 	}
 
 	// The promoted key is the first key of the new leaf
@@ -111,6 +108,20 @@ func (t *BPlusTree) splitLeaf(leaf *BPlusNode) (*BPlusNode, []byte, error) {
 	copy(promotedKey, newLeaf.Keys[0])
 
 	return newLeaf, promotedKey, nil
+}
+
+// setPrev points the leaf at pageID back to prev. It does nothing at the end of
+// the leaf list.
+func (t *BPlusTree) setPrev(pageID, prev storage.PageID) error {
+	if pageID == InvalidPageID {
+		return nil
+	}
+	leaf, err := t.readNode(pageID)
+	if err != nil {
+		return err
+	}
+	leaf.Prev = prev
+	return t.writeNode(leaf)
 }
 
 // insertIntoParent inserts a key and child pointer into the parent node.

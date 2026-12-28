@@ -164,6 +164,9 @@ func (r *Recovery) analysis() error {
 		}
 		r.allRecords = append(r.allRecords, record)
 	}
+	if err := iter.Error(); err != nil {
+		return err
+	}
 
 	// Process records to build transaction table and dirty page table
 	for _, record := range r.allRecords {

@@ -78,8 +78,7 @@ func OpenWALWithEncryption(path string, encryptionKey *crypto.EncryptionKey) (*W
 
 	// Recover existing records and rebuild LSN index
 	if err := wal.recover(); err != nil {
-		file.Close()
-		return nil, err
+		return nil, errors.Join(err, file.Close())
 	}
 
 	return wal, nil
@@ -490,15 +489,15 @@ func (w *WAL) readFromOffset(offset int64) ([]byte, error) {
 	return data, nil
 }
 
-// Iterator returns a WAL iterator starting from the given LSN.
+// Iterator returns a WAL iterator starting from the given LSN. When the
+// buffered records cannot be flushed, the iterator is empty and its Error
+// returns the reason.
 func (w *WAL) Iterator(startLSN uint64) *WALIterator {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	// Flush buffer to ensure all records are readable
-	w.flushBuffer()
-
 	return &WALIterator{
+		err:        w.flushBuffer(), // Makes all records readable
 		wal:        w,
 		currentLSN: startLSN,
 		offset:     -1, // Will be set on first Next() call

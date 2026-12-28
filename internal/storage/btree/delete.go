@@ -314,12 +314,8 @@ func (t *BPlusTree) mergeLeaves(path []*BPlusNode, left, right *BPlusNode, keyId
 
 	// Update leaf links
 	left.Next = right.Next
-	if right.Next != InvalidPageID {
-		nextLeaf, err := t.readNode(right.Next)
-		if err == nil {
-			nextLeaf.Prev = left.PageID
-			t.writeNode(nextLeaf)
-		}
+	if err := t.setPrev(right.Next, left.PageID); err != nil {
+		return err
 	}
 
 	// Write the merged left node

@@ -41,8 +41,9 @@ func OpenFile(path string, flag int) (*os.File, error) {
 	return f, nil
 }
 
-// WriteFile atomically replaces the file at path with data and FileMode.
-func WriteFile(path string, data []byte) error {
+// WriteFile atomically replaces the file at path with FileMode. The new content
+// is the concatenation of data.
+func WriteFile(path string, data ...[]byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
@@ -58,9 +59,11 @@ func WriteFile(path string, data []byte) error {
 }
 
 // writeAndSync writes data to f, sets FileMode, syncs and closes f.
-func writeAndSync(f *os.File, data []byte) error {
-	if _, err := f.Write(data); err != nil {
-		return errors.Join(err, f.Close())
+func writeAndSync(f *os.File, data [][]byte) error {
+	for _, part := range data {
+		if _, err := f.Write(part); err != nil {
+			return errors.Join(err, f.Close())
+		}
 	}
 	if err := f.Chmod(FileMode); err != nil {
 		return errors.Join(err, f.Close())

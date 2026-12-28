@@ -9,53 +9,14 @@ import (
 )
 
 // WriteFile writes cache data to a file atomically.
-// Uses tmp + rename pattern to prevent corruption.
 func WriteFile(path string, cacheType uint8, data []byte, entryCount, lastTxID uint64) error {
 	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if err := fsutil.MkdirAll(dir); err != nil {
+	if err := fsutil.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
 
-	// Create header
 	header := NewHeader(cacheType, entryCount, lastTxID, data)
-	headerBytes := header.Serialize()
-
-	// Write to temp file
-	tmpPath := path + ".tmp"
-	f, err := fsutil.Create(tmpPath)
-	if err != nil {
-		return err
-	}
-
-	// Write header
-	if _, err := f.Write(headerBytes); err != nil {
-		f.Close()
-		os.Remove(tmpPath)
-		return err
-	}
-
-	// Write data
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmpPath)
-		return err
-	}
-
-	// Sync to disk
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmpPath)
-		return err
-	}
-
-	if err := f.Close(); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-
-	// Atomic rename
-	return os.Rename(tmpPath, path)
+	return fsutil.WriteFile(path, header.Serialize(), data)
 }
 
 // ReadFile reads cache data from a file.

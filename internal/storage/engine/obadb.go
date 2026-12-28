@@ -4,6 +4,7 @@ package engine
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,6 +69,10 @@ type ObaDB struct {
 	closed   bool
 	readOnly bool
 	mu       sync.RWMutex
+
+	// Background preload of hot entries
+	preload    sync.WaitGroup
+	preloadErr error
 }
 
 // Open opens or creates an ObaDB database at the given path.
@@ -93,8 +98,7 @@ func Open(path string, opts storage.EngineOptions) (*ObaDB, error) {
 
 	// Initialize components
 	if err := db.initComponents(); err != nil {
-		db.Close()
-		return nil, err
+		return nil, errors.Join(err, db.Close())
 	}
 
 	return db, nil
@@ -176,7 +180,7 @@ func (db *ObaDB) initComponents() error {
 
 	db.indexManager, err = index.NewIndexManager(indexPM)
 	if err != nil {
-		return err
+		return errors.Join(err, indexPM.Close())
 	}
 
 	// 9. Create checkpoint manager
@@ -225,8 +229,10 @@ func (db *ObaDB) initComponents() error {
 		return nil
 	}
 
-	// 13. Fallback: Preload hot entries asynchronously
-	go db.preloadHotEntriesAsync()
+	// 13. Fallback: Preload hot entries in the background. Close waits for it.
+	db.preload.Go(func() {
+		db.preloadErr = db.preloadHotEntries()
+	})
 
 	return nil
 }
@@ -323,13 +329,16 @@ func (db *ObaDB) preloadHotEntries() error {
 	}
 	entries := make([]entryInfo, 0, maxPreload)
 
-	db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
+	err := db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
 		if pageID == 0 || len(entries) >= maxPreload {
 			return len(entries) < maxPreload
 		}
 		entries = append(entries, entryInfo{dn, pageID, slotID})
 		return true
 	})
+	if err != nil {
+		return err
+	}
 
 	if len(entries) == 0 {
 		return nil
@@ -385,20 +394,11 @@ func (db *ObaDB) preloadHotEntries() error {
 	return nil
 }
 
-// preloadHotEntriesAsync preloads hot entries in the background.
-func (db *ObaDB) preloadHotEntriesAsync() {
-	db.mu.RLock()
-	if db.closed {
-		db.mu.RUnlock()
-		return
-	}
-	db.mu.RUnlock()
-
-	db.preloadHotEntries()
-}
-
 // Close closes the database and releases all resources.
 func (db *ObaDB) Close() error {
+	// The preload reads pages, so the page manager must stay open until it ends.
+	db.preload.Wait()
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
@@ -409,6 +409,9 @@ func (db *ObaDB) Close() error {
 	db.closed = true
 
 	var errs []error
+	if db.preloadErr != nil {
+		errs = append(errs, fmt.Errorf("preload hot entries: %w", db.preloadErr))
+	}
 
 	// Stop garbage collector
 	if db.gc != nil {
@@ -432,7 +435,9 @@ func (db *ObaDB) Close() error {
 	}
 
 	// Save caches before closing
-	db.saveCachesInternal()
+	if err := db.saveCaches(); err != nil {
+		errs = append(errs, err)
+	}
 
 	// Close index manager
 	if db.indexManager != nil {
@@ -455,11 +460,7 @@ func (db *ObaDB) Close() error {
 		}
 	}
 
-	if len(errs) > 0 {
-		return errs[0]
-	}
-
-	return nil
+	return errors.Join(errs...)
 }
 
 // Begin starts a new transaction.
@@ -947,10 +948,9 @@ func (db *ObaDB) Checkpoint() error {
 		return err
 	}
 
-	// Save caches for faster startup
-	db.saveCaches()
-
-	return db.checkpointManager.Checkpoint()
+	// The caches only make the next start faster, so a failed save does not
+	// stop the checkpoint.
+	return errors.Join(db.saveCaches(), db.checkpointManager.Checkpoint())
 }
 
 // Compact compacts the database to reclaim space.
@@ -1364,37 +1364,30 @@ func (db *ObaDB) getLastTxID() uint64 {
 	return 0
 }
 
-// saveCaches saves index caches for faster startup (acquires lock).
-func (db *ObaDB) saveCaches() {
-	db.saveCachesInternal()
-}
-
-// saveCachesInternal saves index caches without acquiring lock.
-func (db *ObaDB) saveCachesInternal() {
-	cacheDir := filepath.Join(db.path, CacheDir)
-	if err := fsutil.MkdirAll(cacheDir); err != nil {
-		return
+// saveCaches saves the radix tree, index and entry caches for a faster startup.
+// A read-only database does not write to its directory.
+func (db *ObaDB) saveCaches() error {
+	if db.readOnly {
+		return nil
 	}
 
+	cacheDir := filepath.Join(db.path, CacheDir)
 	txID := db.getLastTxID()
 
-	// Save radix tree cache
-	radixCachePath := filepath.Join(cacheDir, RadixCacheFileName)
+	var errs []error
 	if db.radixTree != nil {
-		db.radixTree.SaveCache(radixCachePath, txID)
+		errs = append(errs, db.radixTree.SaveCache(filepath.Join(cacheDir, RadixCacheFileName), txID))
 	}
-
-	// Save index cache
-	btreeCachePath := filepath.Join(cacheDir, BTreeCacheFileName)
 	if db.indexManager != nil {
-		db.indexManager.SaveCache(btreeCachePath, txID)
+		errs = append(errs, db.indexManager.SaveCache(filepath.Join(cacheDir, BTreeCacheFileName), txID))
 	}
-
-	// Save entry cache
-	entryCachePath := filepath.Join(cacheDir, EntryCacheFileName)
 	if db.versionStore != nil {
-		db.versionStore.SaveCache(entryCachePath, txID)
+		errs = append(errs, db.versionStore.SaveCache(filepath.Join(cacheDir, EntryCacheFileName), txID))
 	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("save caches: %w", err)
+	}
+	return nil
 }
 
 // Ensure ObaDB implements StorageEngine interface.
@@ -1451,12 +1444,13 @@ func (db *ObaDB) decryptData(data []byte) ([]byte, error) {
 func (db *ObaDB) createAllEntriesIterator(snapshot uint64, activeTxID uint64) storage.Iterator {
 	// Collect all entries using IterateSubtree
 	var entries []iteratorEntry
-	db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
+	err := db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
 		entries = append(entries, iteratorEntry{dn: dn, pageID: pageID, slotID: slotID})
 		return true
 	})
 
 	return &allEntriesIterator{
+		err:        err,
 		db:         db,
 		entries:    entries,
 		index:      0,
@@ -1483,7 +1477,7 @@ type allEntriesIterator struct {
 }
 
 func (it *allEntriesIterator) Next() bool {
-	for it.index < len(it.entries) {
+	for it.err == nil && it.index < len(it.entries) {
 		entry := it.entries[it.index]
 		it.index++
 

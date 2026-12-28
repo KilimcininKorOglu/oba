@@ -111,15 +111,12 @@ func OpenPageManager(path string, opts Options) (*PageManager, error) {
 	if fileExists {
 		// Load existing file
 		if err := pm.loadExisting(); err != nil {
-			pm.file.Close()
-			return nil, err
+			return nil, errors.Join(err, pm.file.Close())
 		}
 	} else {
 		// Initialize new file
 		if err := pm.initializeNew(opts.InitialPages); err != nil {
-			pm.file.Close()
-			os.Remove(path)
-			return nil, err
+			return nil, errors.Join(err, pm.file.Close(), os.Remove(path))
 		}
 	}
 
@@ -231,26 +228,28 @@ func (pm *PageManager) Close() error {
 		return nil
 	}
 
-	// Save free list to disk
-	if !pm.readOnly {
-		if err := pm.saveFreeListLocked(); err != nil {
-			pm.file.Close()
-			return fmt.Errorf("failed to save free list: %w", err)
-		}
-
-		// Update and save header
-		if err := pm.saveHeaderLocked(); err != nil {
-			pm.file.Close()
-			return fmt.Errorf("failed to save header: %w", err)
-		}
-
-		if err := pm.file.Sync(); err != nil {
-			pm.file.Close()
-			return fmt.Errorf("failed to sync file: %w", err)
-		}
+	if pm.readOnly {
+		return pm.file.Close()
 	}
-
+	if err := pm.saveMetadataLocked(); err != nil {
+		return errors.Join(err, pm.file.Close())
+	}
 	return pm.file.Close()
+}
+
+// saveMetadataLocked saves the free list and the header and syncs the file.
+// Must be called with lock held.
+func (pm *PageManager) saveMetadataLocked() error {
+	if err := pm.saveFreeListLocked(); err != nil {
+		return fmt.Errorf("failed to save free list: %w", err)
+	}
+	if err := pm.saveHeaderLocked(); err != nil {
+		return fmt.Errorf("failed to save header: %w", err)
+	}
+	if err := pm.file.Sync(); err != nil {
+		return fmt.Errorf("failed to sync file: %w", err)
+	}
+	return nil
 }
 
 // saveFreeListLocked saves the free list to disk. Must be called with lock held.

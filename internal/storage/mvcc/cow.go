@@ -172,8 +172,7 @@ func (cow *CoWManager) ModifyPage(txn *tx.Transaction, id storage.PageID) (*stor
 
 	if _, err := cow.wal.Append(walRecord); err != nil {
 		// Rollback shadow creation on WAL failure
-		cow.shadowManager.FreeShadow(id)
-		return nil, ErrWALWriteFailed
+		return nil, errors.Join(ErrWALWriteFailed, err, cow.shadowManager.FreeShadow(id))
 	}
 
 	// Add to write set
@@ -389,7 +388,7 @@ func (cow *CoWManager) Close() error {
 
 	// Close shadow manager
 	if cow.shadowManager != nil {
-		cow.shadowManager.Close()
+		return cow.shadowManager.Close()
 	}
 
 	return nil

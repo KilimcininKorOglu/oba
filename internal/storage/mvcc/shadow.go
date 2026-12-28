@@ -104,9 +104,7 @@ func (sm *ShadowManager) CreateShadow(txID uint64, originalID storage.PageID) (s
 
 	// Write the shadow page
 	if err := sm.pageManager.WritePage(shadowPage); err != nil {
-		// Try to free the allocated page on error
-		sm.pageManager.FreePage(shadowID)
-		return 0, err
+		return 0, errors.Join(err, sm.pageManager.FreePage(shadowID))
 	}
 
 	// Record the mapping
