@@ -266,8 +266,38 @@ func (n *Node) runCandidate() {
 		return
 	}
 
-	// Request votes from all peers
-	votes := int32(1) // Vote for self
+	voteCh := n.requestVotes(term, lastLogIndex, lastLogTerm)
+	n.resetElectionTimer()
+	votes := 1 // Vote for self
+	votesNeeded := (len(n.peers)+1)/2 + 1
+
+	// A lost election waits for the timer too: its random timeout is what lets
+	// one candidate get ahead of the others.
+	for {
+		select {
+		case <-n.stopCh:
+			return
+		case <-n.electionTimer.C:
+			n.startElection()
+			return
+		case granted := <-voteCh:
+			if n.State() != StateCandidate {
+				return // State changed
+			}
+			if granted {
+				votes++
+			}
+			if votes >= votesNeeded {
+				n.becomeLeader()
+				return
+			}
+		}
+	}
+}
+
+// requestVotes asks every peer for its vote in term. Each peer sends exactly
+// one result on the returned channel.
+func (n *Node) requestVotes(term, lastLogIndex, lastLogTerm uint64) <-chan bool {
 	voteCh := make(chan bool, len(n.peers))
 
 	for peerID := range n.peers {
@@ -295,34 +325,7 @@ func (n *Node) runCandidate() {
 		}(peerID)
 	}
 
-	// Wait for votes with timeout
-	n.resetElectionTimer()
-	votesNeeded := (len(n.peers)+1)/2 + 1
-
-	for i := 0; i < len(n.peers); i++ {
-		select {
-		case <-n.stopCh:
-			return
-		case <-n.electionTimer.C:
-			// Election timeout - restart election with new term
-			n.startElection()
-			return
-		case granted := <-voteCh:
-			if n.State() != StateCandidate {
-				return // State changed
-			}
-			if granted {
-				currentVotes := int(atomic.AddInt32(&votes, 1))
-				if currentVotes >= votesNeeded {
-					n.becomeLeader()
-					return
-				}
-			}
-		}
-	}
-
-	// Didn't get enough votes, restart election with new term
-	n.startElection()
+	return voteCh
 }
 
 // startElection moves the node to candidate state in a new term. When the term
