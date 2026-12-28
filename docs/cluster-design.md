@@ -159,7 +159,7 @@ The log API asks all members over the cluster connection and merges the answers 
 ## Commands on the Data Directory
 
 - `oba user` writes to a stopped server only when it is the only member. In a larger cluster it refuses and names the API, because a local change would make the servers different.
-- `oba restore` creates the data of a single server with a new cluster ID. It leaves a mark in the directory, and the next start drops the old log and the old members. The other servers then join with empty directories.
+- `oba restore` creates the data of a single server with a new cluster ID. It leaves a mark in the directory, and the next start drops the old log and the old members. The new log starts after the restored data, so no server can build the data from the log alone. The other servers then join with empty directories and get the whole data.
 
 ## Tests
 

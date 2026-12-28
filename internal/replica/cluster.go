@@ -54,17 +54,13 @@ type network interface {
 // server answers the others before it returns.
 func OpenCluster(db *engine.ObaDB, listener Listener, dir string, logger consensus.Logger, config ClusterConfig) (*Store, error) {
 	id := config.Credentials.Node
-	self := consensus.Members{{ID: id, Addr: config.Address}}
 	bootstrap := config.Members
 	if config.Join {
 		bootstrap = nil
 	}
-	restored, err := startOver(db, dir)
-	if err != nil {
+	// The other servers hold data from before a restore.
+	if err := startOver(db, dir, consensus.Member{ID: id, Addr: config.Address}); err != nil {
 		return nil, err
-	}
-	if restored {
-		bootstrap = self // The other servers hold data from before the restore.
 	}
 	var transport *peer.Transport
 	store, err := start(db, listener, consensus.Config{

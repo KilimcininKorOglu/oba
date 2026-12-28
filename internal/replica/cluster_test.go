@@ -487,3 +487,24 @@ func TestRestoredServerIsAlone(t *testing.T) {
 	testutil.Equal(t, "the other server has its old data", c.servers[3-id].identity.DataID(), oldID)
 	testutil.Equal(t, "vote of the server with old data", c.votes(3-id), false)
 }
+
+// docs/cluster-design.md: after a restore the other servers join with empty
+// directories. They must get the entries of the backup, which no log holds.
+func TestServerJoinsRestoredData(t *testing.T) {
+	dir := t.TempDir()
+	withMembers(t, dir, 1, consensus.Members{{ID: 1, Addr: "one.example.com:4445"}})
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, RestoredFileName), nil, 0o600))
+
+	c := newCluster(t, 0)
+	one := consensus.Member{ID: 1, Addr: freeAddress(t)}
+	c.first = consensus.Members{one, {ID: 2, Addr: freeAddress(t)}} // The configuration still names the old members.
+	first := c.start(one, dir, false)
+	two := consensus.Member{ID: 2, Addr: freeAddress(t)}
+	second := c.start(two, t.TempDir(), true)
+	testutil.NoError(t, first.AddMember(t.Context(), two.ID, two.Addr))
+	c.waitFor("vote of the second server", func() bool { return c.votes(2) })
+	testutil.NoError(t, second.count(t.Context()))
+	if _, err := second.db.Get(nil, alice); err != nil {
+		t.Errorf("restored entry on the second server: %v", err)
+	}
+}

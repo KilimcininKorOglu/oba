@@ -30,7 +30,7 @@ var ErrHasMembers = errors.New("replica: the data belongs to a cluster with othe
 // OpenSingle opens the database of a server that is the only member. The log is
 // in the data directory dir.
 func OpenSingle(db *engine.ObaDB, listener Listener, dir string, logger consensus.Logger) (*Store, error) {
-	if _, err := startOver(db, dir); err != nil {
+	if err := startOver(db, dir, consensus.Member{ID: 1}); err != nil {
 		return nil, err
 	}
 	id, err := soleMember(db)
