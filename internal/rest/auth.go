@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,20 +61,57 @@ func (a *Authenticator) GetTokenTTL() time.Duration {
 
 // Authenticate validates credentials and returns a JWT token.
 func (a *Authenticator) Authenticate(dn, password string) (string, error) {
-	// Check if account is locked
-	if a.backend.IsAccountLocked(dn) {
-		return "", backend.ErrAccountLocked
-	}
-
-	if err := a.backend.Bind(dn, password); err != nil {
-		// Record failed attempt
-		a.backend.RecordAuthFailure(dn)
+	if err := a.checkPassword(dn, password); err != nil {
 		return "", err
 	}
-
-	// Record successful authentication
-	a.backend.RecordAuthSuccess(dn)
 	return a.generateToken(dn)
+}
+
+// checkPassword checks the credentials and counts the result for the lockout of
+// the account. Every password check of the REST API goes through it.
+func (a *Authenticator) checkPassword(dn, password string) error {
+	if a.backend.IsAccountLocked(dn) {
+		return backend.ErrAccountLocked
+	}
+	if err := a.backend.Bind(dn, password); err != nil {
+		a.backend.RecordAuthFailure(dn)
+		return err
+	}
+	a.backend.RecordAuthSuccess(dn)
+	return nil
+}
+
+// identify returns the DN of the user who sent the request. It accepts a bearer
+// token, the token cookie or basic authentication.
+func (a *Authenticator) identify(r *http.Request) (string, error) {
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		if cookie, err := r.Cookie("oba_token"); err == nil && cookie.Value != "" {
+			header = "Bearer " + cookie.Value
+		}
+	}
+	if header == "" {
+		return "", errors.New("missing authorization header")
+	}
+
+	if token, found := strings.CutPrefix(header, "Bearer "); found {
+		claims, err := a.ValidateToken(token)
+		if err != nil {
+			return "", err
+		}
+		return claims.DN, nil
+	}
+	if !strings.HasPrefix(header, "Basic ") {
+		return "", errors.New("unsupported authorization type")
+	}
+	dn, password, ok := r.BasicAuth()
+	if !ok {
+		return "", errors.New("invalid basic auth")
+	}
+	if err := a.checkPassword(dn, password); err != nil {
+		return "", errors.New("invalid credentials")
+	}
+	return dn, nil
 }
 
 // generateToken creates a JWT token for the given DN.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -267,41 +268,9 @@ func AuthMiddleware(auth *Authenticator, excludePaths []string) Middleware {
 				}
 			}
 
-			authHeader := r.Header.Get("Authorization")
-			if authHeader == "" {
-				if cookie, err := r.Cookie("oba_token"); err == nil && cookie.Value != "" {
-					authHeader = "Bearer " + cookie.Value
-				}
-			}
-			if authHeader == "" {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "missing authorization header")
-				return
-			}
-
-			var bindDN string
-
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				token := strings.TrimPrefix(authHeader, "Bearer ")
-				claims, err := auth.ValidateToken(token)
-				if err != nil {
-					writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
-					return
-				}
-				bindDN = claims.DN
-			} else if strings.HasPrefix(authHeader, "Basic ") {
-				dn, password, ok := r.BasicAuth()
-				if !ok {
-					writeError(w, http.StatusUnauthorized, "unauthorized", "invalid basic auth")
-					return
-				}
-
-				if err := auth.backend.Bind(dn, password); err != nil {
-					writeError(w, http.StatusUnauthorized, "unauthorized", "invalid credentials")
-					return
-				}
-				bindDN = dn
-			} else {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "unsupported authorization type")
+			bindDN, err := auth.identify(r)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 				return
 			}
 
@@ -323,24 +292,13 @@ func AuthMiddleware(auth *Authenticator, excludePaths []string) Middleware {
 func AdminOnlyMiddleware(adminDNs []string, adminPaths []string, excludePaths []string) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Check if path is excluded
-			for _, path := range excludePaths {
-				if r.URL.Path == path || strings.HasPrefix(r.URL.Path, path+"/") {
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
-
-			// Check if this path requires admin access
-			requiresAdmin := false
-			for _, path := range adminPaths {
-				if strings.HasPrefix(r.URL.Path, path) {
-					requiresAdmin = true
-					break
-				}
-			}
-
-			if !requiresAdmin {
+			excluded := slices.ContainsFunc(excludePaths, func(path string) bool {
+				return r.URL.Path == path || strings.HasPrefix(r.URL.Path, path+"/")
+			})
+			requiresAdmin := slices.ContainsFunc(adminPaths, func(path string) bool {
+				return strings.HasPrefix(r.URL.Path, path)
+			})
+			if excluded || !requiresAdmin {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -353,15 +311,10 @@ func AdminOnlyMiddleware(adminDNs []string, adminPaths []string, excludePaths []
 			}
 
 			// Check if user is admin
-			isAdmin := false
 			normalizedBindDN := strings.ToLower(bindDN)
-			for _, adminDN := range adminDNs {
-				if strings.ToLower(adminDN) == normalizedBindDN {
-					isAdmin = true
-					break
-				}
-			}
-
+			isAdmin := slices.ContainsFunc(adminDNs, func(adminDN string) bool {
+				return strings.ToLower(adminDN) == normalizedBindDN
+			})
 			if !isAdmin {
 				writeError(w, http.StatusForbidden, "forbidden", "admin access required")
 				return
