@@ -352,11 +352,9 @@ curl -X PUT http://localhost:8080/api/v1/acl/rules/1 \
 # Delete a rule
 curl -X DELETE http://localhost:8080/api/v1/acl/rules/2 \
   -H "Authorization: Bearer $TOKEN"
-
-# Save ACL to file
-curl -X POST http://localhost:8080/api/v1/acl/save \
-  -H "Authorization: Bearer $TOKEN"
 ```
+
+The server saves each change to the ACL file at once. The answer has `"saved": false` when it cannot, for example for inline rules.
 
 Check reload status in logs:
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, ChevronUp, ChevronDown, RefreshCw, Save } from 'lucide-react';
+import { Plus, Edit, Trash2, ChevronUp, ChevronDown, RefreshCw } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
 import Table from '../components/Table';
@@ -7,6 +7,7 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useToast } from '../context/ToastContext';
+import { useChangeToast } from '../hooks/useChangeToast';
 
 const emptyRule = {
   target: '',
@@ -21,9 +22,9 @@ const allRights = ['read', 'write', 'add', 'delete', 'search', 'compare', 'all']
 
 export default function ACL() {
   const { showToast } = useToast();
+  const showChange = useChangeToast();
   const [acl, setAcl] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editIndex, setEditIndex] = useState(null);
   const [formData, setFormData] = useState(emptyRule);
@@ -47,8 +48,7 @@ export default function ACL() {
 
   const handlePolicyChange = async (policy) => {
     try {
-      await api.setDefaultPolicy(policy);
-      showToast('Default policy updated', 'success');
+      showChange('Default policy updated', await api.setDefaultPolicy(policy));
       fetchACL();
     } catch (err) {
       showToast(err.message, 'error');
@@ -62,18 +62,6 @@ export default function ACL() {
       fetchACL();
     } catch (err) {
       showToast(err.message, 'error');
-    }
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await api.saveACL();
-      showToast('ACL saved to file', 'success');
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -105,11 +93,9 @@ export default function ACL() {
 
     try {
       if (editIndex !== null) {
-        await api.updateACLRule(editIndex, rule);
-        showToast('Rule updated', 'success');
+        showChange('Rule updated', await api.updateACLRule(editIndex, rule));
       } else {
-        await api.addACLRule(rule);
-        showToast('Rule added', 'success');
+        showChange('Rule added', await api.addACLRule(rule));
       }
       setShowForm(false);
       fetchACL();
@@ -121,8 +107,7 @@ export default function ACL() {
   const handleDelete = async () => {
     if (deleteIndex === null) return;
     try {
-      await api.deleteACLRule(deleteIndex);
-      showToast('Rule deleted', 'success');
+      showChange('Rule deleted', await api.deleteACLRule(deleteIndex));
       fetchACL();
     } catch (err) {
       showToast(err.message, 'error');
@@ -137,7 +122,7 @@ export default function ACL() {
     const rule = acl.rules[index];
     try {
       await api.deleteACLRule(index);
-      await api.addACLRule(rule, newIndex);
+      showChange('Rule moved', await api.addACLRule(rule, newIndex));
       fetchACL();
     } catch (err) {
       showToast(err.message, 'error');
@@ -207,10 +192,6 @@ export default function ACL() {
             <button onClick={handleReload} className="flex items-center gap-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-sm">
               <RefreshCw className="w-4 h-4" />
               Reload
-            </button>
-            <button onClick={handleSave} disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-sm">
-              {saving ? <LoadingSpinner size="sm" /> : <Save className="w-4 h-4" />}
-              Save
             </button>
             <button onClick={openAddForm} className="flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">
               <Plus className="w-4 h-4" />

@@ -161,10 +161,6 @@ class ObaAPI {
     return this.request('POST', '/acl/reload');
   }
 
-  saveACL() {
-    return this.request('POST', '/acl/save');
-  }
-
   validateACL(config) {
     return this.request('POST', '/acl/validate', config);
   }

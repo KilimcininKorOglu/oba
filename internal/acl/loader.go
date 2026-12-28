@@ -41,15 +41,22 @@ type FileRuleConfig struct {
 
 // LoadFromFile loads ACL configuration from a YAML file.
 func LoadFromFile(path string) (*Config, error) {
+	config, _, err := loadFile(path)
+	return config, err
+}
+
+// loadFile returns the configuration of a file and its text.
+func loadFile(path string) (*Config, []byte, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- path is the aclFile setting
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, ErrFileNotFound
+			return nil, nil, ErrFileNotFound
 		}
-		return nil, fmt.Errorf("acl: failed to read file: %w", err)
+		return nil, nil, fmt.Errorf("acl: failed to read file: %w", err)
 	}
 
-	return ParseACLYAML(data)
+	config, err := ParseACLYAML(data)
+	return config, data, err
 }
 
 // ParseACLYAML parses ACL configuration from YAML bytes.

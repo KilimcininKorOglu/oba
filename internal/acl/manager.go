@@ -1,8 +1,10 @@
 package acl
 
 import (
-	"encoding/json"
+	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +22,9 @@ type Manager struct {
 	evaluator *Evaluator
 	filePath  string
 	logger    logging.Logger
+
+	fileMu   sync.Mutex // guards the ACL file and fileText
+	fileText []byte     // what the server loaded from the file or wrote to it
 
 	// Metrics
 	reloadCount   atomic.Uint64
@@ -59,11 +64,11 @@ func NewManager(cfg *ManagerConfig) (*Manager, error) {
 	if cfg.FilePath != "" {
 		// Load from file
 		m.filePath = cfg.FilePath
-		config, err := LoadFromFile(cfg.FilePath)
+		config, text, err := loadFile(cfg.FilePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load ACL file: %w", err)
 		}
-		m.config = config
+		m.config, m.fileText = config, text
 		m.logInfo("ACL loaded from file",
 			"file", cfg.FilePath,
 			"rules", len(config.Rules),
@@ -96,8 +101,11 @@ func (m *Manager) Reload() error {
 
 	m.logInfo("reloading ACL configuration", "file", m.filePath)
 
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+
 	// Load new config
-	newConfig, err := LoadFromFile(m.filePath)
+	newConfig, text, err := loadFile(m.filePath)
 	if err != nil {
 		m.mu.Lock()
 		m.lastError = err
@@ -125,6 +133,7 @@ func (m *Manager) Reload() error {
 	m.lastReload = time.Now()
 	m.lastError = nil
 	m.mu.Unlock()
+	m.fileText = text
 
 	m.reloadCount.Add(1)
 
@@ -290,109 +299,13 @@ func (m *Manager) logError(msg string, keysAndValues ...any) {
 	}
 }
 
-// AddRule adds a new ACL rule at the specified index.
-// If index is -1 or >= len(rules), appends to the end.
-func (m *Manager) AddRule(rule *ACL, index int) error {
-	if rule == nil {
-		return fmt.Errorf("rule cannot be nil")
-	}
-	if rule.Target == "" {
-		return ErrMissingTarget
-	}
-	if rule.Subject == "" {
-		return ErrMissingSubject
-	}
-	if rule.Rights == 0 {
-		return ErrMissingRights
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		m.config.Rules = append(m.config.Rules, rule)
-	} else {
-		m.config.Rules = append(m.config.Rules[:index], append([]*ACL{rule}, m.config.Rules[index:]...)...)
-	}
-
-	m.evaluator = NewEvaluator(m.config)
-	m.logInfo("ACL rule added", "index", index, "target", rule.Target, "subject", rule.Subject)
-
-	return nil
-}
-
-// UpdateRule updates an existing ACL rule at the specified index.
-func (m *Manager) UpdateRule(index int, rule *ACL) error {
-	if rule == nil {
-		return fmt.Errorf("rule cannot be nil")
-	}
-	if rule.Target == "" {
-		return ErrMissingTarget
-	}
-	if rule.Subject == "" {
-		return ErrMissingSubject
-	}
-	if rule.Rights == 0 {
-		return ErrMissingRights
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		return fmt.Errorf("rule index %d out of range (0-%d)", index, len(m.config.Rules)-1)
-	}
-
-	m.config.Rules[index] = rule
-	m.evaluator = NewEvaluator(m.config)
-	m.logInfo("ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
-
-	return nil
-}
-
-// DeleteRule removes an ACL rule at the specified index.
-func (m *Manager) DeleteRule(index int) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		return fmt.Errorf("rule index %d out of range (0-%d)", index, len(m.config.Rules)-1)
-	}
-
-	m.config.Rules = append(m.config.Rules[:index], m.config.Rules[index+1:]...)
-	m.evaluator = NewEvaluator(m.config)
-	m.logInfo("ACL rule deleted", "index", index)
-
-	return nil
-}
-
-// SetDefaultPolicy updates the default policy.
-func (m *Manager) SetDefaultPolicy(policy string) error {
-	policy = strings.ToLower(policy)
-	if policy != "allow" && policy != "deny" {
-		return fmt.Errorf("invalid policy: %s (must be allow or deny)", policy)
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.config.DefaultPolicy = policy
-	m.evaluator = NewEvaluator(m.config)
-	m.logInfo("ACL default policy changed", "policy", policy)
-
-	return nil
-}
-
 // GetRule returns a rule at the specified index.
 func (m *Manager) GetRule(index int) (*ACL, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		return nil, fmt.Errorf("rule index %d out of range (0-%d)", index, len(m.config.Rules)-1)
+	config := m.GetConfig()
+	if err := config.checkIndex(index); err != nil {
+		return nil, err
 	}
-
-	return m.config.Rules[index], nil
+	return config.Rules[index], nil
 }
 
 // GetRules returns all rules.
@@ -405,33 +318,73 @@ func (m *Manager) GetRules() []*ACL {
 	return rules
 }
 
+// ErrFileEdited reports rules that are not saved, because the file holds an edit
+// that the server does not use.
+var ErrFileEdited = errors.New("the ACL file has an edit that is not active")
+
+// SaveChange saves the rules after a change. It does not replace an edit of the
+// file that the server has not loaded, such as one with an error.
+func (m *Manager) SaveChange() error {
+	return m.save(func(text []byte) error {
+		if !bytes.Equal(text, m.fileText) {
+			return ErrFileEdited
+		}
+		return nil
+	})
+}
+
 // SaveToFile saves current ACL config to file.
 func (m *Manager) SaveToFile() error {
+	return m.save(func([]byte) error { return nil })
+}
+
+// save writes the rules to the ACL file when check accepts its present content.
+// The comments before the first setting stay.
+func (m *Manager) save(check func(text []byte) error) error {
 	if m.filePath == "" {
 		return fmt.Errorf("no ACL file configured")
 	}
 
-	m.mu.RLock()
-	data := m.configToYAML()
-	m.mu.RUnlock()
-
-	if err := fsutil.WriteFile(m.filePath, []byte(data)); err != nil {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+	text, err := os.ReadFile(m.filePath) // #nosec G304 -- path is the aclFile setting
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to read ACL file: %w", err)
+	}
+	if err := check(text); err != nil {
+		return err
+	}
+	data := []byte(headComment(string(text)) + configToYAML(m.GetConfig()))
+	if err := fsutil.WriteFile(m.filePath, data); err != nil {
 		return fmt.Errorf("failed to write ACL file: %w", err)
 	}
+	m.fileText = data
 
 	m.logInfo("ACL saved to file", "file", m.filePath)
 	return nil
 }
 
-// configToYAML converts current config to YAML string.
-func (m *Manager) configToYAML() string {
+// headComment returns the comments and empty lines at the start of a file.
+func headComment(text string) string {
+	length := 0
+	for line := range strings.Lines(text) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			break
+		}
+		length += len(line)
+	}
+	return text[:length]
+}
+
+// configToYAML converts a config to a YAML string.
+func configToYAML(config *Config) string {
 	var sb strings.Builder
 
 	sb.WriteString("version: 1\n")
-	fmt.Fprintf(&sb, "defaultPolicy: %s\n", m.config.DefaultPolicy)
+	fmt.Fprintf(&sb, "defaultPolicy: %s\n", config.DefaultPolicy)
 	sb.WriteString("rules:\n")
 
-	for _, rule := range m.config.Rules {
+	for _, rule := range config.Rules {
 		fmt.Fprintf(&sb, "  - target: %q\n", rule.Target)
 		fmt.Fprintf(&sb, "    subject: %q\n", rule.Subject)
 		fmt.Fprintf(&sb, "    scope: %s\n", rule.Scope.String())
@@ -515,179 +468,6 @@ func (m *Manager) IncrementVersion() uint64 {
 	return m.version.Add(1)
 }
 
-// ApplyFullConfigFromRaft applies a full ACL config from Raft replication.
-func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolicy string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// Convert ACLRuleData to ACL
-	aclRules := make([]*ACL, len(rules))
-	for i, ruleData := range rules {
-		rule, err := ruleDataToACL(&ruleData)
-		if err != nil {
-			return fmt.Errorf("failed to convert rule %d: %w", i, err)
-		}
-		aclRules[i] = rule
-	}
-
-	m.config.Rules = aclRules
-	m.config.DefaultPolicy = defaultPolicy
-	m.evaluator = NewEvaluator(m.config)
-	m.lastReload = time.Now()
-	m.reloadCount.Add(1)
-	m.version.Add(1)
-
-	m.logInfoFromRaft("ACL config applied from Raft",
-		"rules", len(rules),
-		"defaultPolicy", defaultPolicy,
-	)
-
-	return nil
-}
-
-// AddRuleFromRaft adds a rule from Raft replication.
-func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
-	rule, err := newRuleFromRaft(ruleData)
-	if err != nil {
-		return err
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		m.config.Rules = append(m.config.Rules, rule)
-	} else {
-		m.config.Rules = append(m.config.Rules[:index],
-			append([]*ACL{rule}, m.config.Rules[index:]...)...)
-	}
-
-	m.evaluator = NewEvaluator(m.config)
-	m.version.Add(1)
-
-	m.logInfoFromRaft("ACL rule added from Raft", "index", index, "target", rule.Target)
-
-	return nil
-}
-
-// UpdateRuleFromRaft updates a rule from Raft replication.
-func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
-	rule, err := newRuleFromRaft(ruleData)
-	if err != nil {
-		return err
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		return fmt.Errorf("rule index %d out of range", index)
-	}
-
-	m.config.Rules[index] = rule
-	m.evaluator = NewEvaluator(m.config)
-	m.version.Add(1)
-
-	m.logInfoFromRaft("ACL rule updated from Raft", "index", index, "target", rule.Target)
-
-	return nil
-}
-
-// DeleteRuleFromRaft deletes a rule from Raft replication.
-func (m *Manager) DeleteRuleFromRaft(index int) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if index < 0 || index >= len(m.config.Rules) {
-		return nil // Already deleted or invalid, ignore
-	}
-
-	m.config.Rules = append(m.config.Rules[:index], m.config.Rules[index+1:]...)
-	m.evaluator = NewEvaluator(m.config)
-	m.version.Add(1)
-
-	m.logInfoFromRaft("ACL rule deleted from Raft", "index", index)
-
-	return nil
-}
-
-// SetDefaultPolicyFromRaft sets default policy from Raft replication.
-func (m *Manager) SetDefaultPolicyFromRaft(policy string) error {
-	policy = strings.ToLower(policy)
-	if policy != "allow" && policy != "deny" {
-		return fmt.Errorf("invalid policy: %s", policy)
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.config.DefaultPolicy = policy
-	m.evaluator = NewEvaluator(m.config)
-	m.version.Add(1)
-
-	m.logInfoFromRaft("ACL default policy set from Raft", "policy", policy)
-
-	return nil
-}
-
-// ACLSnapshot represents ACL data for Raft snapshot.
-type ACLSnapshot struct {
-	Version       uint64             `json:"version"`
-	DefaultPolicy string             `json:"defaultPolicy"`
-	Rules         []raft.ACLRuleData `json:"rules"`
-}
-
-// GetACLSnapshot returns the current ACL config as a snapshot for Raft.
-func (m *Manager) GetACLSnapshot() ([]byte, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	snapshot := &ACLSnapshot{
-		Version:       m.version.Load(),
-		DefaultPolicy: m.config.DefaultPolicy,
-		Rules:         make([]raft.ACLRuleData, len(m.config.Rules)),
-	}
-
-	for i, rule := range m.config.Rules {
-		snapshot.Rules[i] = aclToRuleData(rule)
-	}
-
-	return json.Marshal(snapshot)
-}
-
-// RestoreACLSnapshot restores ACL from a Raft snapshot.
-func (m *Manager) RestoreACLSnapshot(data []byte) error {
-	var snapshot ACLSnapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
-		return fmt.Errorf("failed to unmarshal ACL snapshot: %w", err)
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// Convert rules
-	rules := make([]*ACL, len(snapshot.Rules))
-	for i, ruleData := range snapshot.Rules {
-		rule, err := ruleDataToACL(&ruleData)
-		if err != nil {
-			return fmt.Errorf("failed to convert rule %d: %w", i, err)
-		}
-		rules[i] = rule
-	}
-
-	m.config.Rules = rules
-	m.config.DefaultPolicy = snapshot.DefaultPolicy
-	m.evaluator = NewEvaluator(m.config)
-	m.version.Store(snapshot.Version)
-
-	m.logInfoFromRaft("ACL restored from Raft snapshot",
-		"rules", len(rules),
-		"defaultPolicy", snapshot.DefaultPolicy,
-	)
-
-	return nil
-}
-
 // ruleDataToACL converts raft.ACLRuleData to ACL.
 func ruleDataToACL(data *raft.ACLRuleData) (*ACL, error) {
 	rights, err := ParseRights(data.Rights)
@@ -718,15 +498,7 @@ func newRuleFromRaft(data *raft.ACLRuleData) (*ACL, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case rule.Target == "":
-		return nil, ErrMissingTarget
-	case rule.Subject == "":
-		return nil, ErrMissingSubject
-	case rule.Rights == 0:
-		return nil, ErrMissingRights
-	}
-	return rule, nil
+	return rule, ValidateRule(rule)
 }
 
 // aclToRuleData converts ACL to raft.ACLRuleData.
@@ -743,14 +515,7 @@ func aclToRuleData(rule *ACL) raft.ACLRuleData {
 
 // ToRuleDataSlice converts ACL rules to raft.ACLRuleData slice for Raft commands.
 func (m *Manager) ToRuleDataSlice() []raft.ACLRuleData {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	result := make([]raft.ACLRuleData, len(m.config.Rules))
-	for i, rule := range m.config.Rules {
-		result[i] = aclToRuleData(rule)
-	}
-	return result
+	return rulesToData(m.GetConfig().Rules)
 }
 
 // GetDefaultPolicy returns the current default policy.

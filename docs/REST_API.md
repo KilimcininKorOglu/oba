@@ -1591,9 +1591,12 @@ Response:
 ```json
 {
   "message": "rule added",
-  "rule": {...}
+  "rule": {...},
+  "saved": true
 }
 ```
+
+The server saves each change (add, update, delete, default policy) to the ACL file at once. `saved` is `false`, and `saveError` gives the reason, when the file cannot be written, when it holds an edit that is not active, or when the rules are inline. The change is then active until the next restart.
 
 In cluster mode, the response includes replication status:
 
@@ -1633,9 +1636,12 @@ Response:
 
 ```json
 {
-  "message": "rule deleted"
+  "message": "rule deleted",
+  "saved": true
 }
 ```
+
+An index without a rule gives `404`.
 
 #### Set Default Policy
 

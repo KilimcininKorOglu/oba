@@ -393,11 +393,9 @@ curl -X PUT http://localhost:8080/api/v1/acl/default \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"policy": "deny"}'
-
-# Save changes to file
-curl -X POST http://localhost:8080/api/v1/acl/save \
-  -H "Authorization: Bearer $TOKEN"
 ```
+
+The server saves each change to the ACL file at once. The answer has `"saved": false` when it cannot, for example for inline rules.
 
 See [REST API Documentation](REST_API.md#acl-management) for complete endpoint reference.
 

@@ -131,9 +131,7 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 
 	// In cluster mode, route through Raft
 	if h.clusterBackend != nil {
-		if !h.clusterBackend.IsLeader() {
-			writeError(w, http.StatusServiceUnavailable, "not_leader",
-				"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+		if !h.requireLeader(w) {
 			return
 		}
 
@@ -161,10 +159,36 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "ACL rule added", "target", rule.Target, "subject", rule.Subject)
-	writeJSON(w, http.StatusCreated, map[string]any{
+	h.writeSaved(w, http.StatusCreated, map[string]any{
 		"message": "rule added",
 		"rule":    aclRuleToJSON(rule),
-	})
+	}, h.aclManager.SaveChange())
+}
+
+// requireLeader tells if this node may write to the Raft log, and answers the
+// request if not.
+func (h *Handlers) requireLeader(w http.ResponseWriter) bool {
+	if h.clusterBackend.IsLeader() {
+		return true
+	}
+	writeError(w, http.StatusServiceUnavailable, "not_leader",
+		"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+	return false
+}
+
+// ruleIndex returns the index in the path of an existing rule. For any other
+// index it answers the request.
+func (h *Handlers) ruleIndex(w http.ResponseWriter, r *http.Request) (int, bool) {
+	index, err := strconv.Atoi(extractPathParam(r.URL.Path, "/api/v1/acl/rules/"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_index", "invalid rule index")
+		return 0, false
+	}
+	if _, err := h.aclManager.GetRule(index); err != nil {
+		writeError(w, http.StatusNotFound, "rule_not_found", err.Error())
+		return 0, false
+	}
+	return index, true
 }
 
 // HandleUpdateACLRule handles PUT /api/v1/acl/rules/{index}
@@ -176,10 +200,8 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	indexStr := extractPathParam(r.URL.Path, "/api/v1/acl/rules/")
-	index, err := strconv.Atoi(indexStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_index", "invalid rule index")
+	index, ok := h.ruleIndex(w, r)
+	if !ok {
 		return
 	}
 
@@ -197,9 +219,7 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 
 	// In cluster mode, route through Raft
 	if h.clusterBackend != nil {
-		if !h.clusterBackend.IsLeader() {
-			writeError(w, http.StatusServiceUnavailable, "not_leader",
-				"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+		if !h.requireLeader(w) {
 			return
 		}
 
@@ -227,10 +247,10 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "ACL rule updated", "index", index, "target", rule.Target, "subject", rule.Subject)
-	writeJSON(w, http.StatusOK, map[string]any{
+	h.writeSaved(w, http.StatusOK, map[string]any{
 		"message": "rule updated",
 		"rule":    aclRuleToJSON(rule),
-	})
+	}, h.aclManager.SaveChange())
 }
 
 // HandleDeleteACLRule handles DELETE /api/v1/acl/rules/{index}
@@ -242,18 +262,14 @@ func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	indexStr := extractPathParam(r.URL.Path, "/api/v1/acl/rules/")
-	index, err := strconv.Atoi(indexStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_index", "invalid rule index")
+	index, ok := h.ruleIndex(w, r)
+	if !ok {
 		return
 	}
 
 	// In cluster mode, route through Raft
 	if h.clusterBackend != nil {
-		if !h.clusterBackend.IsLeader() {
-			writeError(w, http.StatusServiceUnavailable, "not_leader",
-				"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+		if !h.requireLeader(w) {
 			return
 		}
 
@@ -279,9 +295,7 @@ func (h *Handlers) HandleDeleteACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "ACL rule deleted", "index", index)
-	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "rule deleted",
-	})
+	h.writeSaved(w, http.StatusOK, map[string]any{"message": "rule deleted"}, h.aclManager.SaveChange())
 }
 
 // HandleSetDefaultPolicy handles PUT /api/v1/acl/default
@@ -301,11 +315,14 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if err := acl.ValidatePolicy(req.Policy); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_policy", err.Error())
+		return
+	}
+
 	// In cluster mode, route through Raft
 	if h.clusterBackend != nil {
-		if !h.clusterBackend.IsLeader() {
-			writeError(w, http.StatusServiceUnavailable, "not_leader",
-				"not leader, redirect to: "+h.clusterBackend.LeaderAddr())
+		if !h.requireLeader(w) {
 			return
 		}
 
@@ -332,10 +349,10 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 	}
 
 	h.auditLog(r, "ACL default policy changed", "policy", req.Policy)
-	writeJSON(w, http.StatusOK, map[string]string{
+	h.writeSaved(w, http.StatusOK, map[string]any{
 		"message": "default policy updated",
 		"policy":  req.Policy,
-	})
+	}, h.aclManager.SaveChange())
 }
 
 // HandleReloadACL handles POST /api/v1/acl/reload
@@ -412,9 +429,6 @@ func (h *Handlers) HandleValidateACL(w http.ResponseWriter, r *http.Request) {
 			errors = append(errors, "rule "+strconv.Itoa(i)+": "+err.Error())
 			continue
 		}
-		if err := acl.ValidateRule(rule); err != nil {
-			errors = append(errors, "rule "+strconv.Itoa(i)+": "+err.Error())
-		}
 		config.AddRule(rule)
 	}
 
@@ -482,7 +496,7 @@ func jsonToACLRule(j *ACLRuleJSON) (*acl.ACL, error) {
 
 	rule.WithDeny(j.Deny)
 
-	return rule, nil
+	return rule, acl.ValidateRule(rule)
 }
 
 // rightsToStrings converts Right flags to string slice.
