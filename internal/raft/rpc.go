@@ -10,6 +10,7 @@ const (
 	RPCAppendEntriesReply
 	RPCInstallSnapshot
 	RPCInstallSnapshotReply
+	RPCForwardLog // a log entry of a follower for the leader
 )
 
 // RequestVoteArgs is sent by candidates to gather votes.

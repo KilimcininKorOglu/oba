@@ -80,14 +80,13 @@ func newServerLogger(cfg *config.Config) logging.Logger {
 		return logger
 	}
 	logStore, err := logging.NewLogStore(logging.LogStoreConfig{
-		Enabled:        true,
-		DBPath:         storeCfg.DBPath,
-		MaxEntries:     storeCfg.MaxEntries,
-		MaxAge:         storeCfg.MaxAge,
-		ArchiveDir:     storeCfg.ArchiveDir,
-		Compress:       storeCfg.Compress,
-		RetainDays:     storeCfg.RetainDays,
-		InternalSecret: cfg.REST.InternalSecret,
+		Enabled:    true,
+		DBPath:     storeCfg.DBPath,
+		MaxEntries: storeCfg.MaxEntries,
+		MaxAge:     storeCfg.MaxAge,
+		ArchiveDir: storeCfg.ArchiveDir,
+		Compress:   storeCfg.Compress,
+		RetainDays: storeCfg.RetainDays,
 	})
 	if err != nil {
 		logger.Warn("failed to create log store", "error", err)
@@ -310,6 +309,7 @@ func (s *LDAPServer) setupCluster() error {
 	// Note: Raft's own logs (source="raft") are excluded to prevent infinite loop
 	if logStore := s.logger.GetStore(); logStore != nil {
 		logStore.SetClusterWriter(clusterBackend)
+		clusterBackend.SetLogReceiver(logStore.ReceiveForwarded)
 		// Set log engine on cluster backend for multi-database replication
 		clusterBackend.SetLogEngine(logStore.Engine())
 		sysLogger.Info("log store cluster replication enabled")

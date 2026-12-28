@@ -306,7 +306,9 @@ type InternalLogRequest struct {
 }
 
 // HandleInternalLog handles POST /api/v1/internal/log
-// This endpoint receives log entries forwarded from follower nodes.
+// Followers of an older version send their log entries here. A node of this
+// version sends them over the Raft connection, so the endpoint serves only the
+// upgrade of a cluster, node by node.
 func (h *Handlers) HandleInternalLog(w http.ResponseWriter, r *http.Request) {
 	// Validate shared secret for internal cluster communication
 	if h.internalSecret != "" {

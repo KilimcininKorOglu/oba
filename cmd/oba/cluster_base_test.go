@@ -56,8 +56,9 @@ func aclFileIn(t *testing.T, nodeDir string) string {
 	return path
 }
 
-// startCluster starts one server for each peer, with its data below dir.
-func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPServer {
+// startCluster starts one server for each peer, with its data below dir. Each
+// change edits the configuration of every node.
+func startCluster(t *testing.T, dir string, peers []config.PeerConfig, changes ...func(nodeDir string, cfg *config.Config)) []*LDAPServer {
 	t.Helper()
 	var servers []*LDAPServer
 	for _, peer := range peers {
@@ -76,6 +77,9 @@ func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPSe
 			// A busy test machine must not cause an election.
 			ElectionTimeout:  time.Second,
 			HeartbeatTimeout: 100 * time.Millisecond,
+		}
+		for _, change := range changes {
+			change(nodeDir, cfg)
 		}
 		srv, err := newOfflineServer(cfg, filepath.Join(nodeDir, "data"))
 		if err != nil {

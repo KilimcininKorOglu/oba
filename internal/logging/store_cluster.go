@@ -1,12 +1,9 @@
 package logging
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -25,10 +22,6 @@ const (
 
 // errLeaderNotReady reports a delivery that can succeed later.
 var errLeaderNotReady = errors.New("leader not ready")
-
-// forwardClient sends entries to the leader. The timeout keeps a silent leader
-// from blocking the caller of Write.
-var forwardClient = &http.Client{Timeout: 5 * time.Second}
 
 // SetClusterWriter sets the cluster writer for cluster-aware write operations.
 // It also flushes any pending entries that were buffered before the cluster writer was set.
@@ -106,15 +99,69 @@ func (s *LogStore) deliver(cw ClusterWriter, entry *storage.Entry) error {
 		}
 		return err
 	}
-	leaderAddr := cw.LeaderAddr()
-	if leaderAddr == "" {
+	return forward(cw, entry)
+}
+
+// ReceiveForwarded stores an entry that another node sent to this leader.
+func (s *LogStore) ReceiveForwarded(data []byte) error {
+	var entry LogEntry
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return fmt.Errorf("forwarded log entry: %w", err)
+	}
+	s.mu.RLock()
+	cw := s.clusterWriter
+	s.mu.RUnlock()
+	if cw == nil {
 		return errLeaderNotReady
 	}
-	return s.forward(entry, leaderAddr)
+	return s.writeViaRaft(cw, logEntryToEntry(entry))
+}
+
+// newClusterID returns the next free ID of the cluster. Only the leader gives
+// IDs, because the state machine skips an entry whose ID exists. A new leader
+// first looks for the last ID that the earlier leaders gave.
+func (s *LogStore) newClusterID(cw ClusterWriter) (uint64, error) {
+	s.idMu.Lock()
+	defer s.idMu.Unlock()
+
+	term := cw.Term()
+	if term != s.idTerm && !cw.LeaderReady() {
+		return 0, errLeaderNotReady
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return 0, errStoreClosed
+	}
+	if term != s.idTerm {
+		if err := s.loadNextID(); err != nil {
+			return 0, err
+		}
+		s.idTerm = term
+	}
+	id := s.nextID
+	s.nextID++
+	return id, nil
+}
+
+// withClusterID returns the entry with an ID that is free in the cluster.
+func (s *LogStore) withClusterID(cw ClusterWriter, entry *storage.Entry) (*storage.Entry, error) {
+	logEntry, err := entryToLogEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	if logEntry.ID, err = s.newClusterID(cw); err != nil {
+		return nil, err
+	}
+	return logEntryToEntry(logEntry), nil
 }
 
 // writeViaRaft writes an entry through Raft consensus (leader only).
 func (s *LogStore) writeViaRaft(cw ClusterWriter, entry *storage.Entry) error {
+	entry, err := s.withClusterID(cw, entry)
+	if err != nil {
+		return err
+	}
 	exists, err := s.parentExists()
 	if err != nil {
 		return err
@@ -145,8 +192,8 @@ func (s *LogStore) parentExists() (bool, error) {
 	return exists, err
 }
 
-// forward sends an entry to the internal log endpoint of the leader once.
-func (s *LogStore) forward(entry *storage.Entry, leaderAddr string) error {
+// forward sends an entry to the leader once.
+func forward(cw ClusterWriter, entry *storage.Entry) error {
 	logEntry, err := entryToLogEntry(entry)
 	if err != nil {
 		return err
@@ -155,35 +202,14 @@ func (s *LogStore) forward(entry *storage.Entry, leaderAddr string) error {
 	if err != nil {
 		return err
 	}
-
-	// Raft addr format: "oba-node1:4445" -> HTTP: "oba-node1:8080"
-	httpAddr := strings.Replace(leaderAddr, ":4445", ":8080", 1)
-	url := fmt.Sprintf("http://%s/api/v1/internal/log", httpAddr)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
+	stored, err := cw.ForwardLog(data)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if s.internalSecret != "" {
-		req.Header.Set("X-Internal-Secret", s.internalSecret)
-	}
-
-	resp, err := forwardClient.Do(req)
-	if err != nil {
-		return errors.Join(errLeaderNotReady, err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		return err
-	}
-
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusCreated:
-		return nil
-	case http.StatusServiceUnavailable:
+	if !stored {
 		return errLeaderNotReady
-	default:
-		return fmt.Errorf("forward failed: status %d", resp.StatusCode)
 	}
+	return nil
 }
 
 // addToRetryBuffer adds an entry to the retry buffer and starts the retry worker if needed.

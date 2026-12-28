@@ -9,6 +9,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 const (
@@ -152,6 +154,33 @@ func (t *TCPTransport) Send(peerID uint64, msgType uint8, data []byte) ([]byte, 
 	return resp, nil
 }
 
+// SendAlone sends an RPC message on a connection of its own. A slow answer then
+// does not hold up the heartbeats and votes, which share one connection.
+func (t *TCPTransport) SendAlone(peerID uint64, msgType uint8, data []byte) (resp []byte, err error) {
+	t.mu.RLock()
+	addr, closed := t.peers[peerID], t.closed
+	t.mu.RUnlock()
+	if closed {
+		return nil, ErrTransportClosed
+	}
+	if addr == "" {
+		return nil, ErrConnectFailed
+	}
+
+	conn, err := t.dial(addr)
+	if err != nil {
+		return nil, err
+	}
+	defer fsutil.CloseInto(&err, conn)
+	return exchange(conn, t.getTimeout(), msgType, data)
+}
+
+// dial connects to addr. It ends early when the transport closes.
+func (t *TCPTransport) dial(addr string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: t.getTimeout()}
+	return dialer.DialContext(t.dialing, "tcp", addr)
+}
+
 // exchange sends one message on conn and returns the response.
 func exchange(conn net.Conn, timeout time.Duration, msgType uint8, data []byte) ([]byte, error) {
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
@@ -193,8 +222,7 @@ func (t *TCPTransport) connect(peerID uint64) (net.Conn, error) {
 		return nil, ErrConnectFailed
 	}
 
-	dialer := net.Dialer{Timeout: t.getTimeout()}
-	conn, err := dialer.DialContext(t.dialing, "tcp", addr)
+	conn, err := t.dial(addr)
 	if err != nil {
 		return nil, err
 	}

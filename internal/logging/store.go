@@ -57,8 +57,8 @@ type LogStore struct {
 	retryMu      sync.Mutex
 	retryRunning bool
 
-	// Shared secret for internal cluster endpoints
-	internalSecret string
+	idMu   sync.Mutex // guards idTerm; taken before mu
+	idTerm uint64     // the term as the leader for which nextID is current
 }
 
 // ClusterWriter interface for cluster-aware write operations.
@@ -68,18 +68,25 @@ type ClusterWriter interface {
 	IsLeader() bool
 	LeaderAddr() string
 	NodeID() uint64
+	Term() uint64
+
+	// LeaderReady tells if this node leads and has applied all earlier entries.
+	LeaderReady() bool
+
+	// ForwardLog sends an entry to the leader. It returns false without an error
+	// when a later try can succeed.
+	ForwardLog(data []byte) (bool, error)
 }
 
 // LogStoreConfig holds configuration for the log store.
 type LogStoreConfig struct {
-	Enabled        bool
-	DBPath         string
-	MaxEntries     int
-	MaxAge         time.Duration // Max age before archiving
-	ArchiveDir     string        // Directory for archives (empty = no archiving)
-	Compress       bool          // Compress archives
-	RetainDays     int           // Days to retain archives (0 = forever)
-	InternalSecret string        // Shared secret for internal cluster endpoints
+	Enabled    bool
+	DBPath     string
+	MaxEntries int
+	MaxAge     time.Duration // Max age before archiving
+	ArchiveDir string        // Directory for archives (empty = no archiving)
+	Compress   bool          // Compress archives
+	RetainDays int           // Days to retain archives (0 = forever)
 }
 
 // NewLogStore creates a new log store with the given configuration.
@@ -105,10 +112,9 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	}
 
 	store := &LogStore{
-		db:             db,
-		maxEntries:     maxEntries,
-		nextID:         1,
-		internalSecret: cfg.InternalSecret,
+		db:         db,
+		maxEntries: maxEntries,
+		nextID:     1,
 	}
 
 	// Create archive manager if archive directory is configured
@@ -133,13 +139,13 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	return store, nil
 }
 
-// loadNextID finds the highest existing ID to continue from.
+// loadNextID continues after the highest stored ID. It never lowers nextID.
 func (s *LogStore) loadNextID() error {
 	var maxID uint64
 	err := s.forEachEntry(func(_ string, entry LogEntry) {
 		maxID = max(maxID, entry.ID)
 	})
-	s.nextID = maxID + 1
+	s.nextID = max(s.nextID, maxID+1)
 	return err
 }
 
@@ -192,8 +198,9 @@ func (s *LogStore) Write(level, msg, source, user, requestID string, fields map[
 	return s.writeCluster(cw, stored)
 }
 
-// accept gives the entry its ID. Without a cluster writer it also stores or
-// buffers the entry and returns a nil writer.
+// accept gives the entry an ID. In a cluster the leader replaces that ID. Without
+// a cluster writer accept also stores or buffers the entry and returns a nil
+// writer.
 func (s *LogStore) accept(entry LogEntry) (ClusterWriter, *storage.Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

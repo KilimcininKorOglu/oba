@@ -73,6 +73,10 @@ type Node struct {
 	// term as the leader is applied. It is set before Start.
 	onLeading func()
 
+	// storeForwarded stores a log entry of another node on the leader. It is set
+	// before Start.
+	storeForwarded func(data []byte) error
+
 	// tasks counts the goroutines of the node, so that Stop can wait for them.
 	tasks sync.WaitGroup
 
@@ -482,6 +486,8 @@ func (n *Node) handleRPC(msgType uint8, data []byte) []byte {
 		return n.handleAppendEntries(data)
 	case RPCInstallSnapshot:
 		return n.handleInstallSnapshot(data)
+	case RPCForwardLog:
+		return n.handleForwardLog(data)
 	default:
 		return nil
 	}
@@ -939,7 +945,7 @@ func (n *Node) waitLeaderReady(timeout time.Duration) error {
 	defer ticker.Stop()
 
 	for n.IsLeader() {
-		if n.state.Log().TermAt(n.state.LastApplied()) == n.Term() {
+		if n.leaderReady() {
 			return nil
 		}
 		select {

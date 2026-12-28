@@ -330,7 +330,8 @@ In cluster mode, configuration and ACL changes are automatically synchronized ac
 
 All logs from any node are replicated to all nodes in the cluster:
 
-- Follower nodes forward logs to leader via internal HTTP endpoint (`/api/v1/internal/log`)
+- Follower nodes send their logs to the leader over the Raft address (`cluster.raftAddr`), so the REST port of a node can have any value
+- During an upgrade, a follower keeps its logs in memory until the leader has the new version. The endpoint `/api/v1/internal/log` stays for followers of an older version
 - Leader writes logs through Raft consensus for cluster-wide replication
 - Each log entry includes `nodeId` in fields to identify which node generated the log
 - Failed forwards are buffered and retried automatically (no log loss)

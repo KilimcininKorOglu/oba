@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,12 @@ func (f *fakeCluster) DeleteLog(string) error { return nil }
 func (f *fakeCluster) IsLeader() bool         { return true }
 func (f *fakeCluster) LeaderAddr() string     { return "" }
 func (f *fakeCluster) NodeID() uint64         { return 1 }
+func (f *fakeCluster) Term() uint64           { return 1 }
+func (f *fakeCluster) LeaderReady() bool      { return true }
+
+func (f *fakeCluster) ForwardLog([]byte) (bool, error) {
+	return false, errors.New("a leader does not forward")
+}
 
 func openStore(t *testing.T, cfg LogStoreConfig) *LogStore {
 	t.Helper()

@@ -124,7 +124,8 @@ rest:
   tlsAddress: ""
   # JWT secret for token signing (generate with: openssl rand -hex 32)
   jwtSecret: ""
-  # Shared secret for internal cluster communication (generate with: openssl rand -hex 32)
+  # Shared secret for the log endpoint that cluster nodes of an older version use
+  # (generate with: openssl rand -hex 32)
   internalSecret: ""
   # Token TTL (time-to-live)
   tokenTTL: 24h
