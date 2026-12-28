@@ -124,44 +124,12 @@ func TestBackupHeader(t *testing.T) {
 		original.SetCompressed(true)
 		original.SetIncremental(false)
 
-		// Serialize
-		buf, err := original.Serialize()
-		if err != nil {
-			t.Fatalf("Serialize() error = %v", err)
-		}
+		buf := testutil.Must(original.Serialize())(t)
+		testutil.Equal(t, "header size", len(buf), BackupHeaderSize)
 
-		if len(buf) != BackupHeaderSize {
-			t.Errorf("Serialize() len = %d, want %d", len(buf), BackupHeaderSize)
-		}
-
-		// Deserialize
 		restored := &BackupHeader{}
-		if err := restored.Deserialize(buf); err != nil {
-			t.Fatalf("Deserialize() error = %v", err)
-		}
-
-		// Verify fields
-		if restored.Magic != original.Magic {
-			t.Errorf("Magic = %v, want %v", restored.Magic, original.Magic)
-		}
-		if restored.Version != original.Version {
-			t.Errorf("Version = %d, want %d", restored.Version, original.Version)
-		}
-		if restored.PageSize != original.PageSize {
-			t.Errorf("PageSize = %d, want %d", restored.PageSize, original.PageSize)
-		}
-		if restored.TotalPages != original.TotalPages {
-			t.Errorf("TotalPages = %d, want %d", restored.TotalPages, original.TotalPages)
-		}
-		if restored.EntryCount != original.EntryCount {
-			t.Errorf("EntryCount = %d, want %d", restored.EntryCount, original.EntryCount)
-		}
-		if restored.Checksum != original.Checksum {
-			t.Errorf("Checksum = %d, want %d", restored.Checksum, original.Checksum)
-		}
-		if restored.IsCompressed() != original.IsCompressed() {
-			t.Errorf("IsCompressed() = %v, want %v", restored.IsCompressed(), original.IsCompressed())
-		}
+		testutil.NoError(t, restored.Deserialize(buf))
+		testutil.Equal(t, "header", *restored, *original)
 	})
 
 	t.Run("validate magic", func(t *testing.T) {
@@ -276,6 +244,9 @@ func TestCompression(t *testing.T) {
 		}
 	})
 
+}
+
+func TestCompressionOfShortData(t *testing.T) {
 	t.Run("empty data", func(t *testing.T) {
 		var compressed bytes.Buffer
 		cw := NewCompressWriter(&compressed)
@@ -368,120 +339,21 @@ func TestChecksumWriter(t *testing.T) {
 
 // TestFullBackup tests the full backup functionality.
 func TestFullBackup(t *testing.T) {
-	// Create temporary directory
-	tmpDir, err := os.MkdirTemp("", "backup_test")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer testutil.Remove(t, tmpDir)
+	db := newTestDB(t)
+	db.change(t, 5, "Test data for page")
 
-	// Create a page manager with test data
-	dataPath := filepath.Join(tmpDir, "data.oba")
-	pmOpts := storage.Options{
-		PageSize:     storage.PageSize,
-		InitialPages: 16,
-		CreateIfNew:  true,
-	}
+	for name, compress := range map[string]bool{"plain.oba": false, "compressed.oba": true} {
+		t.Run(name, func(t *testing.T) {
+			path, stats := db.backUpFull(t, name, compress)
 
-	pm, err := storage.OpenPageManager(dataPath, pmOpts)
-	if err != nil {
-		t.Fatalf("Failed to create page manager: %v", err)
-	}
+			// The first page of the file is its header and no page of the backup.
+			testutil.Equal(t, "TotalPages", stats.TotalPages, db.pages.Stats().TotalPages-1)
+			testutil.Equal(t, "has a duration", stats.Duration > 0, true)
 
-	// Allocate some pages with data
-	for i := 0; i < 5; i++ {
-		pageID, err := pm.AllocatePage(storage.PageTypeData)
-		if err != nil {
-			t.Fatalf("Failed to allocate page: %v", err)
-		}
-
-		page, err := pm.ReadPage(pageID)
-		if err != nil {
-			t.Fatalf("Failed to read page: %v", err)
-		}
-
-		// Write some test data
-		copy(page.Data, []byte("Test data for page"))
-		if err := pm.WritePage(page); err != nil {
-			t.Fatalf("Failed to write page: %v", err)
-		}
-	}
-
-	// Create backup manager
-	bm := NewBackupManager(pm)
-
-	t.Run("native backup without compression", func(t *testing.T) {
-		backupPath := filepath.Join(tmpDir, "backup.oba")
-		opts := &BackupOptions{
-			OutputPath: backupPath,
-			Format:     FormatNative,
-			Compress:   false,
-		}
-
-		stats, err := bm.Backup(opts)
-		if err != nil {
-			t.Fatalf("Backup() error = %v", err)
-		}
-
-		if stats.TotalPages == 0 {
-			t.Error("Backup() TotalPages = 0, want > 0")
-		}
-
-		if stats.Duration == 0 {
-			t.Error("Backup() Duration = 0, want > 0")
-		}
-
-		// Verify backup file exists
-		if _, err := os.Stat(backupPath); os.IsNotExist(err) {
-			t.Error("Backup file was not created")
-		}
-
-		// Verify backup header
-		header, err := bm.GetBackupInfo(backupPath)
-		if err != nil {
-			t.Fatalf("GetBackupInfo() error = %v", err)
-		}
-
-		if header.Magic != BackupMagic {
-			t.Errorf("Header magic = %v, want %v", header.Magic, BackupMagic)
-		}
-
-		if header.IsCompressed() {
-			t.Error("Header should not be compressed")
-		}
-	})
-
-	t.Run("native backup with compression", func(t *testing.T) {
-		backupPath := filepath.Join(tmpDir, "backup_compressed.oba")
-		opts := &BackupOptions{
-			OutputPath: backupPath,
-			Format:     FormatNative,
-			Compress:   true,
-		}
-
-		stats, err := bm.Backup(opts)
-		if err != nil {
-			t.Fatalf("Backup() error = %v", err)
-		}
-
-		if stats.TotalPages == 0 {
-			t.Error("Backup() TotalPages = 0, want > 0")
-		}
-
-		// Verify backup header
-		header, err := bm.GetBackupInfo(backupPath)
-		if err != nil {
-			t.Fatalf("GetBackupInfo() error = %v", err)
-		}
-
-		if !header.IsCompressed() {
-			t.Error("Header should be compressed")
-		}
-	})
-
-	// Close page manager
-	if err := pm.Close(); err != nil {
-		t.Fatalf("Failed to close page manager: %v", err)
+			header := testutil.Must(db.full.GetBackupInfo(path))(t)
+			testutil.Equal(t, "Magic", header.Magic, BackupMagic)
+			testutil.Equal(t, "IsCompressed", header.IsCompressed(), compress)
+		})
 	}
 }
 
