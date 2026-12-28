@@ -128,7 +128,7 @@ func TestServerWithoutRulesDeniesAccess(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			entries, code := client.search(searchOptions{})
-			testutil.Equal(t, "search", code, ldap.ResultSuccess)
+			testutil.Equal(t, "search", code, ldap.ResultNoSuchObject)
 			testutil.Equal(t, "found entries", len(entries), 0)
 			checkRefusals(t, srv, client)
 		})

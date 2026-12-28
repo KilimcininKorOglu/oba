@@ -4,12 +4,14 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // Session errors.
@@ -92,13 +94,20 @@ type SearchRequest struct {
 // with the attributes that the user may read. At a limit it returns the entries
 // found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded.
 func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
+	base := req.BaseDN
+	if base != "" {
+		var err error
+		if base, err = writtenDN(base); err != nil {
+			return nil, err
+		}
+	}
 	var deadline time.Time
 	if req.TimeLimit > 0 {
 		deadline = time.Now().Add(req.TimeLimit)
 	}
 
 	var results []*Entry
-	err := s.backend.scan(normalizeDN(req.BaseDN), req.Scope, func(stored *storage.Entry) error {
+	err := s.backend.scan(base, req.Scope, func(stored *storage.Entry) error {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return ErrTimeLimitExceeded
 		}
@@ -160,6 +169,36 @@ func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
 // CanFind tells if the user may find an entry with this DN.
 func (s *Session) CanFind(dn string) bool {
 	return s.access(normalizeDN(dn)).Allows(acl.Search)
+}
+
+// Exists tells if there is an entry dn that the user may find.
+func (s *Session) Exists(dn string) (bool, error) {
+	name, err := writtenDN(dn)
+	if err != nil {
+		return false, err
+	}
+	if !s.CanFind(name) {
+		return false, nil
+	}
+	_, err = s.backend.getStored(name)
+	if errors.Is(err, ErrEntryNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// MatchedDN returns the nearest entry above dn that the user may find, in the
+// spelling of dn, or "" when there is none. RFC 4511, 4.1.9: a client gets it
+// with the result noSuchObject.
+func (s *Session) MatchedDN(dn string) (string, error) {
+	parts := radix.SplitDN(dn)
+	for i := 1; i < len(parts); i++ {
+		above := strings.Join(parts[i:], ",")
+		if exists, err := s.Exists(above); err != nil || exists {
+			return above, err
+		}
+	}
+	return "", nil
 }
 
 // Add adds an entry. The user needs the add right on the entry and on each of

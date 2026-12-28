@@ -25,6 +25,7 @@ var backendErrors = []struct {
 	{replica.ErrUnknown, http.StatusServiceUnavailable, "result_unknown", "the result is not known, the change can still take effect"},
 	{replica.ErrUnavailable, http.StatusServiceUnavailable, "unavailable", "no server takes changes now, nothing was changed"},
 	{backend.ErrNoParent, http.StatusNotFound, "parent_not_found", "the parent entry does not exist"},
+	{backend.ErrNewSuperiorNotFound, http.StatusNotFound, "new_superior_not_found", "the new superior does not exist"},
 	{backend.ErrBelowItself, http.StatusBadRequest, "below_itself", ""},
 	{backend.ErrNoSuchAttribute, http.StatusBadRequest, "no_such_attribute", ""},
 	{backend.ErrValueExists, http.StatusConflict, "value_exists", ""},

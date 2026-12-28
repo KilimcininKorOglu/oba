@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"io"
 	"net"
 	"slices"
@@ -86,8 +87,22 @@ func resultCode(t *testing.T, message *ldap.LDAPMessage) ldap.ResultCode {
 
 func (c *ldapClient) request(tag int, op encodable) ldap.ResultCode {
 	c.t.Helper()
+	code, _ := c.requestResult(tag, op)
+	return code
+}
+
+// requestResult returns the result code and the matchedDN of the answer.
+func (c *ldapClient) requestResult(tag int, op encodable) (ldap.ResultCode, string) {
+	c.t.Helper()
 	c.send(tag, testutil.Must(op.Encode())(c.t))
-	return resultCode(c.t, c.receive())
+	return parseResult(c.t, c.receive())
+}
+
+func parseResult(t *testing.T, message *ldap.LDAPMessage) (ldap.ResultCode, string) {
+	t.Helper()
+	d := ber.NewBERDecoder(message.Operation.Data)
+	code := testutil.Must(d.ReadEnumerated())(t)
+	return ldap.ResultCode(code), string(testutil.Must(d.ReadOctetString())(t))
 }
 
 func (c *ldapClient) bind(dn, password string) ldap.ResultCode {
@@ -129,11 +144,17 @@ type searchOptions struct {
 	equal [2]string
 	// rootDSE makes it a search for the root DSE instead.
 	rootDSE bool
+	// base replaces dc=example,dc=com.
+	base string
 }
+
+// Encode makes a search a request with one answer, which is right for a search
+// that finds nothing.
+func (o searchOptions) Encode() ([]byte, error) { return o.encode(), nil }
 
 func (o searchOptions) encode() []byte {
 	e := bertest.NewEncoder(256)
-	base, scope := "dc=example,dc=com", ldap.ScopeWholeSubtree
+	base, scope := cmp.Or(o.base, "dc=example,dc=com"), ldap.ScopeWholeSubtree
 	if o.rootDSE {
 		base, scope = "", ldap.ScopeBaseObject
 	}

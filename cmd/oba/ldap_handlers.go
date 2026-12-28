@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
@@ -47,6 +48,21 @@ func operationResult(err error) *server.OperationResult {
 	return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
 }
 
+// resultFor returns the LDAP result of an operation on dn. When the entry is
+// missing, it names the nearest entry above dn that the user may find.
+func resultFor(session *backend.Session, dn string, err error) *server.OperationResult {
+	result := operationResult(err)
+	if result.ResultCode != ldap.ResultNoSuchObject {
+		return result
+	}
+	matched, err := session.MatchedDN(dn)
+	if err != nil {
+		return operationResult(err)
+	}
+	result.MatchedDN = matched
+	return result
+}
+
 func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {
 	if req.IsAnonymous() {
 		return operationResult(nil)
@@ -73,21 +89,40 @@ func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server
 }
 
 func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
-	entries, err := h.backend.As(conn.BindDN()).Search(backend.SearchRequest{
+	session := h.backend.As(conn.BindDN())
+	entries, err := session.Search(backend.SearchRequest{
 		BaseDN:    req.BaseObject,
 		Scope:     storage.Scope(req.Scope),
 		Filter:    convertSearchFilter(req.Filter),
 		SizeLimit: req.SizeLimit,
 		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
 	})
+	if err == nil && len(entries) == 0 && req.BaseObject != "" {
+		err = checkBase(session, req.BaseObject)
+	}
 
 	// A search that ends at a limit has entries and an error.
-	result := &server.SearchResult{OperationResult: *operationResult(err)}
+	result := &server.SearchResult{OperationResult: *resultFor(session, req.BaseObject, err)}
 	selector := server.NewAttributeSelector(req.Attributes)
 	for _, entry := range entries {
 		result.Entries = append(result.Entries, searchEntry(entry, selector, req.TypesOnly))
 	}
 	return result
+}
+
+// checkBase returns ErrEntryNotFound for a search base that is missing. A base
+// that the user may not find gives the same answer, unless the user may find an
+// entry below it, because the name of that entry tells of the base.
+func checkBase(session *backend.Session, dn string) error {
+	exists, err := session.Exists(dn)
+	if err != nil || exists {
+		return err
+	}
+	below, err := session.Search(backend.SearchRequest{BaseDN: dn, Scope: storage.ScopeSubtree, SizeLimit: 1})
+	if len(below) > 0 {
+		return nil
+	}
+	return cmp.Or(err, backend.ErrEntryNotFound)
 }
 
 func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
@@ -97,11 +132,13 @@ func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *serve
 			entry.AddAttributeValue(attr.Type, value)
 		}
 	}
-	return operationResult(h.backend.As(conn.BindDN()).Add(entry))
+	session := h.backend.As(conn.BindDN())
+	return resultFor(session, req.Entry, session.Add(entry))
 }
 
 func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-	return operationResult(h.backend.As(conn.BindDN()).Delete(req.DN))
+	session := h.backend.As(conn.BindDN())
+	return resultFor(session, req.DN, session.Delete(req.DN))
 }
 
 func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
@@ -113,7 +150,8 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 			Values:    toStrings(change.Attribute.Values),
 		}
 	}
-	return operationResult(h.backend.As(conn.BindDN()).Modify(req.Object, changes))
+	session := h.backend.As(conn.BindDN())
+	return resultFor(session, req.Object, session.Modify(req.Object, changes))
 }
 
 // persistentSearchView gives a persistent search the same view of the directory

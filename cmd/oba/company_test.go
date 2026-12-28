@@ -246,7 +246,9 @@ func searchCompany(t *testing.T, c *ldapClient) map[string]foundEntry {
 
 func TestCompanyServicesReadOnlyWhatTheyNeed(t *testing.T) {
 	srv, passwords := newCompanyServer(t)
-	testutil.Equal(t, "entries for anonymous", len(searchCompany(t, connect(t, srv))), 0)
+	found, code := connect(t, srv).search(searchOptions{})
+	testutil.Equal(t, "anonymous search", code, ldap.ResultNoSuchObject)
+	testutil.Equal(t, "entries for anonymous", len(found), 0)
 	testutil.Equal(t, "entries for backup",
 		len(searchCompany(t, companyClient(t, srv, passwords, backupDN))), allEntries(t))
 

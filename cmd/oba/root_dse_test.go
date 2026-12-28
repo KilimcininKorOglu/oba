@@ -38,6 +38,6 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 
 	// The directory itself stays hidden.
 	entries, code = c.search(searchOptions{})
-	testutil.Equal(t, "directory search", code, ldap.ResultSuccess)
+	testutil.Equal(t, "directory search", code, ldap.ResultNoSuchObject)
 	testutil.Equal(t, "entries for an anonymous client", len(entries), 0)
 }

@@ -2284,6 +2284,7 @@ All errors are returned as JSON with consistent structure.
 | `value_exists`            | 409         | The attribute already has the value      |
 | `not_found`               | 404         | Entry not found                          |
 | `parent_not_found`        | 404         | Parent of the new entry does not exist   |
+| `new_superior_not_found`  | 404         | New parent of the move does not exist    |
 | `entry_exists`            | 409         | Entry already exists                     |
 | `not_allowed_on_non_leaf` | 409         | Cannot delete entry with children        |
 | `entry_too_large`         | 413         | DN over 1024 bytes or entry over 64 MB   |

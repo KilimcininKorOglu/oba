@@ -20,6 +20,7 @@ var ldapResults = []struct {
 	{ErrInvalidCredentials, ldap.ResultInvalidCredentials, "invalid credentials"},
 	{ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
 	{ErrNoParent, ldap.ResultNoSuchObject, "the parent entry does not exist"},
+	{ErrNewSuperiorNotFound, ldap.ResultNoSuchObject, "the new superior does not exist"},
 	{ErrEntryNotFound, ldap.ResultNoSuchObject, "entry not found"},
 	{ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
 	{ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
