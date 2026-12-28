@@ -160,6 +160,7 @@ func (c *serverCluster) checkWrites(id uint64) {
 	equal("login with it", connect(c.t, s.LDAPServer).bind(dn, "New-secret-1"), ldap.ResultSuccess)
 	equal("move without the right", user.request(ldap.ApplicationModifyDNRequest, move), ldap.ResultInsufficientAccessRights)
 	equal("move", root.request(ldap.ApplicationModifyDNRequest, move), ldap.ResultSuccess)
+	user = connectAs(c.t, s.LDAPServer, moved, "New-secret-1") // The move ended the login of the old name.
 	equal("delete without the right", user.delete(moved), ldap.ResultInsufficientAccessRights)
 	equal("delete of a parent", root.delete(usersDN), ldap.ResultNotAllowedOnNonLeaf)
 	equal("delete of a missing entry", root.delete(dn), ldap.ResultNoSuchObject)
