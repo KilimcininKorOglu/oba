@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
@@ -198,14 +199,18 @@ func (s *LDAPServer) loadACL() error {
 // convertACLConfig converts config.ACLConfig to acl.Config.
 func convertACLConfig(cfg *config.ACLConfig) (*acl.Config, error) {
 	aclConfig := acl.NewConfig()
-	aclConfig.SetDefaultPolicy(cfg.DefaultPolicy)
+	aclConfig.SetDefaultPolicy(strings.ToLower(cfg.DefaultPolicy))
 
 	for i, rule := range cfg.Rules {
 		rights, err := acl.ParseRights(rule.Rights)
 		if err != nil {
 			return nil, fmt.Errorf("rule %d: %w", i, err)
 		}
-		aclRule := acl.NewACL(rule.Target, rule.Subject, rights)
+		scope, err := acl.ParseScope(rule.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("rule %d: %w", i, err)
+		}
+		aclRule := acl.NewACL(rule.Target, rule.Subject, rights).WithScope(scope).WithDeny(rule.Deny)
 		if len(rule.Attributes) > 0 {
 			aclRule.WithAttributes(rule.Attributes...)
 		}

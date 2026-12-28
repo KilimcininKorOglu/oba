@@ -16,6 +16,7 @@ var (
 	ErrInvalidPolicy  = errors.New("acl: invalid default policy")
 	ErrInvalidRight   = errors.New("acl: invalid right")
 	ErrInvalidScope   = errors.New("acl: invalid scope")
+	ErrInvalidDeny    = errors.New("acl: deny must be true or false")
 	ErrMissingTarget  = errors.New("acl: missing target")
 	ErrMissingSubject = errors.New("acl: missing subject")
 	ErrMissingRights  = errors.New("acl: missing rights")

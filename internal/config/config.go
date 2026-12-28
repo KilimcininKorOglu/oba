@@ -134,8 +134,10 @@ type ACLConfig struct {
 type ACLRuleConfig struct {
 	Target     string   `yaml:"target"`
 	Subject    string   `yaml:"subject"`
+	Scope      string   `yaml:"scope"` // base, onelevel or subtree (default)
 	Rights     []string `yaml:"rights"`
 	Attributes []string `yaml:"attributes"`
+	Deny       bool     `yaml:"deny"`
 }
 
 // RESTConfig holds REST API configuration.

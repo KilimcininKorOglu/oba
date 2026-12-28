@@ -59,7 +59,7 @@ rules:
 
 # Available scopes:
 #   base     - Only the target entry itself
-#   onelevel - Target entry and immediate children
+#   onelevel - Immediate children of the target entry, without the entry itself
 #   subtree  - Target entry and all descendants (default)
 
 # Special subjects:

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -311,44 +312,41 @@ func validateACLConfig(config *ACLConfig) []error {
 		})
 	}
 
-	// Validate rules
 	for i, rule := range config.Rules {
-		if rule.Target == "" {
-			errs = append(errs, ValidationError{
-				Field:   fmt.Sprintf("acl.rules[%d].target", i),
-				Message: "target is required",
-			})
-		}
+		errs = append(errs, validateACLRule(i, rule)...)
+	}
+	return errs
+}
 
-		if rule.Subject == "" {
-			errs = append(errs, ValidationError{
-				Field:   fmt.Sprintf("acl.rules[%d].subject", i),
-				Message: "subject is required",
-			})
-		}
+// The names that the acl package accepts.
+var (
+	aclScopes = []string{"", "base", "one", "onelevel", "sub", "subtree"}
+	aclRights = []string{"read", "write", "add", "delete", "search", "compare", "all"}
+)
 
-		if len(rule.Rights) == 0 {
-			errs = append(errs, ValidationError{
-				Field:   fmt.Sprintf("acl.rules[%d].rights", i),
-				Message: "at least one right is required",
-			})
-		}
-
-		// Validate rights
-		validRights := map[string]bool{
-			"read": true, "write": true, "add": true,
-			"delete": true, "search": true, "compare": true,
-		}
-		for _, right := range rule.Rights {
-			if !validRights[strings.ToLower(right)] {
-				errs = append(errs, ValidationError{
-					Field:   fmt.Sprintf("acl.rules[%d].rights", i),
-					Message: fmt.Sprintf("invalid right: %s", right),
-				})
-			}
+// validateACLRule validates the rule at index i.
+func validateACLRule(i int, rule ACLRuleConfig) []error {
+	var errs []error
+	fail := func(field, message string) {
+		errs = append(errs, ValidationError{Field: fmt.Sprintf("acl.rules[%d].%s", i, field), Message: message})
+	}
+	if rule.Target == "" {
+		fail("target", "target is required")
+	}
+	if rule.Subject == "" {
+		fail("subject", "subject is required")
+	}
+	if !slices.Contains(aclScopes, strings.ToLower(rule.Scope)) {
+		fail("scope", "invalid scope: "+rule.Scope)
+	}
+	if len(rule.Rights) == 0 {
+		fail("rights", "at least one right is required")
+	}
+	for _, right := range rule.Rights {
+		if !slices.Contains(aclRights, strings.ToLower(right)) {
+			fail("rights", "invalid right: "+right)
 		}
 	}
-
 	return errs
 }
 

@@ -332,12 +332,18 @@ oba reload acl
 
 ### ACL Rule Structure
 
-| Field      | Type     | Description                                           |
-|------------|----------|-------------------------------------------------------|
-| target     | string   | DN pattern or "*" for all entries                     |
-| subject    | string   | Who: DN, "anonymous", "authenticated"                 |
-| rights     | []string | Operations: read, write, add, delete, search, compare |
-| attributes | []string | Specific attributes or "*" for all                    |
+The ACL file and the inline rules use the same fields. The first rule that matches decides. The `rootDN` account always has full access.
+
+| Field      | Type     | Description                                                                          |
+|------------|----------|--------------------------------------------------------------------------------------|
+| target     | string   | DN or "*" for all entries                                                            |
+| subject    | string   | Who: DN, DN pattern with "*", "anonymous", "authenticated", "self"                   |
+| scope      | string   | base (the target), onelevel (its direct children), subtree (both and below, default) |
+| rights     | []string | Operations: read, write, add, delete, search, compare, all                           |
+| attributes | []string | Specific attributes or "*" for all                                                   |
+| deny       | bool     | true makes the rule refuse the rights (default: false)                               |
+
+A search returns only entries with the search right and only attributes with the read right. A `self` rule covers `obaDisabled` and `pwdAccountLockedTime` only when it names them. No search returns `userPassword`.
 
 Example:
 

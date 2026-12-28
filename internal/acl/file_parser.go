@@ -41,7 +41,7 @@ func (p *fileParser) parseLine(line string) error {
 		return p.parseTopLevel(trimmed)
 	}
 	if p.inRules {
-		p.parseRuleLine(trimmed, indent)
+		return p.parseRuleLine(trimmed, indent)
 	}
 	return nil
 }
@@ -68,30 +68,32 @@ func (p *fileParser) parseTopLevel(line string) error {
 }
 
 // parseRuleLine reads a line below "rules:".
-func (p *fileParser) parseRuleLine(line string, indent int) {
+func (p *fileParser) parseRuleLine(line string, indent int) error {
 	item, isItem := strings.CutPrefix(line, "- ")
 	switch {
 	case isItem && indent <= 2:
-		p.openRule(item, indent)
+		return p.openRule(item, indent)
 	case p.rule == nil:
-		return
+		return nil
 	case isItem && indent > p.ruleIndent:
 		if p.list != nil {
 			*p.list = append(*p.list, unquote(strings.TrimSpace(item)))
 		}
 	case !isItem && strings.Contains(line, ":"):
-		p.parseRuleKey(line)
+		return p.parseRuleKey(line)
 	}
+	return nil
 }
 
 // openRule starts a rule. The text after the dash can hold its first key.
-func (p *fileParser) openRule(first string, indent int) {
+func (p *fileParser) openRule(first string, indent int) error {
 	p.closeRule()
 	p.rule = &FileRuleConfig{}
 	p.ruleIndent = indent
 	if strings.Contains(first, ":") && !strings.HasPrefix(first, "[") {
-		p.parseRuleKey(first)
+		return p.parseRuleKey(first)
 	}
+	return nil
 }
 
 // closeRule stores the open rule.
@@ -104,7 +106,7 @@ func (p *fileParser) closeRule() {
 }
 
 // parseRuleKey reads a "key: value" pair of the open rule.
-func (p *fileParser) parseRuleKey(line string) {
+func (p *fileParser) parseRuleKey(line string) (err error) {
 	p.list = nil
 
 	key, value := splitKeyValue(line)
@@ -117,12 +119,25 @@ func (p *fileParser) parseRuleKey(line string) {
 	case "scope":
 		p.rule.Scope = value
 	case "deny":
-		p.rule.Deny = value == "true" || value == "yes"
+		p.rule.Deny, err = parseDeny(value)
 	case "rights":
 		p.openList(&p.rule.Rights, value)
 	case "attributes":
 		p.openList(&p.rule.Attributes, value)
 	}
+	return err
+}
+
+// parseDeny refuses an unknown value, because a deny rule that is read as false
+// allows what its author wanted to forbid.
+func parseDeny(value string) (bool, error) {
+	switch strings.ToLower(value) {
+	case "true", "yes", "on", "1":
+		return true, nil
+	case "false", "no", "off", "0", "":
+		return false, nil
+	}
+	return false, fmt.Errorf("%w: %s", ErrInvalidDeny, value)
 }
 
 // openList fills list from an inline array such as [read, write]. Without an

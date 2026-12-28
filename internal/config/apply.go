@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -201,6 +203,20 @@ func applyACLConfig(node *yamlNode, config *ACLConfig) error {
 	})
 }
 
+// setDeny refuses an unknown value, because a deny rule that is read as false
+// allows what its author wanted to forbid.
+func setDeny(target *bool) yamlSetter {
+	return parsed(target, func(s string) (bool, error) {
+		switch strings.ToLower(s) {
+		case "true", "yes", "on", "1":
+			return true, nil
+		case "false", "no", "off", "0":
+			return false, nil
+		}
+		return false, fmt.Errorf("%w: deny: %s", ErrInvalidBool, s)
+	})
+}
+
 func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 	*rules = nil
 	for _, child := range node.children {
@@ -208,8 +224,10 @@ func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 		err := applyFields(child, map[string]yamlSetter{
 			"target":     setString(&rule.Target),
 			"subject":    setString(&rule.Subject),
+			"scope":      setString(&rule.Scope),
 			"rights":     setList(&rule.Rights),
 			"attributes": setList(&rule.Attributes),
+			"deny":       setDeny(&rule.Deny),
 		})
 		if err != nil {
 			return err
