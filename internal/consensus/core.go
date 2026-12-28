@@ -88,6 +88,10 @@ type Core struct {
 	log    *history
 	commit uint64
 
+	// leaderCommit is the last entry that the leader confirmed when it sent its last
+	// heartbeat. This node may not have it yet.
+	leaderCommit uint64
+
 	// handed is the last entry that Take returned, stored the last one on the
 	// disk.
 	handed uint64
@@ -277,6 +281,9 @@ func (c *Core) becomeFollower(term, leader uint64) {
 		c.setHardState(HardState{Term: term})
 	}
 	c.role = Follower
+	if c.leader != leader {
+		c.leaderCommit = 0
+	}
 	c.leader = leader
 	c.votes = nil
 	c.peers = nil
@@ -372,6 +379,7 @@ func (c *Core) stepFollower(m Message) {
 		// The leader sends only what this node confirmed before.
 		c.commit = max(c.commit, min(m.Commit, c.log.last().Index))
 		if m.Kind == MsgHeartbeat {
+			c.leaderCommit = m.Prev.Index
 			c.send(Message{Kind: MsgHeartbeatReply, To: m.From})
 		}
 	case MsgCampaign:

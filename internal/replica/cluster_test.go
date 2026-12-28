@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,12 +43,7 @@ type clusterServer struct {
 	dir string
 }
 
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	listener := testutil.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
-	defer testutil.Close(t, listener)
-	return listener.Addr().String()
-}
+var freeAddress = testutil.FreeAddr
 
 func newCluster(t *testing.T, size uint64) *testCluster {
 	t.Helper()

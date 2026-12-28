@@ -145,7 +145,8 @@ type Message struct {
 	Term uint64
 
 	// Prev is the entry before Entries, the last entry of a candidate, the
-	// position of a snapshot, or in a reply the last entry that fits.
+	// position of a snapshot, in a heartbeat the last confirmed entry, or in a
+	// reply the last entry that fits.
 	Prev    Position
 	Commit  uint64
 	Entries []Entry

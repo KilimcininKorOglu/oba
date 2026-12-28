@@ -102,7 +102,7 @@ func (s *Store) Status() Status {
 	status := s.node.Status()
 	select {
 	case <-s.node.Done():
-		status.Role, status.Leader, status.Ready = consensus.Follower, 0, false
+		status.Role, status.Leader, status.Ready, status.Current = consensus.Follower, 0, false, false
 	default:
 	}
 	return status
@@ -120,6 +120,11 @@ func (s *Store) SoleServer() uint64 {
 
 // Data returns the database for reading.
 func (s *Store) Data() storage.Reader { return s.db }
+
+// Done is closed when the node stopped, after Close or by itself. A node stops by
+// itself when it can no longer keep its data, for example with a full disk. Close
+// then returns the reason.
+func (s *Store) Done() <-chan struct{} { return s.node.Done() }
 
 // Close stops the node and its network. The caller closes the database after it.
 func (s *Store) Close() error { return s.close() }

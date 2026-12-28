@@ -48,9 +48,6 @@ type Config struct {
 
 	// SnapshotInterval is the number of entries after which the log gets shorter.
 	SnapshotInterval uint64
-
-	// OnFailure is called once when the node stops by itself.
-	OnFailure func(error)
 }
 
 // NodeStatus is the state of a node for its users.
@@ -61,6 +58,11 @@ type NodeStatus struct {
 	// Ready is true on a leader that applied all entries of earlier leaders. Only
 	// then its data shows every confirmed change.
 	Ready bool
+
+	// Current is true while the data of this node is good for reading: it follows a
+	// leader and applied what the leader confirmed a moment ago. A new member is not
+	// current before it has the data.
+	Current bool
 }
 
 type waiter struct {
@@ -86,6 +88,7 @@ type Node struct {
 
 	// The loop owns these fields.
 	applied  uint64
+	currency currency
 	waiting  map[uint64]waiter          // Commands by index
 	reaching map[chan<- struct{}]uint64 // Callers that wait for an applied index
 	tasks    []func() func()            // Work for the worker; the result runs in the loop
@@ -189,6 +192,9 @@ func (n *Node) Status() NodeStatus { return *n.status.Load() }
 func (n *Node) publish() {
 	status := NodeStatus{Status: n.core.Status(), Applied: n.applied}
 	status.Ready = status.Role == Leader && n.applied >= n.core.first
+	following := status.Role == Follower && status.Leader != 0
+	n.currency.update(following, n.applied, n.core.leaderCommit, n.core.options.ElectionTicks)
+	status.Current = status.Ready || n.currency.current
 	n.status.Store(&status)
 }
 
@@ -211,6 +217,7 @@ func (n *Node) run() {
 		case <-n.ctx.Done():
 		case <-ticker.C:
 			n.core.Tick()
+			n.currency.tick()
 			n.promote()
 		case event := <-n.events:
 			event()
@@ -234,9 +241,6 @@ func (n *Node) end(err error) {
 	close(n.ended)
 	if err != nil {
 		n.config.Logger.Error("consensus node stopped", "error", err)
-		if n.config.OnFailure != nil {
-			n.config.OnFailure(err)
-		}
 	}
 }
 

@@ -42,7 +42,6 @@ type ClusterConfig struct {
 
 	Heartbeat        time.Duration
 	SnapshotInterval uint64
-	OnFailure        func(error)
 }
 
 // network is what a store needs of the other servers.
@@ -75,7 +74,6 @@ func OpenCluster(db *engine.ObaDB, listener Listener, dir string, logger consens
 		Bootstrap:        bootstrap,
 		Heartbeat:        config.Heartbeat,
 		SnapshotInterval: config.SnapshotInterval,
-		OnFailure:        config.OnFailure,
 	}, func(s *Store) (consensus.Transport, error) {
 		var err error
 		transport, err = peer.Listen(peer.Config{

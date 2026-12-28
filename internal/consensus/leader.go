@@ -197,7 +197,7 @@ func (c *Core) tickLeader() {
 		c.heartbeat = 0
 		for _, member := range c.log.current().members {
 			if peer := c.peers[member.ID]; peer != nil {
-				c.send(Message{Kind: MsgHeartbeat, To: member.ID, Commit: min(peer.match, c.commit)})
+				c.send(Message{Kind: MsgHeartbeat, To: member.ID, Prev: Position{Index: c.commit}, Commit: min(peer.match, c.commit)})
 			}
 		}
 	}
