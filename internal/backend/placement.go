@@ -31,30 +31,24 @@ func validateEntryPlacement(entry *Entry) error {
 	}
 
 	objectClasses := getObjectClasses(entry)
-	if len(objectClasses) == 0 {
-		return nil
-	}
-
-	var hasUserClass bool
-	var hasGroupClass bool
-	for _, oc := range objectClasses {
-		normalizedOC := strings.ToLower(strings.TrimSpace(oc))
-		if _, ok := userObjectClasses[normalizedOC]; ok {
-			hasUserClass = true
-		}
-		if _, ok := groupObjectClasses[normalizedOC]; ok {
-			hasGroupClass = true
-		}
-	}
-
-	if hasUserClass && !dnUnderOU(dn, "users") {
+	if containsClass(objectClasses, userObjectClasses) && !dnUnderOU(dn, "users") {
 		return fmt.Errorf("%w: user entries must be under ou=users", ErrInvalidPlacement)
 	}
-	if hasGroupClass && !dnUnderOU(dn, "groups") {
+	if containsClass(objectClasses, groupObjectClasses) && !dnUnderOU(dn, "groups") {
 		return fmt.Errorf("%w: group entries must be under ou=groups", ErrInvalidPlacement)
 	}
 
 	return nil
+}
+
+// containsClass reports whether one of the object classes is in set.
+func containsClass(objectClasses []string, set map[string]struct{}) bool {
+	for _, oc := range objectClasses {
+		if _, ok := set[strings.ToLower(strings.TrimSpace(oc))]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func getObjectClasses(entry *Entry) []string {

@@ -1,11 +1,6 @@
-// Package backend provides the LDAP backend interface that wraps the storage engine
-// and provides LDAP-specific operations including authentication, entry validation,
-// and coordination with the storage layer.
 package backend
 
 import (
-	"strings"
-
 	"github.com/KilimcininKorOglu/oba/internal/server"
 )
 
@@ -24,81 +19,25 @@ func (b *ObaBackend) ModifyEntry(dn string, changes []server.Modification) error
 
 	normalizedDN := normalizeDN(dn)
 
-	// Start a transaction
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Check if entry exists
-	storageEntry, err := b.engine.Get(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return ErrEntryNotFound
-	}
-
-	// Convert to backend entry for modification
-	entry := convertFromStorageEntry(storageEntry)
-
-	// Apply modifications
-	for _, mod := range changes {
-		attrName := strings.ToLower(mod.Attribute)
-
-		switch mod.Type {
-		case server.ModifyAdd:
-			// Add values to attribute
-			for _, value := range mod.Values {
-				entry.AddAttributeValue(attrName, value)
-			}
-
-		case server.ModifyDelete:
-			if len(mod.Values) == 0 {
-				// Delete entire attribute
-				entry.DeleteAttribute(attrName)
-			} else {
-				// Delete specific values
-				for _, value := range mod.Values {
-					entry.DeleteAttributeValue(attrName, value)
-				}
-			}
-
-		case server.ModifyReplace:
-			if len(mod.Values) == 0 {
-				// Replace with empty = delete
-				entry.DeleteAttribute(attrName)
-			} else {
-				entry.SetAttribute(attrName, mod.Values...)
-			}
+	return b.update(func(txn any) error {
+		storageEntry, err := b.engine.Get(txn, normalizedDN)
+		if err != nil {
+			return ErrEntryNotFound
 		}
-	}
 
-	// Validate modified entry against schema if available
-	if err := validateEntryPlacement(entry); err != nil {
-		b.engine.Rollback(txn)
-		return err
-	}
+		entry := convertFromStorageEntry(storageEntry)
+		for _, mod := range changes {
+			// Both packages number the modification types as RFC 4511 does.
+			applyModification(entry, Modification{
+				Type:      ModificationType(mod.Type),
+				Attribute: mod.Attribute,
+				Values:    mod.Values,
+			})
+		}
 
-	// Validate modified entry against schema if available
-	if b.schema != nil {
-		if err := b.validateEntry(entry); err != nil {
-			b.engine.Rollback(txn)
+		if err := b.checkEntry(entry); err != nil {
 			return err
 		}
-	}
-
-	// Convert back to storage entry
-	modifiedStorageEntry := convertToStorageEntry(entry)
-
-	// Put the modified entry
-	if err := b.engine.Put(txn, modifiedStorageEntry); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
-	}
-
-	return nil
+		return wrapStorageError(b.engine.Put(txn, convertToStorageEntry(entry)))
+	})
 }

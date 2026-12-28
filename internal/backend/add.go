@@ -1,13 +1,9 @@
-// Package backend provides the LDAP backend interface that wraps the storage engine
-// and provides LDAP-specific operations including authentication, entry validation,
-// and coordination with the storage layer.
 package backend
 
 import (
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // ErrNoParent is returned when the parent entry does not exist.
@@ -31,71 +27,29 @@ func (b *ObaBackend) AddEntry(entry *storage.Entry) error {
 
 	normalizedDN := normalizeDN(entry.DN)
 
-	// Validate objectClass is present
 	if !hasStorageObjectClass(entry) {
 		return ErrObjectClassRequired
 	}
 
-	// Convert to backend entry for schema validation
+	// Convert to backend entry for validation
 	backendEntry := convertFromStorageEntry(entry)
 	backendEntry.DN = normalizedDN
-
-	// Enforce OU placement rules for user/group object classes.
-	if err := validateEntryPlacement(backendEntry); err != nil {
+	if err := b.checkEntry(backendEntry); err != nil {
 		return err
 	}
 
-	// Validate entry against schema if available
-	if b.schema != nil {
-		if err := b.validateEntry(backendEntry); err != nil {
-			return err
-		}
-	}
-
-	// Start a transaction
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Check if entry already exists
-	_, err = b.engine.Get(txn, normalizedDN)
-	if err == nil {
-		b.engine.Rollback(txn)
-		return ErrEntryExists
-	}
-
-	// Check if parent entry exists (unless this is a root entry)
-	parentDN, err := radix.GetParentDN(normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return ErrInvalidDN
-	}
-
-	if parentDN != "" {
-		_, err = b.engine.Get(txn, parentDN)
-		if err != nil {
-			b.engine.Rollback(txn)
-			return ErrNoParent
-		}
-	}
-
-	// Create storage entry with normalized DN
 	storageEntry := entry.Clone()
 	storageEntry.DN = normalizedDN
 
-	// Put the entry
-	if err := b.engine.Put(txn, storageEntry); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
-	}
-
-	return nil
+	return b.update(func(txn any) error {
+		if err := b.checkAbsent(txn, normalizedDN); err != nil {
+			return err
+		}
+		if err := b.checkParent(txn, normalizedDN); err != nil {
+			return err
+		}
+		return wrapStorageError(b.engine.Put(txn, storageEntry))
+	})
 }
 
 // GetEntry retrieves an entry by its DN.
@@ -107,18 +61,18 @@ func (b *ObaBackend) GetEntry(dn string) (*storage.Entry, error) {
 
 	normalizedDN := normalizeDN(dn)
 
-	txn, err := b.engine.Begin()
+	var entry *storage.Entry
+	err := b.view(func(txn any) error {
+		found, err := b.engine.Get(txn, normalizedDN)
+		if err == nil {
+			entry = found
+		}
+		return nil // A missing entry is no error here.
+	})
 	if err != nil {
-		return nil, wrapStorageError(err)
+		return nil, err
 	}
-	defer b.engine.Rollback(txn)
-
-	storageEntry, err := b.engine.Get(txn, normalizedDN)
-	if err != nil {
-		return nil, nil // Entry not found, return nil without error
-	}
-
-	return storageEntry, nil
+	return entry, nil
 }
 
 // hasStorageObjectClass checks if the storage entry has an objectClass attribute with at least one value.

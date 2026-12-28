@@ -45,144 +45,109 @@ func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
 		return ErrInvalidEntry
 	}
 
-	if req.DN == "" {
+	if req.DN == "" || req.NewRDN == "" {
 		return ErrInvalidDN
 	}
 
-	if req.NewRDN == "" {
-		return ErrInvalidDN
-	}
+	oldDN := normalizeDN(req.DN)
 
-	normalizedDN := normalizeDN(req.DN)
-	normalizedNewRDN := normalizeDN(req.NewRDN)
-
-	// Start a read transaction to validate
-	txn, err := b.engine.Begin()
+	var move *entryMove
+	err := b.view(func(txn any) error {
+		var err error
+		move, err = b.planMove(txn, oldDN, req)
+		return err
+	})
 	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Get the existing entry
-	storageEntry, err := b.engine.Get(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return ErrEntryNotFound
-	}
-
-	// Calculate the new DN
-	newDN, err := b.calculateNewDN(normalizedDN, normalizedNewRDN, req.NewSuperior)
-	if err != nil {
-		b.engine.Rollback(txn)
 		return err
 	}
-
-	// Check if new DN already exists (unless it's the same as the old DN)
-	if !strings.EqualFold(normalizedDN, newDN) {
-		_, err = b.engine.Get(txn, newDN)
-		if err == nil {
-			b.engine.Rollback(txn)
-			return ErrEntryExists
-		}
-	}
-
-	// If NewSuperior is specified, verify it exists
-	if req.NewSuperior != "" {
-		normalizedNewSuperior := normalizeDN(req.NewSuperior)
-		_, err = b.engine.Get(txn, normalizedNewSuperior)
-		if err != nil {
-			b.engine.Rollback(txn)
-			return ErrNewSuperiorNotFound
-		}
-	}
-
-	// Check if entry has children (for subtree move) - not supported in cluster mode yet
-	hasChildren, err := b.hasChildren(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Convert to backend entry for modification
-	entry := convertFromStorageEntry(storageEntry)
-
-	// Handle old RDN attribute deletion if requested
-	if req.DeleteOldRDN {
-		oldRDN, err := radix.GetRDN(normalizedDN)
-		if err == nil {
-			b.removeRDNAttribute(entry, oldRDN)
-		}
-	}
-
-	// Add new RDN attribute values
-	b.addRDNAttribute(entry, normalizedNewRDN)
-
-	// Update the entry's DN
-	entry.DN = newDN
-
-	// Enforce OU placement rules for user/group object classes.
-	if err := validateEntryPlacement(entry); err != nil {
-		return err
-	}
-
-	// Convert back to storage entry
-	modifiedStorageEntry := convertToStorageEntry(entry)
-
-	// Close read transaction before cluster write
-	b.engine.Rollback(txn)
 
 	// If cluster writer is set, route through Raft consensus (atomic operation)
 	if b.clusterWriter != nil {
 		// Note: subtree moves not supported in cluster mode yet
-		if hasChildren {
+		if move.hasChildren {
 			return errors.New("subtree moves not supported in cluster mode")
 		}
-		if err := b.clusterWriter.ModifyDN(normalizedDN, modifiedStorageEntry); err != nil {
-			return wrapStorageError(err)
+		return wrapStorageError(b.clusterWriter.ModifyDN(oldDN, move.entry))
+	}
+
+	return b.update(func(txn any) error { return b.applyMove(txn, move) })
+}
+
+// entryMove is a checked ModifyDN request.
+type entryMove struct {
+	oldDN       string
+	entry       *storage.Entry // the entry under its new DN
+	hasChildren bool
+}
+
+// planMove checks the request against the directory and builds the renamed entry.
+func (b *ObaBackend) planMove(txn any, oldDN string, req *ModifyDNRequest) (*entryMove, error) {
+	storageEntry, err := b.engine.Get(txn, oldDN)
+	if err != nil {
+		return nil, ErrEntryNotFound
+	}
+
+	newRDN := normalizeDN(req.NewRDN)
+	newDN, err := b.calculateNewDN(oldDN, newRDN, req.NewSuperior)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.checkMoveTarget(txn, oldDN, newDN); err != nil {
+		return nil, err
+	}
+
+	if req.NewSuperior != "" {
+		if _, err := b.engine.Get(txn, normalizeDN(req.NewSuperior)); err != nil {
+			return nil, ErrNewSuperiorNotFound
 		}
+	}
+
+	hasChildren, err := b.hasChildren(txn, oldDN)
+	if err != nil {
+		return nil, wrapStorageError(err)
+	}
+
+	entry := convertFromStorageEntry(storageEntry)
+	if req.DeleteOldRDN {
+		if oldRDN, err := radix.GetRDN(oldDN); err == nil {
+			b.removeRDNAttribute(entry, oldRDN)
+		}
+	}
+	b.addRDNAttribute(entry, newRDN)
+	entry.DN = newDN
+
+	// Enforce OU placement rules for user/group object classes.
+	if err := validateEntryPlacement(entry); err != nil {
+		return nil, err
+	}
+
+	return &entryMove{oldDN: oldDN, entry: convertToStorageEntry(entry), hasChildren: hasChildren}, nil
+}
+
+// checkMoveTarget returns ErrEntryExists when another entry holds newDN.
+func (b *ObaBackend) checkMoveTarget(txn any, oldDN, newDN string) error {
+	if strings.EqualFold(oldDN, newDN) {
 		return nil
 	}
+	return b.checkAbsent(txn, newDN)
+}
 
-	// Standalone mode: direct write with transaction
-	txn, err = b.engine.Begin()
-	if err != nil {
+// applyMove replaces the entry and, for a subtree, the DNs of its descendants.
+func (b *ObaBackend) applyMove(txn any, move *entryMove) error {
+	// Check again within the write transaction to prevent a TOCTOU race
+	if err := b.checkMoveTarget(txn, move.oldDN, move.entry.DN); err != nil {
+		return err
+	}
+	if err := b.engine.Delete(txn, move.oldDN); err != nil {
 		return wrapStorageError(err)
 	}
-
-	// Re-check newDN existence within write transaction to prevent TOCTOU race
-	if !strings.EqualFold(normalizedDN, newDN) {
-		_, err = b.engine.Get(txn, newDN)
-		if err == nil {
-			b.engine.Rollback(txn)
-			return ErrEntryExists
-		}
-	}
-
-	// Delete the old entry
-	if err := b.engine.Delete(txn, normalizedDN); err != nil {
-		b.engine.Rollback(txn)
+	if err := b.engine.Put(txn, move.entry); err != nil {
 		return wrapStorageError(err)
 	}
-
-	// Put with new DN
-	if err := b.engine.Put(txn, modifiedStorageEntry); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
+	if !move.hasChildren {
+		return nil
 	}
-
-	// If entry has children, update their DNs as well
-	if hasChildren {
-		if err := b.updateChildrenDNs(txn, normalizedDN, newDN); err != nil {
-			b.engine.Rollback(txn)
-			return err
-		}
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
-	}
-
-	return nil
+	return b.updateChildrenDNs(txn, move.oldDN, move.entry.DN)
 }
 
 // calculateNewDN calculates the new DN based on the new RDN and optional new superior.

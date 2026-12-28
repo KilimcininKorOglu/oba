@@ -16,7 +16,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -312,45 +311,27 @@ func (b *ObaBackend) isAccountDisabled(entry *Entry) bool {
 func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entry, error) {
 	normalizedBaseDN := normalizeDN(baseDN)
 
-	// Start a read transaction
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return nil, wrapStorageError(err)
-	}
-	defer b.engine.Rollback(txn)
-
-	// Convert scope to storage.Scope
-	storageScope := storage.Scope(scope)
-
-	// Create filter evaluator
-	evaluator := filter.NewEvaluator(b.schema)
-
-	var iter storage.Iterator
-	if f != nil {
-		// Create a filter matcher wrapper
-		matcher := &filterMatcherWrapper{filter: f, evaluator: evaluator}
-		iter = b.engine.SearchByFilter(txn, normalizedBaseDN, matcher)
-	} else {
-		iter = b.engine.SearchByDN(txn, normalizedBaseDN, storageScope)
-	}
-	defer iter.Close()
-
 	var results []*Entry
-	for iter.Next() {
-		storageEntry := iter.Entry()
-		if storageEntry == nil {
-			continue
+	err := b.view(func(txn any) error {
+		var iter storage.Iterator
+		if f != nil {
+			matcher := &filterMatcherWrapper{filter: f, evaluator: filter.NewEvaluator(b.schema)}
+			iter = b.engine.SearchByFilter(txn, normalizedBaseDN, matcher)
+		} else {
+			iter = b.engine.SearchByDN(txn, normalizedBaseDN, storage.Scope(scope))
 		}
+		defer iter.Close()
 
-		// Convert storage entry to backend entry
-		entry := convertFromStorageEntry(storageEntry)
-		results = append(results, entry)
+		for iter.Next() {
+			if storageEntry := iter.Entry(); storageEntry != nil {
+				results = append(results, convertFromStorageEntry(storageEntry))
+			}
+		}
+		return wrapStorageError(iter.Error())
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if err := iter.Error(); err != nil {
-		return nil, wrapStorageError(err)
-	}
-
 	return results, nil
 }
 
@@ -373,95 +354,46 @@ func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
 	// Set operational attributes for add operation
 	SetOperationalAttrs(entry, OpAdd, bindDN)
 
-	// Enforce OU placement rules for user/group object classes.
-	if err := validateEntryPlacement(entry); err != nil {
+	if err := b.checkEntry(entry); err != nil {
 		return err
 	}
 
-	// Validate entry against schema if available
-	if b.schema != nil {
-		if err := b.validateEntry(entry); err != nil {
-			return err
-		}
-	}
-
-	// Convert to storage entry
 	storageEntry := convertToStorageEntry(entry)
-
-	// If cluster writer is set, route through Raft consensus
-	if b.clusterWriter != nil {
-		var txn interface{}
-		var err error
-		requiresParent := dnUnderOU(normalizedDN, "users") || dnUnderOU(normalizedDN, "groups")
-		if requiresParent {
-			// In cluster mode, reject orphan writes under managed OUs early.
-			txn, err = b.engine.Begin()
-			if err != nil {
-				return wrapStorageError(err)
-			}
-			parentDN, err := radix.GetParentDN(normalizedDN)
-			if err != nil {
-				b.engine.Rollback(txn)
-				return ErrInvalidDN
-			}
-			if parentDN != "" {
-				if _, err := b.engine.Get(txn, parentDN); err != nil {
-					b.engine.Rollback(txn)
-					return ErrNoParent
-				}
-			}
-			b.engine.Rollback(txn)
-		}
-
-		// Check if entry already exists (read is local)
-		txn, err = b.engine.Begin()
-		if err != nil {
-			return wrapStorageError(err)
-		}
-		_, err = b.engine.Get(txn, normalizedDN)
-		b.engine.Rollback(txn)
-		if err == nil {
-			return ErrEntryExists
-		}
-
-		// Route write through cluster
-		if err := b.clusterWriter.Put(storageEntry); err != nil {
-			return wrapStorageError(err)
-		}
-
-		// Emit change event after successful commit
-		b.emitChange(stream.OpInsert, normalizedDN, storageEntry)
-		return nil
-	}
-
-	// Standalone mode: direct write
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Check if entry already exists
-	_, err = b.engine.Get(txn, normalizedDN)
-	if err == nil {
-		b.engine.Rollback(txn)
-		return ErrEntryExists
-	}
-
-	// Put the entry
-	if err := b.engine.Put(txn, storageEntry); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
+	if err := b.insert(storageEntry); err != nil {
+		return err
 	}
 
 	// Emit change event after successful commit
 	b.emitChange(stream.OpInsert, normalizedDN, storageEntry)
 
 	return nil
+}
+
+// insert stores a new entry. It returns ErrEntryExists when the DN is taken.
+func (b *ObaBackend) insert(entry *storage.Entry) error {
+	if b.clusterWriter == nil {
+		return b.update(func(txn any) error {
+			if err := b.checkAbsent(txn, entry.DN); err != nil {
+				return err
+			}
+			return wrapStorageError(b.engine.Put(txn, entry))
+		})
+	}
+
+	// The checks read local data; the write itself goes through Raft.
+	err := b.view(func(txn any) error {
+		// Reject orphan writes under managed OUs early.
+		if dnUnderOU(entry.DN, "users") || dnUnderOU(entry.DN, "groups") {
+			if err := b.checkParent(txn, entry.DN); err != nil {
+				return err
+			}
+		}
+		return b.checkAbsent(txn, entry.DN)
+	})
+	if err != nil {
+		return err
+	}
+	return b.put(entry)
 }
 
 // Delete removes an entry from the directory.
@@ -472,51 +404,18 @@ func (b *ObaBackend) Delete(dn string) error {
 
 	normalizedDN := normalizeDN(dn)
 
-	// Check if entry exists and has children (read is local)
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return wrapStorageError(err)
-	}
-	_, err = b.engine.Get(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return ErrEntryNotFound
-	}
-	hasChildren, err := b.engine.HasChildren(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-	if hasChildren {
-		b.engine.Rollback(txn)
-		return ErrNotAllowedOnNonLeaf
-	}
-	b.engine.Rollback(txn)
-
-	// If cluster writer is set, route through Raft consensus
+	var err error
 	if b.clusterWriter != nil {
-		if err := b.clusterWriter.Delete(normalizedDN); err != nil {
-			return wrapStorageError(err)
+		// The check reads local data; the delete itself goes through Raft.
+		err = b.view(func(txn any) error { return b.checkDeletable(txn, normalizedDN) })
+		if err == nil {
+			err = wrapStorageError(b.clusterWriter.Delete(normalizedDN))
 		}
-		b.emitChange(stream.OpDelete, normalizedDN, nil)
-		return nil
+	} else {
+		err = b.deleteLocal(normalizedDN)
 	}
-
-	// Standalone mode: direct delete
-	txn, err = b.engine.Begin()
 	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Delete the entry
-	if err := b.engine.Delete(txn, normalizedDN); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
+		return err
 	}
 
 	// Emit change event after successful commit
@@ -533,15 +432,13 @@ func (b *ObaBackend) HasChildren(dn string) (bool, error) {
 
 	normalizedDN := normalizeDN(dn)
 
-	// Start a read transaction
-	txn, err := b.engine.Begin()
-	if err != nil {
-		return false, wrapStorageError(err)
-	}
-	defer b.engine.Rollback(txn)
-
-	// Check if entry has children
-	return b.engine.HasChildren(txn, normalizedDN)
+	var hasChildren bool
+	err := b.view(func(txn any) error {
+		var err error
+		hasChildren, err = b.engine.HasChildren(txn, normalizedDN)
+		return err
+	})
+	return hasChildren, err
 }
 
 // Modify modifies an existing entry.
@@ -563,96 +460,24 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 
 	normalizedDN := normalizeDN(dn)
 
-	// Start a read transaction to get existing entry
-	txn, err := b.engine.Begin()
+	entry, err := b.getEntry(normalizedDN)
 	if err != nil {
-		return wrapStorageError(err)
+		return err
 	}
-
-	// Get the existing entry
-	storageEntry, err := b.engine.Get(txn, normalizedDN)
-	if err != nil {
-		b.engine.Rollback(txn)
-		return ErrEntryNotFound
-	}
-	b.engine.Rollback(txn)
-
-	// Convert to backend entry for modification
-	entry := convertFromStorageEntry(storageEntry)
-
-	// Apply modifications
 	for _, mod := range changes {
-		attrName := strings.ToLower(mod.Attribute)
-
-		switch mod.Type {
-		case ModAdd:
-			for _, value := range mod.Values {
-				entry.AddAttributeValue(attrName, value)
-			}
-
-		case ModDelete:
-			if len(mod.Values) == 0 {
-				// Delete entire attribute
-				entry.DeleteAttribute(attrName)
-			} else {
-				// Delete specific values
-				for _, value := range mod.Values {
-					entry.DeleteAttributeValue(attrName, value)
-				}
-			}
-
-		case ModReplace:
-			if len(mod.Values) == 0 {
-				// Replace with empty = delete
-				entry.DeleteAttribute(attrName)
-			} else {
-				entry.SetAttribute(attrName, mod.Values...)
-			}
-		}
+		applyModification(entry, mod)
 	}
 
 	// Set operational attributes for modify operation
 	SetOperationalAttrs(entry, OpModify, bindDN)
 
-	// Enforce OU placement rules for user/group object classes.
-	if err := validateEntryPlacement(entry); err != nil {
+	if err := b.checkEntry(entry); err != nil {
 		return err
 	}
 
-	// Validate modified entry against schema if available
-	if b.schema != nil {
-		if err := b.validateEntry(entry); err != nil {
-			return err
-		}
-	}
-
-	// Convert back to storage entry
 	modifiedStorageEntry := convertToStorageEntry(entry)
-
-	// If cluster writer is set, route through Raft consensus
-	if b.clusterWriter != nil {
-		if err := b.clusterWriter.Put(modifiedStorageEntry); err != nil {
-			return wrapStorageError(err)
-		}
-		b.emitChange(stream.OpUpdate, normalizedDN, modifiedStorageEntry)
-		return nil
-	}
-
-	// Standalone mode: direct write
-	txn, err = b.engine.Begin()
-	if err != nil {
-		return wrapStorageError(err)
-	}
-
-	// Put the modified entry
-	if err := b.engine.Put(txn, modifiedStorageEntry); err != nil {
-		b.engine.Rollback(txn)
-		return wrapStorageError(err)
-	}
-
-	// Commit the transaction
-	if err := b.engine.Commit(txn); err != nil {
-		return wrapStorageError(err)
+	if err := b.put(modifiedStorageEntry); err != nil {
+		return err
 	}
 
 	// Emit change event after successful commit
@@ -663,18 +488,19 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 
 // getEntry retrieves an entry by DN.
 func (b *ObaBackend) getEntry(dn string) (*Entry, error) {
-	txn, err := b.engine.Begin()
+	var entry *Entry
+	err := b.view(func(txn any) error {
+		storageEntry, err := b.engine.Get(txn, dn)
+		if err != nil {
+			return ErrEntryNotFound
+		}
+		entry = convertFromStorageEntry(storageEntry)
+		return nil
+	})
 	if err != nil {
-		return nil, wrapStorageError(err)
+		return nil, err
 	}
-	defer b.engine.Rollback(txn)
-
-	storageEntry, err := b.engine.Get(txn, dn)
-	if err != nil {
-		return nil, ErrEntryNotFound
-	}
-
-	return convertFromStorageEntry(storageEntry), nil
+	return entry, nil
 }
 
 // validateEntry validates an entry against the schema.
@@ -716,65 +542,6 @@ func convertToStorageEntry(entry *Entry) *storage.Entry {
 	return storageEntry
 }
 
-// Standard LDAP attribute names (RFC 4519 and common extensions)
-var standardAttrNames = map[string]string{
-	"cn":                       "cn",
-	"sn":                       "sn",
-	"givenname":                "givenName",
-	"uid":                      "uid",
-	"mail":                     "mail",
-	"userpassword":             "userPassword",
-	"objectclass":              "objectClass",
-	"ou":                       "ou",
-	"dc":                       "dc",
-	"o":                        "o",
-	"c":                        "c",
-	"l":                        "l",
-	"st":                       "st",
-	"street":                   "street",
-	"postalcode":               "postalCode",
-	"postaladdress":            "postalAddress",
-	"telephonenumber":          "telephoneNumber",
-	"facsimiletelephonenumber": "facsimileTelephoneNumber",
-	"description":              "description",
-	"title":                    "title",
-	"member":                   "member",
-	"uniquemember":             "uniqueMember",
-	"memberof":                 "memberOf",
-	"memberuid":                "memberUid",
-	"gidnumber":                "gidNumber",
-	"uidnumber":                "uidNumber",
-	"homedirectory":            "homeDirectory",
-	"loginshell":               "loginShell",
-	"gecos":                    "gecos",
-	"displayname":              "displayName",
-	"departmentnumber":         "departmentNumber",
-	"employeenumber":           "employeeNumber",
-	"employeetype":             "employeeType",
-	"jpegphoto":                "jpegPhoto",
-	"labeleduri":               "labeledURI",
-	"seealso":                  "seeAlso",
-	"usercertificate":          "userCertificate",
-	"createtimestamp":          "createTimestamp",
-	"modifytimestamp":          "modifyTimestamp",
-	"creatorsname":             "creatorsName",
-	"modifiersname":            "modifiersName",
-	"entryuuid":                "entryUUID",
-	"entrydn":                  "entryDN",
-	"obadisabled":              "obaDisabled",
-	"obalocktime":              "obaLockTime",
-	"obafailedattempts":        "obaFailedAttempts",
-}
-
-// normalizeAttrName returns the standard LDAP attribute name
-func normalizeAttrName(name string) string {
-	lower := strings.ToLower(name)
-	if standard, ok := standardAttrNames[lower]; ok {
-		return standard
-	}
-	return name
-}
-
 // convertFromStorageEntry converts a storage Entry to a backend Entry.
 func convertFromStorageEntry(storageEntry *storage.Entry) *Entry {
 	entry := NewEntry(storageEntry.DN)
@@ -789,21 +556,6 @@ func convertFromStorageEntry(storageEntry *storage.Entry) *Entry {
 	}
 
 	return entry
-}
-
-// convertToFilterEntry converts a backend Entry to a filter Entry.
-func convertToFilterEntry(entry *Entry) *filter.Entry {
-	filterEntry := filter.NewEntry(entry.DN)
-
-	for name, values := range entry.Attributes {
-		byteValues := make([][]byte, len(values))
-		for i, v := range values {
-			byteValues[i] = []byte(v)
-		}
-		filterEntry.SetAttribute(name, byteValues...)
-	}
-
-	return filterEntry
 }
 
 // filterMatcherWrapper wraps a filter.Filter to implement storage.FilterMatcher.
@@ -888,38 +640,7 @@ func (b *ObaBackend) SearchByDN(baseDN string, scope storage.Scope) storage.Iter
 	if err != nil {
 		return &errorIterator{err: wrapStorageError(err)}
 	}
-	// Note: Transaction will be rolled back when iterator is closed
-	return &backendIterator{
-		engine: b.engine,
-		txn:    txn,
-		iter:   b.engine.SearchByDN(txn, baseDN, scope),
-	}
-}
-
-// backendIterator wraps a storage iterator with transaction management.
-type backendIterator struct {
-	engine storage.StorageEngine
-	txn    interface{}
-	iter   storage.Iterator
-}
-
-func (it *backendIterator) Next() bool {
-	return it.iter.Next()
-}
-
-func (it *backendIterator) Entry() *storage.Entry {
-	return it.iter.Entry()
-}
-
-func (it *backendIterator) Error() error {
-	return it.iter.Error()
-}
-
-func (it *backendIterator) Close() {
-	it.iter.Close()
-	if it.engine != nil && it.txn != nil {
-		it.engine.Rollback(it.txn)
-	}
+	return storage.NewTxIterator(b.engine, txn, b.engine.SearchByDN(txn, baseDN, scope))
 }
 
 // errorIterator returns an error on first access.
