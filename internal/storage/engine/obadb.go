@@ -54,6 +54,7 @@ type ObaDB struct {
 	radixTree       *radix.RadixTree
 	indexManager    *index.IndexManager
 	gc              *mvcc.GarbageCollector
+	uids            uidNames
 
 	// Additional components
 	bufferPool        *storage.BufferPool
@@ -434,11 +435,6 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 	dn := normalizeDN(entry.DN)
 	entry.DN = dn
 
-	// Check uid uniqueness
-	if err := db.checkUIDUnique(txn, dn, entry.Attributes); err != nil {
-		return err
-	}
-
 	data, err := db.encodeEntry(entry)
 	if err != nil {
 		return err
@@ -450,8 +446,7 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 		return err
 	}
 
-	// Create version in version store and get the storage location
-	pageID, _, err := db.versionStore.CreateVersionWithLocation(txn, dn, data)
+	pageID, err := db.createVersion(txn, entry, data)
 	if err != nil {
 		return err
 	}
@@ -690,6 +685,7 @@ func (db *ObaDB) ClearAll() error {
 	db.dirty = false
 
 	db.versionStore.Clear()
+	db.uids.dns = nil
 	return errors.Join(db.radixTree.Clear(), db.indexManager.ClearAll())
 }
 
@@ -824,68 +820,6 @@ func (db *ObaDB) indexEntry(state mvcc.EntryState) (*index.Entry, error) {
 		return nil, err
 	}
 	return &index.Entry{DN: state.DN, Attributes: entry.Attributes, PageID: state.PageID}, nil
-}
-
-// checkUIDUnique checks if the uid attribute value is unique across all entries.
-// Returns ErrUIDNotUnique if another entry with the same uid exists.
-func (db *ObaDB) checkUIDUnique(txn *tx.Transaction, dn string, attrs map[string][][]byte) error {
-	uidValue := extractCanonicalUID(attrs)
-	if uidValue == "" {
-		return nil // No uid attribute, nothing to check
-	}
-	if !isUsersSubtreeDN(dn) {
-		return nil // UID uniqueness is enforced for user entries under ou=users
-	}
-
-	// Full scan over subtree to include all users.
-	iter := db.SearchByDN(txn, "", storage.ScopeSubtree)
-	defer iter.Close()
-
-	for iter.Next() {
-		existing := iter.Entry()
-		if existing == nil || existing.DN == "" || existing.DN == dn {
-			continue
-		}
-		if !isUsersSubtreeDN(existing.DN) {
-			continue
-		}
-		if extractCanonicalUID(existing.Attributes) == uidValue {
-			return ErrUIDNotUnique
-		}
-	}
-
-	if err := iter.Error(); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func extractCanonicalUID(attrs map[string][][]byte) string {
-	for name, values := range attrs {
-		if strings.ToLower(name) != "uid" {
-			continue
-		}
-		for _, raw := range values {
-			if len(raw) == 0 {
-				continue
-			}
-			uid := strings.ToLower(strings.TrimSpace(string(raw)))
-			if uid != "" {
-				return uid
-			}
-		}
-	}
-	return ""
-}
-
-func isUsersSubtreeDN(dn string) bool {
-	normalized := normalizeDN(dn)
-	if normalized == "" {
-		return false
-	}
-	// Prefix with comma so both "uid=x,ou=users,..." and "ou=users,..." match.
-	return strings.Contains(","+normalized, ",ou=users,")
 }
 
 // normalizeDN normalizes a DN for consistent storage and lookup.

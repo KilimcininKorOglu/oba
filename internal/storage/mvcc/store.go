@@ -297,6 +297,23 @@ func (vs *VersionStore) committedEntry(dn string) (EntryState, bool) {
 	return EntryState{}, false
 }
 
+// LiveStates returns the states that an entry has or can still get when the open
+// transactions end: the last committed one and the newest uncommitted one. own
+// is true when that uncommitted state, always the first one, is from txn.
+func (vs *VersionStore) LiveStates(txn *tx.Transaction, dn string) (states []EntryState, own bool) {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+
+	if newest := vs.versions[dn]; newest != nil && !newest.IsCommitted() {
+		states = append(states, newEntryState(dn, newest))
+		own = newest.GetTxID() == txn.ID
+	}
+	if committed, exists := vs.committedEntry(dn); exists {
+		states = append(states, committed)
+	}
+	return states, own
+}
+
 // CommittedEntries returns the last committed state of all entries.
 func (vs *VersionStore) CommittedEntries() []EntryState {
 	vs.mu.RLock()
