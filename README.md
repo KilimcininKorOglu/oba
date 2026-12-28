@@ -54,7 +54,8 @@ Default credentials: `cn=admin,dc=example,dc=com` / `admin`
 git clone https://github.com/KilimcininKorOglu/oba.git
 cd oba
 make build
-./bin/oba serve --config config.yaml
+cp config.example.yaml config.yaml
+./bin/oba_$(go env GOOS)_$(go env GOARCH) serve --config config.yaml
 ```
 
 ## CLI Commands
