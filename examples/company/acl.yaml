@@ -1,0 +1,79 @@
+# Access rules of the example company. The first rule that matches decides.
+# Nobody can read userPassword, so no rule has to hide it.
+version: 1
+defaultPolicy: deny
+rules:
+  # Information technology manages the accounts of people.
+  - target: "ou=users,dc=example,dc=com"
+    subject: "uid=*,ou=information-technology,ou=users,dc=example,dc=com"
+    rights: [write]
+    attributes: [userPassword, obaDisabled, pwdAccountLockedTime]
+
+  # Human resources keeps the data of people.
+  - target: "ou=users,dc=example,dc=com"
+    subject: "uid=*,ou=human-resources,ou=users,dc=example,dc=com"
+    rights: [write]
+    attributes: [title, ou, departmentNumber, manager, employeeType, l, roomNumber, telephoneNumber, mobile]
+  - target: "ou=users,dc=example,dc=com"
+    subject: "uid=*,ou=human-resources,ou=users,dc=example,dc=com"
+    rights: [read, search]
+
+  # Every person sees the own entry and changes a part of it.
+  - target: "ou=users,dc=example,dc=com"
+    subject: "self"
+    rights: [read, search]
+  - target: "ou=users,dc=example,dc=com"
+    subject: "self"
+    rights: [write]
+    attributes: [userPassword, mobile]
+
+  # The backup reads everything.
+  - target: "dc=example,dc=com"
+    subject: "cn=backup,ou=services,dc=example,dc=com"
+    rights: [read, search]
+
+  # Monitoring reads one entry.
+  - target: "dc=example,dc=com"
+    subject: "cn=monitoring,ou=services,dc=example,dc=com"
+    scope: base
+    rights: [read, search]
+
+  # The mail relay finds people by address.
+  - target: "ou=users,dc=example,dc=com"
+    subject: "cn=mail-relay,ou=services,dc=example,dc=com"
+    rights: [read, search]
+    attributes: [objectClass, uid, cn, mail]
+
+  # Applications with a login read people and groups.
+  - target: "ou=users,dc=example,dc=com"
+    subject: "cn=gitlab,ou=services,dc=example,dc=com"
+    rights: [read, search]
+    attributes: [objectClass, uid, cn, mail, obaDisabled]
+  - target: "ou=groups,dc=example,dc=com"
+    subject: "cn=gitlab,ou=services,dc=example,dc=com"
+    rights: [read, search]
+  - target: "ou=users,dc=example,dc=com"
+    subject: "cn=vpn-gateway,ou=services,dc=example,dc=com"
+    rights: [read, search]
+    attributes: [objectClass, uid, cn, mail, obaDisabled]
+  - target: "ou=groups,dc=example,dc=com"
+    subject: "cn=vpn-gateway,ou=services,dc=example,dc=com"
+    rights: [read, search]
+
+  # The rules below are for people only.
+  - target: "*"
+    subject: "cn=*,ou=services,dc=example,dc=com"
+    rights: [all]
+    deny: true
+  - target: "ou=users,dc=example,dc=com"
+    subject: "authenticated"
+    rights: [read, search]
+    attributes: [employeeNumber, mobile, homeDirectory, loginShell]
+    deny: true
+  - target: "ou=services,dc=example,dc=com"
+    subject: "authenticated"
+    rights: [read, search]
+    deny: true
+  - target: "dc=example,dc=com"
+    subject: "authenticated"
+    rights: [read, search]

@@ -1,0 +1,1485 @@
+# Example company: Örnek Teknoloji A.Ş. All people, numbers and addresses are
+# invented. The passwords are plain text on purpose, because this is test data.
+# The server creates dc=example,dc=com, ou=users and ou=groups itself.
+# Load it with scripts/company.sh load.
+
+# Service accounts of applications
+dn: ou=services,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: services
+description: Service accounts of applications
+
+# Servers, network and printers
+dn: ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: devices
+description: Servers, network and printers
+
+# Offices
+dn: ou=locations,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: locations
+description: Offices
+
+# Head office: İstanbul
+dn: l=istanbul,ou=locations,dc=example,dc=com
+objectClass: top
+objectClass: locality
+l: istanbul
+l:: xLBzdGFuYnVs
+description: Head office
+street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIENhZGRlc2kgTm86IDE=
+postalCode: 34000
+telephoneNumber: +90 212 555 01 00
+
+# Engineering office: Ankara
+dn: l=ankara,ou=locations,dc=example,dc=com
+objectClass: top
+objectClass: locality
+l: ankara
+l: Ankara
+description: Engineering office
+street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIFNva2FrIE5vOiAy
+postalCode: 06000
+telephoneNumber: +90 312 555 01 00
+
+# Support office: İzmir
+dn: l=izmir,ou=locations,dc=example,dc=com
+objectClass: top
+objectClass: locality
+l: izmir
+l:: xLB6bWly
+description: Support office
+street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIEJ1bHZhcsSxIE5vOiAz
+postalCode: 35000
+telephoneNumber: +90 232 555 01 00
+
+# Yönetim
+dn: ou=management,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: management
+description:: WcO2bmV0aW0=
+
+# Yazılım Geliştirme
+dn: ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: engineering
+description:: WWF6xLFsxLFtIEdlbGnFn3Rpcm1l
+
+# Bilgi Teknolojileri
+dn: ou=information-technology,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: information-technology
+description: Bilgi Teknolojileri
+
+# İnsan Kaynakları
+dn: ou=human-resources,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: human-resources
+description:: xLBuc2FuIEtheW5ha2xhcsSx
+
+# Finans ve Muhasebe
+dn: ou=finance,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: finance
+description: Finans ve Muhasebe
+
+# Satış
+dn: ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: sales
+description:: U2F0xLHFnw==
+
+# Pazarlama
+dn: ou=marketing,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: marketing
+description: Pazarlama
+
+# Müşteri Destek
+dn: ou=support,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: support
+description:: TcO8xZ90ZXJpIERlc3Rlaw==
+
+# Operasyon ve Lojistik
+dn: ou=operations,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: operations
+description: Operasyon ve Lojistik
+
+# Elif Aydın, Genel Müdür
+dn: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: elif.aydin
+cn:: RWxpZiBBeWTEsW4=
+givenName: Elif
+sn:: QXlkxLFu
+displayName:: RWxpZiBBeWTEsW4=
+mail: elif.aydin@example.com
+title:: R2VuZWwgTcO8ZMO8cg==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: management
+departmentNumber: 2001
+employeeNumber: E1001
+employeeType: employee
+telephoneNumber: +90 212 555 01 01
+mobile: +90 555 000 00 01
+roomNumber: I-101
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10001
+gidNumber: 2001
+homeDirectory: /home/elif.aydin
+loginShell: /bin/bash
+userPassword: Safir-Kaktus-9479!
+
+# Murat Kaya, Teknoloji Direktörü
+dn: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: murat.kaya
+cn: Murat Kaya
+givenName: Murat
+sn: Kaya
+displayName: Murat Kaya
+mail: murat.kaya@example.com
+title:: VGVrbm9sb2ppIERpcmVrdMO2csO8
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: management
+departmentNumber: 2001
+employeeNumber: E1002
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 02
+mobile: +90 555 000 00 02
+roomNumber: I-102
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10002
+gidNumber: 2001
+homeDirectory: /home/murat.kaya
+loginShell: /bin/bash
+userPassword: Obsidyen-Kestane-9012!
+
+# Zeynep Demir, Mali İşler Direktörü
+dn: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: zeynep.demir
+cn: Zeynep Demir
+givenName: Zeynep
+sn: Demir
+displayName: Zeynep Demir
+mail: zeynep.demir@example.com
+title:: TWFsaSDEsMWfbGVyIERpcmVrdMO2csO8
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: management
+departmentNumber: 2001
+employeeNumber: E1003
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 03
+mobile: +90 555 000 00 03
+roomNumber: I-103
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10003
+gidNumber: 2001
+homeDirectory: /home/zeynep.demir
+loginShell: /bin/bash
+userPassword: Kervan-Lavanta-7811!
+
+# Can Yıldız, Yazılım Geliştirme Müdürü
+dn: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: can.yildiz
+cn:: Q2FuIFnEsWxkxLF6
+givenName: Can
+sn:: WcSxbGTEsXo=
+displayName:: Q2FuIFnEsWxkxLF6
+mail: can.yildiz@example.com
+title:: WWF6xLFsxLFtIEdlbGnFn3Rpcm1lIE3DvGTDvHLDvA==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1004
+employeeType: employee
+manager: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 04
+mobile: +90 555 000 00 04
+roomNumber: A-104
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10004
+gidNumber: 2002
+homeDirectory: /home/can.yildiz
+loginShell: /bin/bash
+userPassword: Ceviz-Fener-3373!
+
+# Ayşe Çelik, Kıdemli Backend Geliştirici
+dn: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: ayse.celik
+cn:: QXnFn2Ugw4dlbGlr
+givenName:: QXnFn2U=
+sn:: w4dlbGlr
+displayName:: QXnFn2Ugw4dlbGlr
+mail: ayse.celik@example.com
+title:: S8SxZGVtbGkgQmFja2VuZCBHZWxpxZ90aXJpY2k=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1005
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 05
+mobile: +90 555 000 00 05
+roomNumber: A-105
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10005
+gidNumber: 2002
+homeDirectory: /home/ayse.celik
+loginShell: /bin/bash
+userPassword: Pusula-Tufan-4672!
+
+# Emre Şahin, Backend Geliştirici
+dn: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: emre.sahin
+cn:: RW1yZSDFnmFoaW4=
+givenName: Emre
+sn:: xZ5haGlu
+displayName:: RW1yZSDFnmFoaW4=
+mail: emre.sahin@example.com
+title:: QmFja2VuZCBHZWxpxZ90aXJpY2k=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1006
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 06
+mobile: +90 555 000 00 06
+roomNumber: A-106
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10006
+gidNumber: 2002
+homeDirectory: /home/emre.sahin
+loginShell: /bin/bash
+userPassword: Volkan-Safir-4549!
+
+# Deniz Arslan, Frontend Geliştirici
+dn: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: deniz.arslan
+cn: Deniz Arslan
+givenName: Deniz
+sn: Arslan
+displayName: Deniz Arslan
+mail: deniz.arslan@example.com
+title:: RnJvbnRlbmQgR2VsacWfdGlyaWNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1007
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 07
+mobile: +90 555 000 00 07
+roomNumber: I-107
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10007
+gidNumber: 2002
+homeDirectory: /home/deniz.arslan
+loginShell: /bin/bash
+userPassword: Liman-Yakut-1510!
+
+# Burak Koç, Mobil Geliştirici
+dn: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: burak.koc
+cn:: QnVyYWsgS2/Dpw==
+givenName: Burak
+sn:: S2/Dpw==
+displayName:: QnVyYWsgS2/Dpw==
+mail: burak.koc@example.com
+title:: TW9iaWwgR2VsacWfdGlyaWNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1008
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 08
+mobile: +90 555 000 00 08
+roomNumber: A-108
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10008
+gidNumber: 2002
+homeDirectory: /home/burak.koc
+loginShell: /bin/bash
+userPassword: Yelken-Rota-7074!
+
+# Selin Öztürk, Test Mühendisi
+dn: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: selin.ozturk
+cn:: U2VsaW4gw5Z6dMO8cms=
+givenName: Selin
+sn:: w5Z6dMO8cms=
+displayName:: U2VsaW4gw5Z6dMO8cms=
+mail: selin.ozturk@example.com
+title:: VGVzdCBNw7xoZW5kaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1009
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 09
+mobile: +90 555 000 00 09
+roomNumber: A-109
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10009
+gidNumber: 2002
+homeDirectory: /home/selin.ozturk
+loginShell: /bin/bash
+userPassword: Pusula-Marti-3101!
+
+# Kaan Aksoy, DevOps Mühendisi
+dn: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: kaan.aksoy
+cn: Kaan Aksoy
+givenName: Kaan
+sn: Aksoy
+displayName: Kaan Aksoy
+mail: kaan.aksoy@example.com
+title:: RGV2T3BzIE3DvGhlbmRpc2k=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1010
+employeeType: employee
+manager: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 10
+mobile: +90 555 000 00 10
+roomNumber: I-110
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10010
+gidNumber: 2002
+homeDirectory: /home/kaan.aksoy
+loginShell: /bin/bash
+userPassword: Poyraz-Fener-4512!
+
+# Ece Polat, Yazılım Stajyeri
+dn: uid=ece.polat,ou=engineering,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: ece.polat
+cn: Ece Polat
+givenName: Ece
+sn: Polat
+displayName: Ece Polat
+mail: ece.polat@example.com
+title:: WWF6xLFsxLFtIFN0YWp5ZXJp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: engineering
+departmentNumber: 2002
+employeeNumber: E1011
+employeeType: intern
+manager: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 11
+mobile: +90 555 000 00 11
+roomNumber: A-111
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10011
+gidNumber: 2002
+homeDirectory: /home/ece.polat
+loginShell: /bin/bash
+userPassword: Pusula-Kumsal-6493!
+
+# Onur Tekin, Bilgi Teknolojileri Müdürü
+dn: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: onur.tekin
+cn: Onur Tekin
+givenName: Onur
+sn: Tekin
+displayName: Onur Tekin
+mail: onur.tekin@example.com
+title:: QmlsZ2kgVGVrbm9sb2ppbGVyaSBNw7xkw7xyw7w=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: information-technology
+departmentNumber: 2003
+employeeNumber: E1012
+employeeType: employee
+manager: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 12
+mobile: +90 555 000 00 12
+roomNumber: I-112
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10012
+gidNumber: 2003
+homeDirectory: /home/onur.tekin
+loginShell: /bin/bash
+userPassword: Poyraz-Vadi-3556!
+
+# Gizem Kurt, Sistem Yöneticisi
+dn: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: gizem.kurt
+cn: Gizem Kurt
+givenName: Gizem
+sn: Kurt
+displayName: Gizem Kurt
+mail: gizem.kurt@example.com
+title:: U2lzdGVtIFnDtm5ldGljaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: information-technology
+departmentNumber: 2003
+employeeNumber: E1013
+employeeType: employee
+manager: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 13
+mobile: +90 555 000 00 13
+roomNumber: I-113
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10013
+gidNumber: 2003
+homeDirectory: /home/gizem.kurt
+loginShell: /bin/bash
+userPassword: Kestane-Fener-1620!
+
+# Tolga Acar, Yardım Masası Uzmanı
+dn: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: tolga.acar
+cn: Tolga Acar
+givenName: Tolga
+sn: Acar
+displayName: Tolga Acar
+mail: tolga.acar@example.com
+title:: WWFyZMSxbSBNYXNhc8SxIFV6bWFuxLE=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: information-technology
+departmentNumber: 2003
+employeeNumber: E1014
+employeeType: employee
+manager: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 14
+mobile: +90 555 000 00 14
+roomNumber: A-114
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10014
+gidNumber: 2003
+homeDirectory: /home/tolga.acar
+loginShell: /bin/bash
+userPassword: Obsidyen-Fener-3379!
+
+# Pınar Erdem, İnsan Kaynakları Müdürü
+dn: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: pinar.erdem
+cn:: UMSxbmFyIEVyZGVt
+givenName:: UMSxbmFy
+sn: Erdem
+displayName:: UMSxbmFyIEVyZGVt
+mail: pinar.erdem@example.com
+title:: xLBuc2FuIEtheW5ha2xhcsSxIE3DvGTDvHLDvA==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: human-resources
+departmentNumber: 2004
+employeeNumber: E1015
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 15
+mobile: +90 555 000 00 15
+roomNumber: I-115
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10015
+gidNumber: 2004
+homeDirectory: /home/pinar.erdem
+loginShell: /bin/bash
+userPassword: Yakut-Bulut-4494!
+
+# Berk Güneş, İnsan Kaynakları Uzmanı
+dn: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: berk.gunes
+cn:: QmVyayBHw7xuZcWf
+givenName: Berk
+sn:: R8O8bmXFnw==
+displayName:: QmVyayBHw7xuZcWf
+mail: berk.gunes@example.com
+title:: xLBuc2FuIEtheW5ha2xhcsSxIFV6bWFuxLE=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: human-resources
+departmentNumber: 2004
+employeeNumber: E1016
+employeeType: employee
+manager: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 16
+mobile: +90 555 000 00 16
+roomNumber: I-116
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10016
+gidNumber: 2004
+homeDirectory: /home/berk.gunes
+loginShell: /bin/bash
+userPassword: Marti-Kumsal-5480!
+
+# Hakan Bulut, Muhasebe Müdürü
+dn: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: hakan.bulut
+cn: Hakan Bulut
+givenName: Hakan
+sn: Bulut
+displayName: Hakan Bulut
+mail: hakan.bulut@example.com
+title:: TXVoYXNlYmUgTcO8ZMO8csO8
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: finance
+departmentNumber: 2005
+employeeNumber: E1017
+employeeType: employee
+manager: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 17
+mobile: +90 555 000 00 17
+roomNumber: I-117
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10017
+gidNumber: 2005
+homeDirectory: /home/hakan.bulut
+loginShell: /bin/bash
+userPassword: Nergis-Liman-5490!
+
+# Nazlı Uçar, Muhasebe Uzmanı
+dn: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: nazli.ucar
+cn:: TmF6bMSxIFXDp2Fy
+givenName:: TmF6bMSx
+sn:: VcOnYXI=
+displayName:: TmF6bMSxIFXDp2Fy
+mail: nazli.ucar@example.com
+title:: TXVoYXNlYmUgVXptYW7EsQ==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: finance
+departmentNumber: 2005
+employeeNumber: E1018
+employeeType: employee
+manager: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 18
+mobile: +90 555 000 00 18
+roomNumber: I-118
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10018
+gidNumber: 2005
+homeDirectory: /home/nazli.ucar
+loginShell: /bin/bash
+userPassword: Yakut-Vadi-5578!
+
+# Serkan Toprak, Satış Müdürü
+dn: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: serkan.toprak
+cn: Serkan Toprak
+givenName: Serkan
+sn: Toprak
+displayName: Serkan Toprak
+mail: serkan.toprak@example.com
+title:: U2F0xLHFnyBNw7xkw7xyw7w=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: sales
+departmentNumber: 2006
+employeeNumber: E1019
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 19
+mobile: +90 555 000 00 19
+roomNumber: I-119
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10019
+gidNumber: 2006
+homeDirectory: /home/serkan.toprak
+loginShell: /bin/bash
+userPassword: Kumsal-Volkan-1451!
+
+# Derya Ateş, Kurumsal Müşteri Yöneticisi
+dn: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: derya.ates
+cn:: RGVyeWEgQXRlxZ8=
+givenName: Derya
+sn:: QXRlxZ8=
+displayName:: RGVyeWEgQXRlxZ8=
+mail: derya.ates@example.com
+title:: S3VydW1zYWwgTcO8xZ90ZXJpIFnDtm5ldGljaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: sales
+departmentNumber: 2006
+employeeNumber: E1020
+employeeType: employee
+manager: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 20
+mobile: +90 555 000 00 20
+roomNumber: I-120
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10020
+gidNumber: 2006
+homeDirectory: /home/derya.ates
+loginShell: /bin/bash
+userPassword: Yelken-Vadi-5555!
+
+# Umut Çetin, Satış Temsilcisi
+dn: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: umut.cetin
+cn:: VW11dCDDh2V0aW4=
+givenName: Umut
+sn:: w4dldGlu
+displayName:: VW11dCDDh2V0aW4=
+mail: umut.cetin@example.com
+title:: U2F0xLHFnyBUZW1zaWxjaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: sales
+departmentNumber: 2006
+employeeNumber: E1021
+employeeType: employee
+manager: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 21
+mobile: +90 555 000 00 21
+roomNumber: I-121
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10021
+gidNumber: 2006
+homeDirectory: /home/umut.cetin
+loginShell: /bin/bash
+userPassword: Vadi-Sedir-4302!
+
+# İrem Doğan, Satış Temsilcisi
+dn: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: irem.dogan
+cn:: xLByZW0gRG/En2Fu
+givenName:: xLByZW0=
+sn:: RG/En2Fu
+displayName:: xLByZW0gRG/En2Fu
+mail: irem.dogan@example.com
+title:: U2F0xLHFnyBUZW1zaWxjaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: sales
+departmentNumber: 2006
+employeeNumber: E1022
+employeeType: employee
+manager: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+telephoneNumber: +90 312 555 01 22
+mobile: +90 555 000 00 22
+roomNumber: A-122
+l: Ankara
+preferredLanguage: tr
+uidNumber: 10022
+gidNumber: 2006
+homeDirectory: /home/irem.dogan
+loginShell: /bin/bash
+userPassword: Pusula-Sedir-3369!
+
+# Volkan Eren, Satış Temsilcisi
+dn: uid=volkan.eren,ou=sales,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: volkan.eren
+cn: Volkan Eren
+givenName: Volkan
+sn: Eren
+displayName: Volkan Eren
+mail: volkan.eren@example.com
+title:: U2F0xLHFnyBUZW1zaWxjaXNp
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: sales
+departmentNumber: 2006
+employeeNumber: E1023
+employeeType: former
+manager: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 23
+mobile: +90 555 000 00 23
+roomNumber: I-123
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10023
+gidNumber: 2006
+homeDirectory: /home/volkan.eren
+loginShell: /usr/sbin/nologin
+obaDisabled: TRUE
+userPassword: Zambak-Mercan-3999!
+
+# Melis Kaplan, Pazarlama Müdürü
+dn: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: melis.kaplan
+cn: Melis Kaplan
+givenName: Melis
+sn: Kaplan
+displayName: Melis Kaplan
+mail: melis.kaplan@example.com
+title:: UGF6YXJsYW1hIE3DvGTDvHLDvA==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: marketing
+departmentNumber: 2007
+employeeNumber: E1024
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 24
+mobile: +90 555 000 00 24
+roomNumber: I-124
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10024
+gidNumber: 2007
+homeDirectory: /home/melis.kaplan
+loginShell: /bin/bash
+userPassword: Nergis-Yakut-5342!
+
+# Arda Yalçın, İçerik Uzmanı
+dn: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: arda.yalcin
+cn:: QXJkYSBZYWzDp8Sxbg==
+givenName: Arda
+sn:: WWFsw6fEsW4=
+displayName:: QXJkYSBZYWzDp8Sxbg==
+mail: arda.yalcin@example.com
+title:: xLDDp2VyaWsgVXptYW7EsQ==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: marketing
+departmentNumber: 2007
+employeeNumber: E1025
+employeeType: employee
+manager: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 25
+mobile: +90 555 000 00 25
+roomNumber: I-125
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10025
+gidNumber: 2007
+homeDirectory: /home/arda.yalcin
+loginShell: /bin/bash
+userPassword: Safir-Pusula-4188!
+
+# Cem Özkan, Müşteri Destek Müdürü
+dn: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: cem.ozkan
+cn:: Q2VtIMOWemthbg==
+givenName: Cem
+sn:: w5Z6a2Fu
+displayName:: Q2VtIMOWemthbg==
+mail: cem.ozkan@example.com
+title:: TcO8xZ90ZXJpIERlc3RlayBNw7xkw7xyw7w=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: support
+departmentNumber: 2008
+employeeNumber: E1026
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 26
+mobile: +90 555 000 00 26
+roomNumber: I-126
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10026
+gidNumber: 2008
+homeDirectory: /home/cem.ozkan
+loginShell: /bin/bash
+userPassword: Vadi-Kaktus-3375!
+
+# Buse Keskin, Destek Uzmanı
+dn: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: buse.keskin
+cn: Buse Keskin
+givenName: Buse
+sn: Keskin
+displayName: Buse Keskin
+mail: buse.keskin@example.com
+title:: RGVzdGVrIFV6bWFuxLE=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: support
+departmentNumber: 2008
+employeeNumber: E1027
+employeeType: employee
+manager: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 27
+mobile: +90 555 000 00 27
+roomNumber: I-127
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10027
+gidNumber: 2008
+homeDirectory: /home/buse.keskin
+loginShell: /bin/bash
+userPassword: Zirve-Safir-9668!
+
+# Okan Sarı, Destek Uzmanı
+dn: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: okan.sari
+cn:: T2thbiBTYXLEsQ==
+givenName: Okan
+sn:: U2FyxLE=
+displayName:: T2thbiBTYXLEsQ==
+mail: okan.sari@example.com
+title:: RGVzdGVrIFV6bWFuxLE=
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: support
+departmentNumber: 2008
+employeeNumber: E1028
+employeeType: employee
+manager: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+telephoneNumber: +90 232 555 01 28
+mobile: +90 555 000 00 28
+roomNumber: I-128
+l:: xLB6bWly
+preferredLanguage: tr
+uidNumber: 10028
+gidNumber: 2008
+homeDirectory: /home/okan.sari
+loginShell: /bin/bash
+userPassword: Marti-Ceviz-5076!
+
+# Levent Duman, Operasyon Müdürü
+dn: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: levent.duman
+cn: Levent Duman
+givenName: Levent
+sn: Duman
+displayName: Levent Duman
+mail: levent.duman@example.com
+title:: T3BlcmFzeW9uIE3DvGTDvHLDvA==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: operations
+departmentNumber: 2009
+employeeNumber: E1029
+employeeType: employee
+manager: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 29
+mobile: +90 555 000 00 29
+roomNumber: I-129
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10029
+gidNumber: 2009
+homeDirectory: /home/levent.duman
+loginShell: /bin/bash
+userPassword: Yakut-Kumsal-6310!
+
+# Sibel Taş, Lojistik Uzmanı
+dn: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: sibel.tas
+cn:: U2liZWwgVGHFnw==
+givenName: Sibel
+sn:: VGHFnw==
+displayName:: U2liZWwgVGHFnw==
+mail: sibel.tas@example.com
+title:: TG9qaXN0aWsgVXptYW7EsQ==
+o:: w5ZybmVrIFRla25vbG9qaSBBLsWeLg==
+ou: operations
+departmentNumber: 2009
+employeeNumber: E1030
+employeeType: employee
+manager: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+telephoneNumber: +90 212 555 01 30
+mobile: +90 555 000 00 30
+roomNumber: I-130
+l:: xLBzdGFuYnVs
+preferredLanguage: tr
+uidNumber: 10030
+gidNumber: 2009
+homeDirectory: /home/sibel.tas
+loginShell: /bin/bash
+userPassword: Irmak-Orman-1337!
+
+# Looks up mail addresses
+dn: cn=mail-relay,ou=services,dc=example,dc=com
+objectClass: top
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: mail-relay
+description: Looks up mail addresses
+userPassword: Zambak-Tufan-7292!
+
+# Logs in developers to the source code server
+dn: cn=gitlab,ou=services,dc=example,dc=com
+objectClass: top
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: gitlab
+description: Logs in developers to the source code server
+userPassword: Pusula-Liman-7866!
+
+# Checks the VPN users
+dn: cn=vpn-gateway,ou=services,dc=example,dc=com
+objectClass: top
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: vpn-gateway
+description: Checks the VPN users
+userPassword: Mercan-Rota-4177!
+
+# Runs the nightly directory export
+dn: cn=backup,ou=services,dc=example,dc=com
+objectClass: top
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: backup
+description: Runs the nightly directory export
+userPassword: Obsidyen-Zambak-3829!
+
+# Checks that the directory answers
+dn: cn=monitoring,ou=services,dc=example,dc=com
+objectClass: top
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: monitoring
+description: Checks that the directory answers
+userPassword: Vadi-Pusula-9799!
+
+# Web server
+dn: cn=srv-web-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: srv-web-01
+description: Web server
+l:: xLBzdGFuYnVs
+ipHostNumber: 192.0.2.10
+macAddress: 00:00:5e:00:53:01
+serialNumber: OBA-2601
+owner: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+
+# Database server
+dn: cn=srv-db-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: srv-db-01
+description: Database server
+l:: xLBzdGFuYnVs
+ipHostNumber: 192.0.2.11
+macAddress: 00:00:5e:00:53:02
+serialNumber: OBA-2602
+owner: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+
+# Mail server
+dn: cn=srv-mail-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: srv-mail-01
+description: Mail server
+l:: xLBzdGFuYnVs
+ipHostNumber: 192.0.2.12
+macAddress: 00:00:5e:00:53:03
+serialNumber: OBA-2603
+owner: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+
+# Backup server
+dn: cn=srv-backup-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: srv-backup-01
+description: Backup server
+l: Ankara
+ipHostNumber: 192.0.2.13
+macAddress: 00:00:5e:00:53:04
+serialNumber: OBA-2604
+owner: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+
+# Edge firewall
+dn: cn=fw-edge-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: fw-edge-01
+description: Edge firewall
+l:: xLBzdGFuYnVs
+ipHostNumber: 192.0.2.1
+macAddress: 00:00:5e:00:53:05
+serialNumber: OBA-2605
+owner: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+
+# Core switch
+dn: cn=sw-core-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: sw-core-01
+description: Core switch
+l:: xLBzdGFuYnVs
+ipHostNumber: 192.0.2.2
+macAddress: 00:00:5e:00:53:06
+serialNumber: OBA-2606
+owner: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+
+# Office printer
+dn: cn=prn-ankara-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: prn-ankara-01
+description: Office printer
+l: Ankara
+ipHostNumber: 192.0.2.50
+macAddress: 00:00:5e:00:53:07
+serialNumber: OBA-2607
+owner: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+
+# Office printer
+dn: cn=prn-izmir-01,ou=devices,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: ipHost
+objectClass: ieee802Device
+cn: prn-izmir-01
+description: Office printer
+l:: xLB6bWly
+ipHostNumber: 192.0.2.51
+macAddress: 00:00:5e:00:53:08
+serialNumber: OBA-2608
+owner: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+
+# Yönetim
+dn: cn=management,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: management
+description:: WcO2bmV0aW0=
+gidNumber: 2001
+member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+
+# Yazılım Geliştirme
+dn: cn=engineering,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: engineering
+description:: WWF6xLFsxLFtIEdlbGnFn3Rpcm1l
+gidNumber: 2002
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+member: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+member: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ece.polat,ou=engineering,ou=users,dc=example,dc=com
+
+# Bilgi Teknolojileri
+dn: cn=information-technology,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: information-technology
+description: Bilgi Teknolojileri
+gidNumber: 2003
+member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+
+# İnsan Kaynakları
+dn: cn=human-resources,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: human-resources
+description:: xLBuc2FuIEtheW5ha2xhcsSx
+gidNumber: 2004
+member: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
+member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
+
+# Finans ve Muhasebe
+dn: cn=finance,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: finance
+description: Finans ve Muhasebe
+gidNumber: 2005
+member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
+
+# Satış
+dn: cn=sales,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: sales
+description:: U2F0xLHFnw==
+gidNumber: 2006
+member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
+member: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
+
+# Pazarlama
+dn: cn=marketing,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: marketing
+description: Pazarlama
+gidNumber: 2007
+member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
+
+# Müşteri Destek
+dn: cn=support,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: support
+description:: TcO8xZ90ZXJpIERlc3Rlaw==
+gidNumber: 2008
+member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
+
+# Operasyon ve Lojistik
+dn: cn=operations,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+objectClass: posixGroup
+cn: operations
+description: Operasyon ve Lojistik
+gidNumber: 2009
+member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+member: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
+
+# Every active employee
+dn: cn=all-staff,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: all-staff
+description: Every active employee
+member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+member: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+member: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ece.polat,ou=engineering,ou=users,dc=example,dc=com
+member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
+member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
+member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
+member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
+member: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
+member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
+member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
+member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+member: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
+
+# Everyone who leads a team
+dn: cn=managers,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: managers
+description: Everyone who leads a team
+member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
+member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+
+# Administrators of servers and directory
+dn: cn=directory-admins,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: directory-admins
+description: Administrators of servers and directory
+member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
+member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+
+# Remote access
+dn: cn=vpn-users,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: vpn-users
+description: Remote access
+member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+member: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+member: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ece.polat,ou=engineering,ou=users,dc=example,dc=com
+member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
+member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
+member: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
+member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
+
+# Write access to the source code
+dn: cn=developers,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: developers
+description: Write access to the source code
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+member: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+member: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=kaan.aksoy,ou=engineering,ou=users,dc=example,dc=com
+
+# Accounting and stock system
+dn: cn=erp-users,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: erp-users
+description: Accounting and stock system
+member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
+member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
+member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
+member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
+member: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
+
+# Customer system
+dn: cn=crm-users,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: crm-users
+description: Customer system
+member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
+member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
+member: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
+member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
+member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
+member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
+
+# New customer portal
+dn: cn=project-atlas,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: project-atlas
+description: New customer portal
+member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
+member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
+member: uid=deniz.arslan,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
+member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
+
+# Mobile application
+dn: cn=project-boreas,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: project-boreas
+description: Mobile application
+member: uid=burak.koc,ou=engineering,ou=users,dc=example,dc=com
+member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
+member: uid=selin.ozturk,ou=engineering,ou=users,dc=example,dc=com
+member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
+member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
+
+# Writes the intranet (holds a group)
+dn: cn=intranet-editors,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: groupOfNames
+cn: intranet-editors
+description: Writes the intranet (holds a group)
+member: cn=marketing,ou=groups,dc=example,dc=com
+member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
