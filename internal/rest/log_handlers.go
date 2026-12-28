@@ -115,7 +115,11 @@ func (h *Handlers) HandleGetLogStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stats := store.GetStats()
+	stats, err := store.GetStats()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "stats_failed", err.Error())
+		return
+	}
 
 	response := LogStatsResponse{
 		TotalEntries: stats.TotalEntries,
@@ -259,7 +263,11 @@ func (h *Handlers) HandleGetLogArchiveStats(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	stats := store.GetArchiveStats()
+	stats, err := store.GetArchiveStats()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "stats_failed", err.Error())
+		return
+	}
 	if stats == nil {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"enabled": false,

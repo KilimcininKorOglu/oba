@@ -2,8 +2,10 @@ package logging
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +16,14 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+)
+
+const (
+	// archiveTimeLayout formats the two times in an archive file name.
+	archiveTimeLayout = "20060102_150405"
+
+	// maxArchiveLine limits one archived entry.
+	maxArchiveLine = 1024 * 1024
 )
 
 // ArchiveConfig holds configuration for log archiving.
@@ -72,7 +82,7 @@ type ArchiveFile struct {
 	Compressed bool      `json:"compressed"`
 }
 
-// Archive writes log entries to an archive file.
+// Archive writes log entries to a new archive file.
 func (a *LogArchive) Archive(entries []LogEntry) (*ArchiveFile, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -86,130 +96,144 @@ func (a *LogArchive) Archive(entries []LogEntry) (*ArchiveFile, error) {
 		return entries[i].Timestamp.Before(entries[j].Timestamp)
 	})
 
-	startTime := entries[0].Timestamp
-	endTime := entries[len(entries)-1].Timestamp
-
-	// Generate filename: logs_YYYYMMDD_HHMMSS_YYYYMMDD_HHMMSS.json[.gz]
-	filename := fmt.Sprintf("logs_%s_%s.json",
-		startTime.Format("20060102_150405"),
-		endTime.Format("20060102_150405"))
-
-	if a.config.Compress {
-		filename += ".gz"
-	}
-
-	filePath := filepath.Join(a.config.ArchiveDir, filename)
-
-	// Create file
-	file, err := fsutil.Create(filePath)
+	data, err := encodeJSONLines(entries)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create archive file: %w", err)
+		return nil, fmt.Errorf("failed to encode entries: %w", err)
 	}
-	defer file.Close()
-
-	var writer io.Writer = file
-
-	// Wrap with gzip if compression enabled
 	if a.config.Compress {
-		gzWriter := gzip.NewWriter(file)
-		defer gzWriter.Close()
-		writer = gzWriter
-	}
-
-	// Write entries as JSON lines
-	encoder := json.NewEncoder(writer)
-	for _, entry := range entries {
-		if err := encoder.Encode(entry); err != nil {
-			return nil, fmt.Errorf("failed to write entry: %w", err)
+		if data, err = compress(data); err != nil {
+			return nil, fmt.Errorf("failed to compress entries: %w", err)
 		}
 	}
 
-	// Get file info
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-
-	return &ArchiveFile{
-		Name:       filename,
-		Path:       filePath,
-		Size:       info.Size(),
-		StartTime:  startTime,
-		EndTime:    endTime,
+	archive := &ArchiveFile{
+		Size:       int64(len(data)),
+		StartTime:  entries[0].Timestamp,
+		EndTime:    entries[len(entries)-1].Timestamp,
 		Count:      len(entries),
 		Compressed: a.config.Compress,
-	}, nil
+	}
+	if archive.Name, err = a.freeName(archive.StartTime, archive.EndTime); err != nil {
+		return nil, err
+	}
+	archive.Path = filepath.Join(a.config.ArchiveDir, archive.Name)
+
+	if err := fsutil.WriteFile(archive.Path, data); err != nil {
+		return nil, fmt.Errorf("failed to write archive file: %w", err)
+	}
+	return archive, nil
+}
+
+// freeName returns an unused file name for the time range:
+// logs_YYYYMMDD_HHMMSS_YYYYMMDD_HHMMSS[_N].json[.gz]. Two archives can cover
+// the same seconds, and the second must not replace the first.
+func (a *LogArchive) freeName(start, end time.Time) (string, error) {
+	base := fmt.Sprintf("logs_%s_%s", start.Format(archiveTimeLayout), end.Format(archiveTimeLayout))
+	ext := ".json"
+	if a.config.Compress {
+		ext += ".gz"
+	}
+
+	name := base + ext
+	for n := 1; ; n++ {
+		_, err := os.Stat(filepath.Join(a.config.ArchiveDir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		name = fmt.Sprintf("%s_%d%s", base, n, ext)
+	}
+}
+
+// compress returns data as a gzip stream.
+func compress(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	gzWriter := gzip.NewWriter(&buf)
+	if _, err := gzWriter.Write(data); err != nil {
+		return nil, err
+	}
+	if err := gzWriter.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // ListArchives returns all archive files.
 func (a *LogArchive) ListArchives() ([]ArchiveFile, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.list()
+}
 
-	var archives []ArchiveFile
-
+// list returns all archive files, newest first. The caller holds a.mu.
+func (a *LogArchive) list() ([]ArchiveFile, error) {
 	entries, err := os.ReadDir(a.config.ArchiveDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return archives, nil
+			return nil, nil
 		}
 		return nil, err
 	}
 
+	var archives []ArchiveFile
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
 		name := entry.Name()
-		if !strings.HasPrefix(name, "logs_") {
+		if entry.IsDir() || !strings.HasPrefix(name, "logs_") {
 			continue
 		}
 
 		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed since ReadDir
+		}
 		if err != nil {
-			continue
+			return nil, err
 		}
 
-		archive := ArchiveFile{
+		start, end, err := parseArchiveFilename(name)
+		if err != nil {
+			continue // not a file this package wrote
+		}
+
+		// Count stays 0: counting would read every file.
+		archives = append(archives, ArchiveFile{
 			Name:       name,
 			Path:       filepath.Join(a.config.ArchiveDir, name),
 			Size:       info.Size(),
+			StartTime:  start,
+			EndTime:    end,
 			Compressed: strings.HasSuffix(name, ".gz"),
-		}
-
-		// Parse timestamps from filename
-		archive.StartTime, archive.EndTime = parseArchiveFilename(name)
-
-		// Count entries (expensive, skip for listing)
-		archives = append(archives, archive)
+		})
 	}
 
-	// Sort by start time descending (newest first)
 	sort.Slice(archives, func(i, j int) bool {
 		return archives[i].StartTime.After(archives[j].StartTime)
 	})
-
 	return archives, nil
 }
 
 // parseArchiveFilename extracts timestamps from archive filename.
-func parseArchiveFilename(name string) (start, end time.Time) {
-	// Format: logs_YYYYMMDD_HHMMSS_YYYYMMDD_HHMMSS.json[.gz]
+// The format is described at freeName.
+func parseArchiveFilename(name string) (start, end time.Time, err error) {
 	name = strings.TrimPrefix(name, "logs_")
 	name = strings.TrimSuffix(name, ".gz")
 	name = strings.TrimSuffix(name, ".json")
 
 	parts := strings.Split(name, "_")
-	if len(parts) >= 4 {
-		start, _ = time.Parse("20060102150405", parts[0]+parts[1])
-		end, _ = time.Parse("20060102150405", parts[2]+parts[3])
+	if len(parts) < 4 {
+		return start, end, fmt.Errorf("invalid archive name: %s", name)
 	}
-	return
+	if start, err = time.Parse(archiveTimeLayout, parts[0]+"_"+parts[1]); err != nil {
+		return start, end, err
+	}
+	end, err = time.Parse(archiveTimeLayout, parts[2]+"_"+parts[3])
+	return start, end, err
 }
 
 // QueryArchive searches entries in a specific archive file.
-func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) ([]LogEntry, error) {
+func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) (entries []LogEntry, err error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -217,121 +241,79 @@ func (a *LogArchive) QueryArchive(archivePath string, opts QueryOptions) ([]LogE
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 
-	var reader io.Reader = file
-
-	// Decompress if gzipped
-	if strings.HasSuffix(archivePath, ".gz") {
-		gzReader, err := gzip.NewReader(file)
-		if err != nil {
-			return nil, err
-		}
-		defer gzReader.Close()
-		reader = gzReader
+	if !strings.HasSuffix(archivePath, ".gz") {
+		return scanArchive(file, opts)
 	}
 
+	gzReader, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, gzReader.Close()) }()
+	return scanArchive(gzReader, opts)
+}
+
+// scanArchive returns the matching entries of an archive stream.
+func scanArchive(r io.Reader, opts QueryOptions) ([]LogEntry, error) {
 	var entries []LogEntry
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(nil, maxArchiveLine)
 
 	for scanner.Scan() {
 		var entry LogEntry
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			continue
+			return nil, err
 		}
-
-		// Apply filters
-		if !matchesFilter(entry, opts) {
-			continue
+		if opts.matches(entry) {
+			entries = append(entries, entry)
 		}
-
-		entries = append(entries, entry)
 	}
-
 	return entries, scanner.Err()
 }
 
 // QueryAllArchives searches entries across all archive files within time range.
 func (a *LogArchive) QueryAllArchives(opts QueryOptions) ([]LogEntry, int, error) {
-	archives, err := a.ListArchives()
+	entries, err := a.query(opts)
 	if err != nil {
 		return nil, 0, err
 	}
-
-	var allEntries []LogEntry
-
-	for _, archive := range archives {
-		// Skip archives outside time range
-		if !opts.StartTime.IsZero() && archive.EndTime.Before(opts.StartTime) {
-			continue
-		}
-		if !opts.EndTime.IsZero() && archive.StartTime.After(opts.EndTime) {
-			continue
-		}
-
-		entries, err := a.QueryArchive(archive.Path, opts)
-		if err != nil {
-			continue // Skip failed archives
-		}
-
-		allEntries = append(allEntries, entries...)
-	}
-
-	// Sort by timestamp descending
-	sort.Slice(allEntries, func(i, j int) bool {
-		return allEntries[i].Timestamp.After(allEntries[j].Timestamp)
-	})
-
-	total := len(allEntries)
-
-	// Apply pagination
-	if opts.Offset > 0 && opts.Offset < len(allEntries) {
-		allEntries = allEntries[opts.Offset:]
-	}
-	if opts.Limit > 0 && opts.Limit < len(allEntries) {
-		allEntries = allEntries[:opts.Limit]
-	}
-
-	return allEntries, total, nil
+	return opts.newestFirst(entries), len(entries), nil
 }
 
-// matchesFilter checks if entry matches query options.
-func matchesFilter(entry LogEntry, opts QueryOptions) bool {
-	// Level filter
-	if opts.Level != "" && entry.Level != opts.Level {
-		return false
+// query returns every matching entry of the archives in the time range.
+func (a *LogArchive) query(opts QueryOptions) ([]LogEntry, error) {
+	archives, err := a.ListArchives()
+	if err != nil {
+		return nil, err
 	}
 
-	// Source filter
-	if opts.Source != "" && entry.Source != opts.Source {
-		return false
-	}
-
-	// User filter
-	if opts.User != "" && entry.User != opts.User {
-		return false
-	}
-
-	// Time range filter
-	if !opts.StartTime.IsZero() && entry.Timestamp.Before(opts.StartTime) {
-		return false
-	}
-	if !opts.EndTime.IsZero() && entry.Timestamp.After(opts.EndTime) {
-		return false
-	}
-
-	// Search filter
-	if opts.Search != "" {
-		search := strings.ToLower(opts.Search)
-		if !strings.Contains(strings.ToLower(entry.Message), search) &&
-			!strings.Contains(strings.ToLower(entry.Source), search) &&
-			!strings.Contains(strings.ToLower(entry.User), search) {
-			return false
+	var all []LogEntry
+	for _, archive := range archives {
+		if !archive.overlaps(opts) {
+			continue
 		}
+		entries, err := a.QueryArchive(archive.Path, opts)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed since ListArchives
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read archive %s: %w", archive.Name, err)
+		}
+		all = append(all, entries...)
 	}
+	return all, nil
+}
 
-	return true
+// overlaps reports whether the archive can hold entries of the time range.
+// The file name holds whole seconds, so the archive ends within the second
+// after EndTime.
+func (f ArchiveFile) overlaps(opts QueryOptions) bool {
+	if !opts.StartTime.IsZero() && f.EndTime.Add(time.Second).Before(opts.StartTime) {
+		return false
+	}
+	return opts.EndTime.IsZero() || !f.StartTime.After(opts.EndTime)
 }
 
 // CleanupOldArchives removes archives older than retention period.
@@ -343,33 +325,35 @@ func (a *LogArchive) CleanupOldArchives() (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	cutoff := time.Now().AddDate(0, 0, -a.config.RetainDays)
-	deleted := 0
-
-	archives, err := a.ListArchives()
+	archives, err := a.list()
 	if err != nil {
 		return 0, err
 	}
 
+	cutoff := time.Now().AddDate(0, 0, -a.config.RetainDays)
+	deleted := 0
+	var errs []error
 	for _, archive := range archives {
-		if archive.EndTime.Before(cutoff) {
-			if err := os.Remove(archive.Path); err == nil {
-				deleted++
-			}
+		if !archive.EndTime.Before(cutoff) {
+			continue
 		}
+		if err := os.Remove(archive.Path); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		deleted++
 	}
-
-	return deleted, nil
+	return deleted, errors.Join(errs...)
 }
 
 // GetArchiveStats returns statistics about archives.
-func (a *LogArchive) GetArchiveStats() ArchiveStats {
-	archives, _ := a.ListArchives()
-
-	stats := ArchiveStats{
-		ArchiveCount: len(archives),
+func (a *LogArchive) GetArchiveStats() (*ArchiveStats, error) {
+	archives, err := a.ListArchives()
+	if err != nil {
+		return nil, err
 	}
 
+	stats := &ArchiveStats{ArchiveCount: len(archives)}
 	for _, archive := range archives {
 		stats.TotalSize += archive.Size
 		stats.TotalEntries += archive.Count
@@ -381,8 +365,7 @@ func (a *LogArchive) GetArchiveStats() ArchiveStats {
 			stats.NewestArchive = archive.EndTime
 		}
 	}
-
-	return stats
+	return stats, nil
 }
 
 // ArchiveStats contains statistics about log archives.
@@ -390,6 +373,6 @@ type ArchiveStats struct {
 	ArchiveCount  int       `json:"archive_count"`
 	TotalSize     int64     `json:"total_size"`
 	TotalEntries  int       `json:"total_entries"`
-	OldestArchive time.Time `json:"oldest_archive,omitempty"`
-	NewestArchive time.Time `json:"newest_archive,omitempty"`
+	OldestArchive time.Time `json:"oldest_archive"`
+	NewestArchive time.Time `json:"newest_archive"`
 }

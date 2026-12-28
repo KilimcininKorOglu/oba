@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -359,15 +360,15 @@ func (l *logger) clone() *logger {
 
 // log writes a log entry.
 func (l *logger) log(level Level, msg string, keysAndValues ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	if level < l.level {
 		return
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
 	// Build the log entry
-	entry := make(map[string]interface{})
+	entry := make(map[string]any)
 	entry["ts"] = time.Now().UTC().Format(time.RFC3339)
 	entry["level"] = level.String()
 	entry["msg"] = msg
@@ -378,9 +379,7 @@ func (l *logger) log(level Level, msg string, keysAndValues ...interface{}) {
 	}
 
 	// Add base fields
-	for k, v := range l.fields {
-		entry[k] = v
-	}
+	maps.Copy(entry, l.fields)
 
 	// Add key-value pairs
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
@@ -389,31 +388,50 @@ func (l *logger) log(level Level, msg string, keysAndValues ...interface{}) {
 		}
 	}
 
-	// Write to store if available
-	if l.store != nil {
-		fields := make(map[string]interface{})
-		for k, v := range entry {
-			if k != "ts" && k != "level" && k != "msg" && k != "request_id" && k != "source" && k != "user" {
-				fields[k] = v
-			}
-		}
-		l.store.Write(level.String(), msg, l.source, l.user, l.requestID, fields)
-	}
+	l.emit(entry)
 
-	// Format and write
-	var output string
+	if err := l.persist(level, msg, entry); err != nil {
+		l.emit(map[string]any{
+			"ts":    entry["ts"],
+			"level": LevelError.String(),
+			"msg":   "log store write failed",
+			"error": err.Error(),
+		})
+	}
+}
+
+// persist writes the entry to the log store when one is set.
+func (l *logger) persist(level Level, msg string, entry map[string]any) error {
+	if l.store == nil {
+		return nil
+	}
+	fields := make(map[string]any)
+	for k, v := range entry {
+		switch k {
+		case "ts", "level", "msg", "request_id", "source", "user":
+		default:
+			fields[k] = v
+		}
+	}
+	return l.store.Write(level.String(), msg, l.source, l.user, l.requestID, fields)
+}
+
+// emit formats the entry and writes it to the log output.
+func (l *logger) emit(entry map[string]any) {
+	line := ""
 	if l.format == FormatJSON {
 		data, err := json.Marshal(entry)
 		if err != nil {
-			output = fmt.Sprintf(`{"ts":"%s","level":"error","msg":"failed to marshal log entry"}`, time.Now().UTC().Format(time.RFC3339))
-		} else {
-			output = string(data)
+			data = fmt.Appendf(nil, `{"ts":%q,"level":"error","msg":"failed to marshal log entry"}`, entry["ts"])
 		}
+		line = string(data)
 	} else {
-		output = l.formatText(entry)
+		line = l.formatText(entry)
 	}
 
-	fmt.Fprintln(l.output, output)
+	if _, err := fmt.Fprintln(l.output, line); err != nil {
+		reportError("write log line", err)
+	}
 }
 
 // formatText formats a log entry as text.
