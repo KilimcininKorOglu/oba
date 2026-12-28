@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // Helper function to create a temporary page manager for testing.
@@ -25,13 +26,13 @@ func createTestPageManager(t *testing.T) (*storage.PageManager, func()) {
 
 	pm, err := storage.OpenPageManager(dbPath, opts)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
 	cleanup := func() {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return pm, cleanup
@@ -1026,8 +1027,7 @@ func TestBPlusTreePropertiesAfterInserts(t *testing.T) {
 	// Verify keys are in sorted order
 	for i := 1; i < len(refs); i++ {
 		if refs[i].PageID <= refs[i-1].PageID {
-			// This is a weak check since we're checking PageIDs which were assigned in order
-			// A stronger check would verify the actual keys
+			t.Fatalf("result %d has page %d after page %d, want key order", i, refs[i].PageID, refs[i-1].PageID)
 		}
 	}
 }

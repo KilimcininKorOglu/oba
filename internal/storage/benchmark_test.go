@@ -4,6 +4,8 @@ package storage
 import (
 	"fmt"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // BenchmarkDNLookup benchmarks DN-based entry lookup.
@@ -149,7 +151,9 @@ func BenchmarkBufferPoolGet(b *testing.B) {
 	for i := 0; i < numPages; i++ {
 		pageID := PageID(i + 1)
 		data := make([]byte, PageSize)
-		pool.Put(pageID, data)
+		if _, err := pool.Put(pageID, data); err != nil {
+			b.Fatal(err)
+		}
 	}
 
 	b.ResetTimer()
@@ -171,7 +175,9 @@ func BenchmarkBufferPoolPut(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		pageID := PageID(i % 256)
-		pool.Put(pageID, data)
+		if _, err := pool.Put(pageID, data); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -307,9 +313,7 @@ func setupBenchmarkPageManager(b *testing.B) (*PageManager, func()) {
 		b.Fatalf("Failed to open page manager: %v", err)
 	}
 
-	return pm, func() {
-		pm.Close()
-	}
+	return pm, func() { testutil.Close(b, pm) }
 }
 
 func setupBenchmarkWAL(b *testing.B) (*WAL, func()) {
@@ -321,9 +325,7 @@ func setupBenchmarkWAL(b *testing.B) (*WAL, func()) {
 		b.Fatalf("Failed to open WAL: %v", err)
 	}
 
-	return wal, func() {
-		wal.Close()
-	}
+	return wal, func() { testutil.Close(b, wal) }
 }
 
 func setupBenchmarkRadixTree(pm *PageManager) (radixTree, error) {
@@ -574,7 +576,7 @@ func benchmarkStartupWithCache(b *testing.B, numEntries int) {
 		}
 	}
 
-	pm.Close()
+	testutil.NoError(b, pm.Close())
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -588,6 +590,6 @@ func benchmarkStartupWithCache(b *testing.B, numEntries int) {
 		if err != nil {
 			b.Fatalf("Failed to open page manager: %v", err)
 		}
-		pm2.Close()
+		testutil.NoError(b, pm2.Close())
 	}
 }

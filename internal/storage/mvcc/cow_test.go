@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // testSetup creates a temporary directory and initializes all required components.
@@ -24,7 +25,7 @@ func testSetup(t *testing.T) (string, *storage.PageManager, *storage.WAL, *tx.Tx
 	dataPath := filepath.Join(tmpDir, "data.oba")
 	pm, err := storage.OpenPageManager(dataPath, storage.DefaultOptions())
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
@@ -32,8 +33,8 @@ func testSetup(t *testing.T) (string, *storage.PageManager, *storage.WAL, *tx.Tx
 	walPath := filepath.Join(tmpDir, "wal.oba")
 	wal, err := storage.OpenWAL(walPath)
 	if err != nil {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create WAL: %v", err)
 	}
 
@@ -41,9 +42,9 @@ func testSetup(t *testing.T) (string, *storage.PageManager, *storage.WAL, *tx.Tx
 	txm := tx.NewTxManager(wal)
 
 	cleanup := func() {
-		wal.Close()
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, wal)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return tmpDir, pm, wal, txm, cleanup
@@ -55,7 +56,7 @@ func TestShadowManager_CreateShadow(t *testing.T) {
 	defer cleanup()
 
 	sm := NewShadowManager(pm)
-	defer sm.Close()
+	defer testutil.Close(t, sm)
 
 	// Allocate an original page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -136,7 +137,7 @@ func TestShadowManager_CreateShadow_SameTransaction(t *testing.T) {
 	defer cleanup()
 
 	sm := NewShadowManager(pm)
-	defer sm.Close()
+	defer testutil.Close(t, sm)
 
 	// Allocate an original page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -168,7 +169,7 @@ func TestShadowManager_FreeShadow(t *testing.T) {
 	defer cleanup()
 
 	sm := NewShadowManager(pm)
-	defer sm.Close()
+	defer testutil.Close(t, sm)
 
 	// Allocate and create shadow
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -204,7 +205,7 @@ func TestShadowManager_FreeTransactionShadows(t *testing.T) {
 	defer cleanup()
 
 	sm := NewShadowManager(pm)
-	defer sm.Close()
+	defer testutil.Close(t, sm)
 
 	txID := uint64(1)
 
@@ -251,7 +252,7 @@ func TestCoWManager_GetPage(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -298,7 +299,7 @@ func TestCoWManager_ModifyPage(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -365,7 +366,7 @@ func TestCoWManager_ModifyPage_SameTransaction(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -409,7 +410,7 @@ func TestCoWManager_CommitPages(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -470,7 +471,7 @@ func TestCoWManager_RollbackPages(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -536,7 +537,7 @@ func TestCoWManager_MultiplePages(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate multiple pages
 	var originalIDs []storage.PageID
@@ -609,7 +610,7 @@ func TestCoWManager_ReadAfterModify(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -660,7 +661,7 @@ func TestCoWManager_OriginalUnchangedDuringTransaction(t *testing.T) {
 	defer cleanup()
 
 	cow := NewCoWManager(pm, txm, wal)
-	defer cow.Close()
+	defer testutil.Close(t, cow)
 
 	// Allocate and write a page
 	originalID, err := pm.AllocatePage(storage.PageTypeData)
@@ -724,7 +725,7 @@ func TestCoWManager_ErrorCases(t *testing.T) {
 	}
 
 	// Test with closed manager
-	cow.Close()
+	testutil.NoError(t, cow.Close())
 
 	txn, err := txm.Begin()
 	if err != nil {
@@ -768,7 +769,7 @@ func TestShadowManager_ErrorCases(t *testing.T) {
 	}
 
 	// Test with closed manager
-	sm.Close()
+	testutil.NoError(t, sm.Close())
 
 	_, err = sm.CreateShadow(1, 1)
 	if err != ErrShadowManagerClosed {

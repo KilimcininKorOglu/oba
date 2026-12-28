@@ -8,7 +8,13 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
+
+func mustCreate(t *testing.T, vs *VersionStore, txn *tx.Transaction, dn string, data []byte) {
+	t.Helper()
+	testutil.NoError(t, vs.CreateVersion(txn, dn, data))
+}
 
 // TestNewVersion tests the creation of a new version.
 func TestNewVersion(t *testing.T) {
@@ -273,7 +279,7 @@ func createTestWAL(t *testing.T) (*storage.WAL, string) {
 	walPath := filepath.Join(tmpDir, "test.wal")
 	wal, err := storage.OpenWAL(walPath)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create WAL: %v", err)
 	}
 
@@ -296,8 +302,8 @@ func TestVersionStoreBasic(t *testing.T) {
 // TestVersionStoreCreateAndGet tests creating and getting versions.
 func TestVersionStoreCreateAndGet(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -355,8 +361,8 @@ func TestVersionStoreCreateAndGet(t *testing.T) {
 // TestVersionStoreDelete tests deleting versions.
 func TestVersionStoreDelete(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -366,7 +372,7 @@ func TestVersionStoreDelete(t *testing.T) {
 
 	// Create initial version
 	tx1, _ := txMgr.Begin()
-	vs.CreateVersion(tx1, dn, data)
+	mustCreate(t, vs, tx1, dn, data)
 	vs.CommitVersion(tx1, 100)
 
 	// Verify entry exists
@@ -405,8 +411,8 @@ func TestVersionStoreDelete(t *testing.T) {
 // TestVersionStoreRollback tests rolling back uncommitted versions.
 func TestVersionStoreRollback(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -416,7 +422,7 @@ func TestVersionStoreRollback(t *testing.T) {
 
 	// Create a version
 	txn, _ := txMgr.Begin()
-	vs.CreateVersion(txn, dn, data)
+	mustCreate(t, vs, txn, dn, data)
 
 	// Verify entry exists for the transaction
 	_, err := vs.GetVisibleForTx(dn, txn.Snapshot, txn.ID)
@@ -437,8 +443,8 @@ func TestVersionStoreRollback(t *testing.T) {
 // TestVersionStoreMultipleVersions tests multiple versions of the same entry.
 func TestVersionStoreMultipleVersions(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -447,17 +453,17 @@ func TestVersionStoreMultipleVersions(t *testing.T) {
 
 	// Create version 1
 	tx1, _ := txMgr.Begin()
-	vs.CreateVersion(tx1, dn, []byte("version 1"))
+	mustCreate(t, vs, tx1, dn, []byte("version 1"))
 	vs.CommitVersion(tx1, 100)
 
 	// Create version 2
 	tx2, _ := txMgr.Begin()
-	vs.CreateVersion(tx2, dn, []byte("version 2"))
+	mustCreate(t, vs, tx2, dn, []byte("version 2"))
 	vs.CommitVersion(tx2, 200)
 
 	// Create version 3
 	tx3, _ := txMgr.Begin()
-	vs.CreateVersion(tx3, dn, []byte("version 3"))
+	mustCreate(t, vs, tx3, dn, []byte("version 3"))
 	vs.CommitVersion(tx3, 300)
 
 	// Check version chain length
@@ -494,8 +500,8 @@ func TestVersionStoreMultipleVersions(t *testing.T) {
 // TestVersionStoreWriteConflict tests write-write conflict detection.
 func TestVersionStoreWriteConflict(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -531,8 +537,8 @@ func TestVersionStoreWriteConflict(t *testing.T) {
 // TestVersionStoreGarbageCollect tests garbage collection.
 func TestVersionStoreGarbageCollect(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -542,7 +548,7 @@ func TestVersionStoreGarbageCollect(t *testing.T) {
 	// Create multiple versions
 	for i := 1; i <= 5; i++ {
 		txn, _ := txMgr.Begin()
-		vs.CreateVersion(txn, dn, []byte("version"))
+		mustCreate(t, vs, txn, dn, []byte("version"))
 		vs.CommitVersion(txn, uint64(i*100))
 	}
 
@@ -568,8 +574,8 @@ func TestVersionStoreGarbageCollect(t *testing.T) {
 // TestVersionStoreStats tests statistics gathering.
 func TestVersionStoreStats(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -578,7 +584,7 @@ func TestVersionStoreStats(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		txn, _ := txMgr.Begin()
 		dn := "cn=user" + string(rune('a'+i)) + ",dc=example,dc=com"
-		vs.CreateVersion(txn, dn, []byte("data"))
+		mustCreate(t, vs, txn, dn, []byte("data"))
 		vs.CommitVersion(txn, uint64((i+1)*100))
 	}
 
@@ -594,15 +600,15 @@ func TestVersionStoreStats(t *testing.T) {
 // TestVersionStoreClear tests clearing the store.
 func TestVersionStoreClear(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
 
 	// Create some entries
 	txn, _ := txMgr.Begin()
-	vs.CreateVersion(txn, "cn=test,dc=example,dc=com", []byte("data"))
+	mustCreate(t, vs, txn, "cn=test,dc=example,dc=com", []byte("data"))
 	vs.CommitVersion(txn, 100)
 
 	if vs.EntryCount() != 1 {
@@ -634,8 +640,8 @@ func TestVersionStoreNilTransaction(t *testing.T) {
 // TestVersionStoreDeleteNonExistent tests deleting a non-existent entry.
 func TestVersionStoreDeleteNonExistent(t *testing.T) {
 	wal, tmpDir := createTestWAL(t)
-	defer os.RemoveAll(tmpDir)
-	defer wal.Close()
+	defer testutil.Remove(t, tmpDir)
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(nil)
@@ -663,7 +669,7 @@ func TestVersionStoreWithPageManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create PageManager
 	pmPath := filepath.Join(tmpDir, "test.db")
@@ -671,7 +677,7 @@ func TestVersionStoreWithPageManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create PageManager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "test.wal")
@@ -679,7 +685,7 @@ func TestVersionStoreWithPageManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	txMgr := tx.NewTxManager(wal)
 	vs := NewVersionStore(pm)

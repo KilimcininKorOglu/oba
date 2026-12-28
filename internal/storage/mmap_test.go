@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNewMmapManager(t *testing.T) {
@@ -20,14 +22,14 @@ func TestNewMmapManager(t *testing.T) {
 	// Write some initial data
 	initialSize := int64(PageSize * 4)
 	if err := file.Truncate(initialSize); err != nil {
-		file.Close()
+		testutil.Close(t, file)
 		t.Fatalf("failed to truncate file: %v", err)
 	}
 
 	// Create mmap manager
 	mm, err := NewMmapManager(file, initialSize)
 	if err != nil {
-		file.Close()
+		testutil.Close(t, file)
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
 
@@ -53,7 +55,7 @@ func TestNewMmapManager(t *testing.T) {
 		t.Errorf("failed to close mmap manager: %v", err)
 	}
 
-	file.Close()
+	testutil.NoError(t, file.Close())
 }
 
 func TestNewMmapManagerWithOptions(t *testing.T) {
@@ -64,7 +66,7 @@ func TestNewMmapManagerWithOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	opts := MmapOptions{
 		PageSize: 8192,
@@ -75,7 +77,7 @@ func TestNewMmapManagerWithOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	if mm.PageSize() != 8192 {
 		t.Errorf("expected page size 8192, got %d", mm.PageSize())
@@ -94,14 +96,14 @@ func TestMmapManagerGetPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 4)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	// Test getting valid pages
 	for i := PageID(0); i < 4; i++ {
@@ -132,14 +134,14 @@ func TestMmapManagerGetPageRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 8)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	// Test getting a range of pages
 	data, err := mm.GetPageRange(2, 3)
@@ -173,14 +175,14 @@ func TestMmapManagerReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 4)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	// Write test data
 	testData := []byte("Hello, Memory-Mapped I/O!")
@@ -219,14 +221,14 @@ func TestMmapManagerZeroCopyRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 2)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	// Write data directly to the mmap'd region
 	page, err := mm.GetPage(0)
@@ -269,14 +271,14 @@ func TestMmapManagerRemap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	initialSize := int64(PageSize * 2)
 	mm, err := NewMmapManager(file, initialSize)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	// Write data to first page
 	testData := []byte("Data before remap")
@@ -331,14 +333,13 @@ func TestMmapManagerSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 2)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
 
 	// Write data
 	testData := []byte("Sync test data")
@@ -363,13 +364,13 @@ func TestMmapManagerSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to reopen file: %v", err)
 	}
-	defer file2.Close()
+	defer testutil.Close(t, file2)
 
 	mm2, err := NewMmapManager(file2, size)
 	if err != nil {
 		t.Fatalf("failed to create second mmap manager: %v", err)
 	}
-	defer mm2.Close()
+	defer testutil.Close(t, mm2)
 
 	// Verify data persisted
 	page2, err := mm2.GetPage(0)
@@ -390,7 +391,7 @@ func TestMmapManagerClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	mm, err := NewMmapManager(file, int64(PageSize))
 	if err != nil {
@@ -437,24 +438,24 @@ func TestMmapManagerReadOnly(t *testing.T) {
 
 	size := int64(PageSize * 2)
 	if err := file.Truncate(size); err != nil {
-		file.Close()
+		testutil.Close(t, file)
 		t.Fatalf("failed to truncate: %v", err)
 	}
 
 	// Write some data
 	testData := []byte("Read-only test data")
 	if _, err := file.WriteAt(testData, 0); err != nil {
-		file.Close()
+		testutil.Close(t, file)
 		t.Fatalf("failed to write initial data: %v", err)
 	}
-	file.Close()
+	testutil.NoError(t, file.Close())
 
 	// Open in read-only mode
 	file, err = os.Open(filePath)
 	if err != nil {
 		t.Fatalf("failed to open file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	opts := MmapOptions{
 		PageSize: PageSize,
@@ -465,7 +466,7 @@ func TestMmapManagerReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create read-only mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	if !mm.IsReadOnly() {
 		t.Error("expected IsReadOnly to return true")
@@ -502,14 +503,14 @@ func TestMmapManagerGetData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(t, file)
 
 	size := int64(PageSize * 4)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		t.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(t, mm)
 
 	data, err := mm.GetData()
 	if err != nil {
@@ -554,14 +555,14 @@ func BenchmarkMmapGetPage(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(b, file)
 
 	size := int64(PageSize * 1000)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -583,14 +584,14 @@ func BenchmarkMmapReadAt(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(b, file)
 
 	size := int64(PageSize * 1000)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	buf := make([]byte, PageSize)
 
@@ -614,14 +615,14 @@ func BenchmarkMmapWriteAt(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(b, file)
 
 	size := int64(PageSize * 1000)
 	mm, err := NewMmapManager(file, size)
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	buf := make([]byte, PageSize)
 	for i := range buf {
@@ -649,14 +650,14 @@ func BenchmarkMmapZeroCopyVsRegularRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create mmap file: %v", err)
 	}
-	defer mmapFile.Close()
+	defer testutil.Close(b, mmapFile)
 
 	size := int64(PageSize * 100)
 	mm, err := NewMmapManager(mmapFile, size)
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	// Setup regular file
 	regularPath := filepath.Join(tmpDir, "bench_regular.db")
@@ -664,7 +665,7 @@ func BenchmarkMmapZeroCopyVsRegularRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create regular file: %v", err)
 	}
-	defer regularFile.Close()
+	defer testutil.Close(b, regularFile)
 
 	if err := regularFile.Truncate(size); err != nil {
 		b.Fatalf("failed to truncate regular file: %v", err)
@@ -702,7 +703,7 @@ func BenchmarkMmapSequentialRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(b, file)
 
 	numPages := 1000
 	size := int64(PageSize * numPages)
@@ -710,10 +711,10 @@ func BenchmarkMmapSequentialRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	// Hint sequential access
-	_ = mm.MadviseSequential()
+	testutil.NoError(b, mm.MadviseSequential())
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -736,7 +737,7 @@ func BenchmarkMmapRandomRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create test file: %v", err)
 	}
-	defer file.Close()
+	defer testutil.Close(b, file)
 
 	numPages := 1000
 	size := int64(PageSize * numPages)
@@ -744,10 +745,10 @@ func BenchmarkMmapRandomRead(b *testing.B) {
 	if err != nil {
 		b.Fatalf("failed to create mmap manager: %v", err)
 	}
-	defer mm.Close()
+	defer testutil.Close(b, mm)
 
 	// Hint random access
-	_ = mm.MadviseRandom()
+	testutil.NoError(b, mm.MadviseRandom())
 
 	// Generate pseudo-random page access pattern
 	pattern := make([]PageID, numPages)

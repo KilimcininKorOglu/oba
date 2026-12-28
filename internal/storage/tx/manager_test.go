@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // testWAL creates a temporary WAL for testing.
@@ -23,13 +24,13 @@ func testWAL(t *testing.T) (*storage.WAL, func()) {
 	walPath := filepath.Join(tmpDir, "test.wal")
 	wal, err := storage.OpenWAL(walPath)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to open WAL: %v", err)
 	}
 
 	cleanup := func() {
-		wal.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, wal)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return wal, cleanup
@@ -419,7 +420,7 @@ func TestTxManagerGetActiveTransactions(t *testing.T) {
 	}
 
 	// Commit one
-	tm.Commit(tx2)
+	testutil.NoError(t, tm.Commit(tx2))
 
 	active = tm.GetActiveTransactions()
 	if len(active) != 2 {
@@ -427,7 +428,7 @@ func TestTxManagerGetActiveTransactions(t *testing.T) {
 	}
 
 	// Rollback one
-	tm.Rollback(tx1)
+	testutil.NoError(t, tm.Rollback(tx1))
 
 	active = tm.GetActiveTransactions()
 	if len(active) != 1 {
@@ -494,7 +495,7 @@ func TestTxIDsAreUniqueAndMonotonic(t *testing.T) {
 		prevID = tx.ID
 
 		// Commit to free up
-		tm.Commit(tx)
+		testutil.NoError(t, tm.Commit(tx))
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestNewInternalNode(t *testing.T) {
@@ -797,15 +798,15 @@ func TestLeafLinkingMaintained(t *testing.T) {
 	buf2 := make([]byte, storage.PageSize)
 	buf3 := make([]byte, storage.PageSize)
 
-	leaf1.Serialize(buf1)
-	leaf2.Serialize(buf2)
-	leaf3.Serialize(buf3)
+	testutil.Must(leaf1.Serialize(buf1))(t)
+	testutil.Must(leaf2.Serialize(buf2))(t)
+	testutil.Must(leaf3.Serialize(buf3))(t)
 
 	// Deserialize and verify links
 	r1, r2, r3 := &BPlusNode{}, &BPlusNode{}, &BPlusNode{}
-	r1.Deserialize(buf1, 1)
-	r2.Deserialize(buf2, 2)
-	r3.Deserialize(buf3, 3)
+	testutil.NoError(t, r1.Deserialize(buf1, 1))
+	testutil.NoError(t, r2.Deserialize(buf2, 2))
+	testutil.NoError(t, r3.Deserialize(buf3, 3))
 
 	// Verify forward links
 	if r1.Next != 2 {

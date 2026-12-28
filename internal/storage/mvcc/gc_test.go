@@ -10,6 +10,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // --- Test Helpers ---
@@ -27,7 +28,7 @@ func createTestGCEnvironment(t *testing.T) (*GarbageCollector, *VersionStore, *S
 	dataPath := filepath.Join(tmpDir, "data.oba")
 	pm, err := storage.OpenPageManager(dataPath, storage.DefaultOptions())
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
@@ -35,8 +36,8 @@ func createTestGCEnvironment(t *testing.T) (*GarbageCollector, *VersionStore, *S
 	walPath := filepath.Join(tmpDir, "test.wal")
 	wal, err := storage.OpenWAL(walPath)
 	if err != nil {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create WAL: %v", err)
 	}
 
@@ -56,11 +57,12 @@ func createTestGCEnvironment(t *testing.T) (*GarbageCollector, *VersionStore, *S
 }
 
 // cleanupTestGCEnvironment cleans up the test environment.
-func cleanupTestGCEnvironment(gc *GarbageCollector, tmpDir string) {
+func cleanupTestGCEnvironment(t *testing.T, gc *GarbageCollector, tmpDir string) {
+	t.Helper()
 	if gc != nil {
-		gc.Close()
+		testutil.Close(t, gc)
 	}
-	os.RemoveAll(tmpDir)
+	testutil.Remove(t, tmpDir)
 }
 
 // --- GarbageCollector Creation Tests ---
@@ -68,7 +70,7 @@ func cleanupTestGCEnvironment(gc *GarbageCollector, tmpDir string) {
 // TestNewGarbageCollector tests the creation of a new GarbageCollector.
 func TestNewGarbageCollector(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	if gc == nil {
 		t.Fatal("expected non-nil GarbageCollector")
@@ -90,7 +92,7 @@ func TestNewGarbageCollectorWithConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	config := GCConfig{
 		Interval:      5 * time.Second,
@@ -99,7 +101,7 @@ func TestNewGarbageCollectorWithConfig(t *testing.T) {
 	}
 
 	gc := NewGarbageCollectorWithConfig(nil, nil, nil, config)
-	defer gc.Close()
+	defer testutil.Close(t, gc)
 
 	gotConfig := gc.GetConfig()
 	if gotConfig.Interval != 5*time.Second {
@@ -120,7 +122,7 @@ func TestNewGarbageCollectorWithZeroInterval(t *testing.T) {
 	}
 
 	gc := NewGarbageCollectorWithConfig(nil, nil, nil, config)
-	defer gc.Close()
+	defer testutil.Close(t, gc)
 
 	gotConfig := gc.GetConfig()
 	if gotConfig.Interval != DefaultGCInterval {
@@ -133,7 +135,7 @@ func TestNewGarbageCollectorWithZeroInterval(t *testing.T) {
 // TestGCStartStop tests starting and stopping the GC.
 func TestGCStartStop(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Start GC
 	err := gc.Start()
@@ -159,7 +161,7 @@ func TestGCStartStop(t *testing.T) {
 // TestGCStartAlreadyRunning tests starting when already running.
 func TestGCStartAlreadyRunning(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	err := gc.Start()
 	if err != nil {
@@ -171,13 +173,13 @@ func TestGCStartAlreadyRunning(t *testing.T) {
 		t.Errorf("expected ErrGCAlreadyRunning, got %v", err)
 	}
 
-	gc.Stop()
+	testutil.NoError(t, gc.Stop())
 }
 
 // TestGCStopNotRunning tests stopping when not running.
 func TestGCStopNotRunning(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	err := gc.Stop()
 	if err != ErrGCNotRunning {
@@ -188,9 +190,9 @@ func TestGCStopNotRunning(t *testing.T) {
 // TestGCStartAfterClose tests starting after close.
 func TestGCStartAfterClose(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
-	gc.Close()
+	testutil.Close(t, gc)
 
 	err := gc.Start()
 	if err != ErrGCClosed {
@@ -201,9 +203,9 @@ func TestGCStartAfterClose(t *testing.T) {
 // TestGCStopAfterClose tests stopping after close.
 func TestGCStopAfterClose(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
-	gc.Close()
+	testutil.Close(t, gc)
 
 	err := gc.Stop()
 	if err != ErrGCClosed {
@@ -216,7 +218,7 @@ func TestGCStopAfterClose(t *testing.T) {
 // TestGCCollectEmpty tests collecting with no versions.
 func TestGCCollectEmpty(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	pagesFreed, err := gc.Collect()
 	if err != nil {
@@ -236,7 +238,7 @@ func TestGCCollectEmpty(t *testing.T) {
 // TestGCCollectWithVersions tests collecting old versions.
 func TestGCCollectWithVersions(t *testing.T) {
 	gc, vs, sm, txMgr, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Create a transaction and add some versions
 	tx1, err := txMgr.Begin()
@@ -291,11 +293,11 @@ func TestGCCollectWithVersions(t *testing.T) {
 // TestGCCollectPreservesActiveSnapshots tests that active snapshots are preserved.
 func TestGCCollectPreservesActiveSnapshots(t *testing.T) {
 	gc, vs, sm, txMgr, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Create initial version
 	tx1, _ := txMgr.Begin()
-	vs.CreateVersion(tx1, "uid=bob,ou=users,dc=example,dc=com", []byte("version1"))
+	mustCreate(t, vs, tx1, "uid=bob,ou=users,dc=example,dc=com", []byte("version1"))
 	commitTS1 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx1, commitTS1)
 	tx1.SetState(tx.TxCommitted)
@@ -306,7 +308,7 @@ func TestGCCollectPreservesActiveSnapshots(t *testing.T) {
 
 	// Create a new version
 	tx3, _ := txMgr.Begin()
-	vs.CreateVersion(tx3, "uid=bob,ou=users,dc=example,dc=com", []byte("version2"))
+	mustCreate(t, vs, tx3, "uid=bob,ou=users,dc=example,dc=com", []byte("version2"))
 	commitTS2 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx3, commitTS2)
 	tx3.SetState(tx.TxCommitted)
@@ -328,7 +330,7 @@ func TestGCCollectPreservesActiveSnapshots(t *testing.T) {
 	}
 
 	// Release the snapshot
-	sm.ReleaseSnapshot(snapshot)
+	testutil.NoError(t, sm.ReleaseSnapshot(snapshot))
 
 	// Run GC again - now version1 can be collected
 	_, err = gc.Collect()
@@ -340,9 +342,9 @@ func TestGCCollectPreservesActiveSnapshots(t *testing.T) {
 // TestGCCollectAfterClose tests collecting after close.
 func TestGCCollectAfterClose(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
-	gc.Close()
+	testutil.Close(t, gc)
 
 	_, err := gc.Collect()
 	if err != ErrGCClosed {
@@ -355,19 +357,19 @@ func TestGCCollectAfterClose(t *testing.T) {
 // TestGCCollectEntry tests collecting a specific entry.
 func TestGCCollectEntry(t *testing.T) {
 	gc, vs, sm, txMgr, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	dn := "uid=charlie,ou=users,dc=example,dc=com"
 
 	// Create multiple versions
 	tx1, _ := txMgr.Begin()
-	vs.CreateVersion(tx1, dn, []byte("v1"))
+	mustCreate(t, vs, tx1, dn, []byte("v1"))
 	commitTS1 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx1, commitTS1)
 	tx1.SetState(tx.TxCommitted)
 
 	tx2, _ := txMgr.Begin()
-	vs.CreateVersion(tx2, dn, []byte("v2"))
+	mustCreate(t, vs, tx2, dn, []byte("v2"))
 	commitTS2 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx2, commitTS2)
 	tx2.SetState(tx.TxCommitted)
@@ -382,7 +384,7 @@ func TestGCCollectEntry(t *testing.T) {
 // TestGCCollectEntryNotFound tests collecting a non-existent entry.
 func TestGCCollectEntryNotFound(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	err := gc.CollectEntry("uid=nonexistent,dc=example,dc=com")
 	if err != ErrEntryNotFound {
@@ -393,9 +395,9 @@ func TestGCCollectEntryNotFound(t *testing.T) {
 // TestGCCollectEntryAfterClose tests collecting entry after close.
 func TestGCCollectEntryAfterClose(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
-	gc.Close()
+	testutil.Close(t, gc)
 
 	err := gc.CollectEntry("uid=test,dc=example,dc=com")
 	if err != ErrGCClosed {
@@ -408,7 +410,7 @@ func TestGCCollectEntryAfterClose(t *testing.T) {
 // TestGCStats tests statistics tracking.
 func TestGCStats(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Initial stats
 	stats := gc.Stats()
@@ -417,9 +419,11 @@ func TestGCStats(t *testing.T) {
 	}
 
 	// Run GC multiple times
-	gc.Collect()
-	gc.Collect()
-	gc.Collect()
+	for range 3 {
+		if _, err := gc.Collect(); err != nil {
+			t.Fatalf("Collect: %v", err)
+		}
+	}
 
 	stats = gc.Stats()
 	if stats.TotalRuns != 3 {
@@ -436,7 +440,7 @@ func TestGCStats(t *testing.T) {
 // TestGCSetInterval tests setting the GC interval.
 func TestGCSetInterval(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	newInterval := 10 * time.Second
 	gc.SetInterval(newInterval)
@@ -452,7 +456,7 @@ func TestGCSetInterval(t *testing.T) {
 // TestGCTriggerCollect tests triggering an immediate GC.
 func TestGCTriggerCollect(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	pagesFreed, err := gc.TriggerCollect()
 	if err != nil {
@@ -474,7 +478,7 @@ func TestGCTriggerCollect(t *testing.T) {
 // TestGCGetters tests getter methods.
 func TestGCGetters(t *testing.T) {
 	gc, vs, sm, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	if gc.GetVersionStore() != vs {
 		t.Error("GetVersionStore returned wrong value")
@@ -494,7 +498,7 @@ func TestGCGetters(t *testing.T) {
 // TestGCClose tests closing the GC.
 func TestGCClose(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	err := gc.Close()
 	if err != nil {
@@ -511,7 +515,7 @@ func TestGCClose(t *testing.T) {
 // TestGCCloseWhileRunning tests closing while GC is running.
 func TestGCCloseWhileRunning(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	err := gc.Start()
 	if err != nil {
@@ -533,13 +537,13 @@ func TestGCCloseWhileRunning(t *testing.T) {
 // TestGCConcurrentCollect tests concurrent GC operations.
 func TestGCConcurrentCollect(t *testing.T) {
 	gc, vs, sm, txMgr, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	// Create some versions
 	for i := 0; i < 10; i++ {
 		txn, _ := txMgr.Begin()
 		dn := "uid=user" + string(rune('0'+i)) + ",ou=users,dc=example,dc=com"
-		vs.CreateVersion(txn, dn, []byte("data"))
+		mustCreate(t, vs, txn, dn, []byte("data"))
 		commitTS := sm.AdvanceTimestamp()
 		vs.CommitVersion(txn, commitTS)
 		txn.SetState(tx.TxCommitted)
@@ -554,7 +558,9 @@ func TestGCConcurrentCollect(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
-				gc.Collect()
+				if _, err := gc.Collect(); err != nil {
+					t.Errorf("Collect: %v", err)
+				}
 			}
 		}()
 	}
@@ -571,7 +577,7 @@ func TestGCConcurrentCollect(t *testing.T) {
 // TestGCConcurrentStartStop tests concurrent start/stop operations.
 func TestGCConcurrentStartStop(t *testing.T) {
 	gc, _, _, _, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	var wg sync.WaitGroup
 	numGoroutines := 10
@@ -603,14 +609,14 @@ func TestGCBackgroundRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create GC with short interval
 	config := GCConfig{
 		Interval: 50 * time.Millisecond,
 	}
 	gc := NewGarbageCollectorWithConfig(nil, nil, nil, config)
-	defer gc.Close()
+	defer testutil.Close(t, gc)
 
 	err = gc.Start()
 	if err != nil {
@@ -636,7 +642,7 @@ func TestGCBackgroundRun(t *testing.T) {
 // TestGCWithNilDependencies tests GC with nil dependencies.
 func TestGCWithNilDependencies(t *testing.T) {
 	gc := NewGarbageCollector(nil, nil, nil)
-	defer gc.Close()
+	defer testutil.Close(t, gc)
 
 	// Should not panic
 	pagesFreed, err := gc.Collect()
@@ -652,7 +658,7 @@ func TestGCWithNilDependencies(t *testing.T) {
 // TestGCCollectEntryWithNilVersionStore tests CollectEntry with nil version store.
 func TestGCCollectEntryWithNilVersionStore(t *testing.T) {
 	gc := NewGarbageCollector(nil, nil, nil)
-	defer gc.Close()
+	defer testutil.Close(t, gc)
 
 	// Should return nil (no error) when version store is nil
 	err := gc.CollectEntry("uid=test,dc=example,dc=com")
@@ -666,20 +672,20 @@ func TestGCCollectEntryWithNilVersionStore(t *testing.T) {
 // TestGCCollectDeletedEntry tests collecting a deleted entry.
 func TestGCCollectDeletedEntry(t *testing.T) {
 	gc, vs, sm, txMgr, tmpDir := createTestGCEnvironment(t)
-	defer cleanupTestGCEnvironment(gc, tmpDir)
+	defer cleanupTestGCEnvironment(t, gc, tmpDir)
 
 	dn := "uid=deleted,ou=users,dc=example,dc=com"
 
 	// Create an entry
 	tx1, _ := txMgr.Begin()
-	vs.CreateVersion(tx1, dn, []byte("data"))
+	mustCreate(t, vs, tx1, dn, []byte("data"))
 	commitTS1 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx1, commitTS1)
 	tx1.SetState(tx.TxCommitted)
 
 	// Delete the entry
 	tx2, _ := txMgr.Begin()
-	vs.DeleteVersion(tx2, dn)
+	testutil.NoError(t, vs.DeleteVersion(tx2, dn))
 	commitTS2 := sm.AdvanceTimestamp()
 	vs.CommitVersion(tx2, commitTS2)
 	tx2.SetState(tx.TxCommitted)

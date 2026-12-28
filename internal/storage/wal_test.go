@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestWALRecordTypes tests WALType string representation.
@@ -298,7 +300,7 @@ func TestOpenWAL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Verify file was created
 	if _, err := os.Stat(walPath); os.IsNotExist(err) {
@@ -320,7 +322,7 @@ func TestWALAppend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Append records
 	record1 := NewWALRecord(0, 100, WALBegin)
@@ -365,7 +367,7 @@ func TestWALSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Append a record
 	record := NewWALRecord(0, 100, WALBegin)
@@ -435,7 +437,7 @@ func TestWALIterator(t *testing.T) {
 		t.Errorf("Iterated %d records, want %d", count, len(expectedLSNs))
 	}
 
-	wal.Close()
+	testutil.NoError(t, wal.Close())
 }
 
 // TestWALIteratorFromMiddle tests iterating from a specific LSN.
@@ -486,7 +488,7 @@ func TestWALIteratorFromMiddle(t *testing.T) {
 		t.Errorf("Iterated %d records, want %d", count, len(expectedLSNs))
 	}
 
-	wal.Close()
+	testutil.NoError(t, wal.Close())
 }
 
 // TestWALRecovery tests WAL recovery after reopening.
@@ -525,7 +527,7 @@ func TestWALRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() (reopen) error = %v", err)
 	}
-	defer wal2.Close()
+	defer testutil.Close(t, wal2)
 
 	// Verify LSN continues from where it left off
 	if wal2.CurrentLSN() != 4 {
@@ -563,7 +565,7 @@ func TestWALTruncate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Append 5 records
 	for i := 0; i < 5; i++ {
@@ -618,7 +620,7 @@ func TestWALTruncateAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Append 3 records
 	for i := 0; i < 3; i++ {
@@ -690,7 +692,7 @@ func TestWALLSNMonotonicallyIncreasing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	var prevLSN uint64 = 0
 
@@ -719,7 +721,7 @@ func TestWALLargeRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() error = %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Create a large record (but within limits)
 	largeData := make([]byte, 10000)
@@ -815,7 +817,7 @@ func TestWALLargeRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() reopen error = %v", err)
 	}
-	defer wal2.Close()
+	defer testutil.Close(t, wal2)
 
 	// Read the record back via iterator
 	iter := wal2.Iterator(1)
@@ -888,7 +890,7 @@ func TestWALLargeRecordMultiple(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenWAL() reopen error = %v", err)
 	}
-	defer wal2.Close()
+	defer testutil.Close(t, wal2)
 
 	// Verify all records via iterator
 	iter := wal2.Iterator(1)

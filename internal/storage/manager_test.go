@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // =============================================================================
@@ -208,14 +210,14 @@ func createTempDir(t *testing.T) string {
 
 func TestOpenPageManagerNew(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	if pm.TotalPages() != DefaultInitialPages {
 		t.Errorf("TotalPages() = %v, want %v", pm.TotalPages(), DefaultInitialPages)
@@ -236,7 +238,7 @@ func TestOpenPageManagerNew(t *testing.T) {
 
 func TestOpenPageManagerExisting(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 
@@ -261,7 +263,7 @@ func TestOpenPageManagerExisting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Second OpenPageManager failed: %v", err)
 	}
-	defer pm2.Close()
+	defer testutil.Close(t, pm2)
 
 	// Verify header is valid
 	header := pm2.Header()
@@ -281,7 +283,7 @@ func TestOpenPageManagerExisting(t *testing.T) {
 
 func TestOpenPageManagerNoCreate(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "nonexistent.oba")
 	opts := DefaultOptions()
@@ -295,14 +297,14 @@ func TestOpenPageManagerNoCreate(t *testing.T) {
 
 func TestPageManagerAllocatePage(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	initialFree := pm.FreePageCount()
 
@@ -337,14 +339,14 @@ func TestPageManagerAllocatePage(t *testing.T) {
 
 func TestPageManagerFreePage(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate a page
 	id, err := pm.AllocatePage(PageTypeData)
@@ -376,14 +378,14 @@ func TestPageManagerFreePage(t *testing.T) {
 
 func TestPageManagerFreePageReuse(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate and free a page
 	id1, err := pm.AllocatePage(PageTypeData)
@@ -408,14 +410,14 @@ func TestPageManagerFreePageReuse(t *testing.T) {
 
 func TestPageManagerFreePageErrors(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Cannot free page 0 (header)
 	if err := pm.FreePage(0); err != ErrCannotFreeHeader {
@@ -429,7 +431,7 @@ func TestPageManagerFreePageErrors(t *testing.T) {
 
 	// Allocate and free a page
 	id, _ := pm.AllocatePage(PageTypeData)
-	pm.FreePage(id)
+	testutil.NoError(t, pm.FreePage(id))
 
 	// Cannot free already free page
 	if err := pm.FreePage(id); err != ErrPageAlreadyFree {
@@ -439,14 +441,14 @@ func TestPageManagerFreePageErrors(t *testing.T) {
 
 func TestPageManagerReadWritePage(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate a page
 	id, err := pm.AllocatePage(PageTypeData)
@@ -489,14 +491,14 @@ func TestPageManagerReadWritePage(t *testing.T) {
 
 func TestPageManagerReadPageErrors(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Cannot read page 0
 	if _, err := pm.ReadPage(0); err != ErrInvalidPageID {
@@ -511,20 +513,20 @@ func TestPageManagerReadPageErrors(t *testing.T) {
 
 func TestPageManagerSync(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate and write a page
 	id, _ := pm.AllocatePage(PageTypeData)
 	page, _ := pm.ReadPage(id)
 	copy(page.Data, []byte("test data"))
-	pm.WritePage(page)
+	testutil.NoError(t, pm.WritePage(page))
 
 	// Sync should not error
 	if err := pm.Sync(); err != nil {
@@ -534,7 +536,7 @@ func TestPageManagerSync(t *testing.T) {
 
 func TestPageManagerFileGrowth(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	opts := DefaultOptions()
@@ -544,7 +546,7 @@ func TestPageManagerFileGrowth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	initialTotal := pm.TotalPages()
 
@@ -569,14 +571,14 @@ func TestPageManagerFileGrowth(t *testing.T) {
 
 func TestPageManagerStats(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	stats := pm.Stats()
 
@@ -596,7 +598,7 @@ func TestPageManagerStats(t *testing.T) {
 
 func TestPageManagerReadOnly(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 
@@ -605,7 +607,7 @@ func TestPageManagerReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	pm1.Close()
+	testutil.NoError(t, pm1.Close())
 
 	// Open in read-only mode
 	opts := DefaultOptions()
@@ -614,7 +616,7 @@ func TestPageManagerReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager read-only failed: %v", err)
 	}
-	defer pm2.Close()
+	defer testutil.Close(t, pm2)
 
 	if !pm2.IsReadOnly() {
 		t.Error("IsReadOnly() should return true")
@@ -629,7 +631,7 @@ func TestPageManagerReadOnly(t *testing.T) {
 
 func TestPageManagerConcurrentAccess(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	opts := DefaultOptions()
@@ -639,7 +641,7 @@ func TestPageManagerConcurrentAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	var wg sync.WaitGroup
 	errors := make(chan error, 100)
@@ -689,7 +691,7 @@ func TestPageManagerConcurrentAccess(t *testing.T) {
 
 func TestPageManagerCloseErrors(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
@@ -727,7 +729,7 @@ func TestPageManagerCloseErrors(t *testing.T) {
 
 func TestPageManagerSyncOnWrite(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	opts := DefaultOptions()
@@ -737,7 +739,7 @@ func TestPageManagerSyncOnWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate and write - should sync after each write
 	id, err := pm.AllocatePage(PageTypeData)
@@ -754,14 +756,14 @@ func TestPageManagerSyncOnWrite(t *testing.T) {
 
 func TestPageManagerMultiplePageTypes(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	pageTypes := []PageType{
 		PageTypeData,
@@ -791,7 +793,7 @@ func TestPageManagerMultiplePageTypes(t *testing.T) {
 
 func TestPageManagerPersistence(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	testData := []byte("persistence test data")
@@ -806,15 +808,15 @@ func TestPageManagerPersistence(t *testing.T) {
 	page, _ := pm1.ReadPage(id)
 	copy(page.Data, testData)
 	page.Header.ItemCount = 42
-	pm1.WritePage(page)
-	pm1.Close()
+	testutil.NoError(t, pm1.WritePage(page))
+	testutil.NoError(t, pm1.Close())
 
 	// Reopen and verify
 	pm2, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager reopen failed: %v", err)
 	}
-	defer pm2.Close()
+	defer testutil.Close(t, pm2)
 
 	page2, err := pm2.ReadPage(id)
 	if err != nil {
@@ -914,7 +916,7 @@ func TestDefaultOptions(t *testing.T) {
 
 func TestPageManagerAllocateAllPages(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	opts := DefaultOptions()
@@ -924,7 +926,7 @@ func TestPageManagerAllocateAllPages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Allocate all available pages
 	allocated := make([]PageID, 0)
@@ -948,14 +950,14 @@ func TestPageManagerAllocateAllPages(t *testing.T) {
 
 func TestPageManagerWritePageErrors(t *testing.T) {
 	dir := createTempDir(t)
-	defer os.RemoveAll(dir)
+	defer testutil.Remove(t, dir)
 
 	path := filepath.Join(dir, "test.oba")
 	pm, err := OpenPageManager(path, DefaultOptions())
 	if err != nil {
 		t.Fatalf("OpenPageManager failed: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Cannot write page 0
 	page := NewPage(0, PageTypeData)

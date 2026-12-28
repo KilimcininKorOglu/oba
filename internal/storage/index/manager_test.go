@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/btree"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // Helper function to create a temporary page manager for testing.
@@ -25,13 +26,13 @@ func createTestPageManager(t *testing.T) (*storage.PageManager, func()) {
 
 	pm, err := storage.OpenPageManager(dbPath, opts)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
 	cleanup := func() {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return pm, cleanup
@@ -139,7 +140,7 @@ func TestNewIndexManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Verify default indexes were created
 	defaultAttrs := DefaultIndexedAttributes()
@@ -166,7 +167,7 @@ func TestNewIndexManagerRecoversFromCorruptedMetadata(t *testing.T) {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
 	metaPageID := im.metadataPageID
-	im.Close()
+	testutil.Close(t, im)
 
 	// Corrupt metadata count so parser reads some entries then fails.
 	page, err := pm.ReadPage(metaPageID)
@@ -182,7 +183,7 @@ func TestNewIndexManagerRecoversFromCorruptedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected recovery from corrupted metadata, got error: %v", err)
 	}
-	defer imRecovered.Close()
+	defer testutil.Close(t, imRecovered)
 
 	for _, attr := range DefaultIndexedAttributes() {
 		if _, exists := imRecovered.GetIndex(attr); !exists {
@@ -203,7 +204,7 @@ func TestCreateIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create a new index
 	err = im.CreateIndex("customattr", IndexEquality)
@@ -234,7 +235,7 @@ func TestCreateIndexDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create an index
 	err = im.CreateIndex("testattr", IndexEquality)
@@ -257,7 +258,7 @@ func TestCreateIndexInvalidAttribute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Empty attribute
 	err = im.CreateIndex("", IndexEquality)
@@ -280,7 +281,7 @@ func TestCreateIndexNormalization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create with uppercase
 	err = im.CreateIndex("TESTATTR", IndexEquality)
@@ -311,7 +312,7 @@ func TestDropIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create an index
 	err = im.CreateIndex("dropme", IndexEquality)
@@ -344,7 +345,7 @@ func TestDropIndexNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	err = im.DropIndex("nonexistent")
 	if err != ErrIndexNotFound {
@@ -361,7 +362,7 @@ func TestIndexPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	dbPath := filepath.Join(tmpDir, "test.db")
 
@@ -377,15 +378,15 @@ func TestIndexPersistence(t *testing.T) {
 
 		im, err := NewIndexManager(pm)
 		if err != nil {
-			pm.Close()
+			testutil.Close(t, pm)
 			t.Fatalf("failed to create index manager: %v", err)
 		}
 
 		// Create a custom index
 		err = im.CreateIndex("customattr", IndexPresence)
 		if err != nil {
-			im.Close()
-			pm.Close()
+			testutil.Close(t, im)
+			testutil.Close(t, pm)
 			t.Fatalf("failed to create index: %v", err)
 		}
 
@@ -397,13 +398,13 @@ func TestIndexPersistence(t *testing.T) {
 
 		err = im.UpdateIndexes(nil, entry)
 		if err != nil {
-			im.Close()
-			pm.Close()
+			testutil.Close(t, im)
+			testutil.Close(t, pm)
 			t.Fatalf("failed to update indexes: %v", err)
 		}
 
-		im.Close()
-		pm.Close()
+		testutil.Close(t, im)
+		testutil.Close(t, pm)
 	}()
 
 	// Reopen and verify persistence
@@ -415,13 +416,13 @@ func TestIndexPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to reopen page manager: %v", err)
 		}
-		defer pm.Close()
+		defer testutil.Close(t, pm)
 
 		im, err := NewIndexManager(pm)
 		if err != nil {
 			t.Fatalf("failed to reopen index manager: %v", err)
 		}
-		defer im.Close()
+		defer testutil.Close(t, im)
 
 		// Verify custom index exists
 		idx, exists := im.GetIndex("customattr")
@@ -454,7 +455,7 @@ func TestUpdateIndexesInsert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create an entry
 	entry := NewEntry("uid=alice,ou=users,dc=example,dc=com")
@@ -493,7 +494,7 @@ func TestUpdateIndexesDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create and insert an entry
 	entry := NewEntry("uid=bob,dc=example,dc=com")
@@ -539,7 +540,7 @@ func TestUpdateIndexesModify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create old entry
 	oldEntry := NewEntry("uid=charlie,dc=example,dc=com")
@@ -598,7 +599,7 @@ func TestSearchNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	refs, err := im.Search("uid", []byte("nonexistent"))
 	if err != nil {
@@ -618,7 +619,7 @@ func TestSearchIndexNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	_, err = im.Search("nonexistentattr", []byte("value"))
 	if err != ErrIndexNotFound {
@@ -634,7 +635,7 @@ func TestSearchRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Insert multiple entries
 	for i := 0; i < 10; i++ {
@@ -672,7 +673,7 @@ func TestListIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	indexes := im.ListIndexes()
 
@@ -690,7 +691,7 @@ func TestIndexCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	initialCount := im.IndexCount()
 
@@ -813,7 +814,7 @@ func TestMultipleEntriesSameAttribute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Insert multiple entries with the same objectclass
 	for i := 0; i < 5; i++ {
@@ -851,7 +852,7 @@ func TestConcurrentIndexOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	numGoroutines := 10
 	entriesPerGoroutine := 20
@@ -926,7 +927,7 @@ func TestCreateIndexWithDifferentTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create equality index
 	err = im.CreateIndex("eqattr", IndexEquality)
@@ -994,7 +995,7 @@ func TestSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create index manager: %v", err)
 	}
-	defer im.Close()
+	defer testutil.Close(t, im)
 
 	// Create an index
 	err = im.CreateIndex("synctest", IndexEquality)

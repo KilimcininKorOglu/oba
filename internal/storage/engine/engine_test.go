@@ -84,7 +84,7 @@ func TestOpenReadOnly(t *testing.T) {
 		// This is expected behavior - skip the test
 		t.Skipf("Read-only mode not fully supported: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Verify we can't begin a transaction
 	_, err = db.Begin()
@@ -101,7 +101,7 @@ func TestTransactionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Test Begin
 	txIface, err := db.Begin()
@@ -151,7 +151,7 @@ func TestPutGetDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Create an entry
 	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
@@ -236,7 +236,7 @@ func TestSearchByDN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Create test entries
 	entries := []*storage.Entry{
@@ -302,7 +302,7 @@ func TestIndexManagement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Create an index
 	if err := db.CreateIndex("employeenumber", storage.IndexEquality); err != nil {
@@ -333,7 +333,7 @@ func TestCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Add some data
 	txIface, err := db.Begin()
@@ -372,7 +372,7 @@ func TestStats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	stats := db.Stats()
 
@@ -411,7 +411,7 @@ func TestRollbackChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer closeTestDB(t, db)
 
 	// Begin transaction and add entry
 	txIface, err := db.Begin()

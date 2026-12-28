@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/btree"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestGenerateNgrams tests the n-gram generation function.
@@ -355,13 +356,13 @@ func setupTestPageManager(t *testing.T) (*storage.PageManager, func()) {
 	opts.InitialPages = 100
 	pm, err := storage.OpenPageManager(dataFile, opts)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("Failed to create PageManager: %v", err)
 	}
 
 	cleanup := func() {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return pm, cleanup
@@ -544,7 +545,7 @@ func TestSubstringIndexNoResults(t *testing.T) {
 		t.Fatalf("Search failed: %v", err)
 	}
 
-	if results != nil && len(results) != 0 {
+	if len(results) != 0 {
 		t.Errorf("Expected no results, got %v", results)
 	}
 }
@@ -758,7 +759,7 @@ func BenchmarkSubstringIndexSearch(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(b, tmpDir)
 
 	dataFile := filepath.Join(tmpDir, "bench.oba")
 	opts := storage.DefaultOptions()
@@ -767,7 +768,7 @@ func BenchmarkSubstringIndexSearch(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create PageManager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(b, pm)
 
 	si, err := NewSubstringIndex(pm)
 	if err != nil {
@@ -785,6 +786,8 @@ func BenchmarkSubstringIndexSearch(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		si.Search("*admin*")
+		if _, err := si.Search("*admin*"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

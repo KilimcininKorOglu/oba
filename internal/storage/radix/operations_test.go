@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // Helper function to create a temporary page manager for testing.
@@ -23,13 +24,13 @@ func createTestPageManager(t *testing.T) (*storage.PageManager, func()) {
 
 	pm, err := storage.OpenPageManager(dbPath, opts)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create page manager: %v", err)
 	}
 
 	cleanup := func() {
-		pm.Close()
-		os.RemoveAll(tmpDir)
+		testutil.Close(t, pm)
+		testutil.Remove(t, tmpDir)
 	}
 
 	return pm, cleanup
@@ -1087,7 +1088,7 @@ func TestRadixTreePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	dbPath := filepath.Join(tmpDir, "test.db")
 	opts := storage.DefaultOptions()
@@ -1113,14 +1114,14 @@ func TestRadixTreePersistence(t *testing.T) {
 	}
 
 	// Close
-	pm.Close()
+	testutil.Close(t, pm)
 
 	// Reopen
 	pm2, err := storage.OpenPageManager(dbPath, opts)
 	if err != nil {
 		t.Fatalf("failed to reopen page manager: %v", err)
 	}
-	defer pm2.Close()
+	defer testutil.Close(t, pm2)
 
 	tree2, err := NewRadixTreeWithRoot(pm2, rootPageID)
 	if err != nil {

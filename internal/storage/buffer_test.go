@@ -1,10 +1,27 @@
 package storage
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
+
+func putPage(t *testing.T, bp *BufferPool, id PageID, data []byte) {
+	t.Helper()
+	if _, err := bp.Put(id, data); err != nil {
+		t.Fatalf("Put(%d): %v", id, err)
+	}
+}
+
+func putEmpty(t *testing.T, bp *BufferPool, ids ...PageID) {
+	t.Helper()
+	for _, id := range ids {
+		putPage(t, bp, id, nil)
+	}
+}
 
 // =============================================================================
 // LRU Cache Tests
@@ -227,7 +244,7 @@ func TestBufferPoolGet(t *testing.T) {
 	data := make([]byte, PageSize)
 	data[0] = 0xCD
 
-	bp.Put(1, data)
+	putPage(t, bp, 1, data)
 
 	page, ok := bp.Get(1)
 	if !ok {
@@ -248,11 +265,11 @@ func TestBufferPoolPutUpdate(t *testing.T) {
 
 	data1 := make([]byte, PageSize)
 	data1[0] = 0x11
-	bp.Put(1, data1)
+	putPage(t, bp, 1, data1)
 
 	data2 := make([]byte, PageSize)
 	data2[0] = 0x22
-	bp.Put(1, data2)
+	putPage(t, bp, 1, data2)
 
 	page, _ := bp.Get(1)
 	if page.Data()[0] != 0x22 {
@@ -266,7 +283,7 @@ func TestBufferPoolPutUpdate(t *testing.T) {
 func TestBufferPoolPin(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	if err := bp.Pin(1); err != nil {
 		t.Fatalf("Pin failed: %v", err)
@@ -278,7 +295,7 @@ func TestBufferPoolPin(t *testing.T) {
 	}
 
 	// Pin again
-	bp.Pin(1)
+	testutil.NoError(t, bp.Pin(1))
 	page, _ = bp.Get(1)
 	if page.PinCount() != 2 {
 		t.Errorf("Pin count should be 2, got %d", page.PinCount())
@@ -297,9 +314,9 @@ func TestBufferPoolPinNotFound(t *testing.T) {
 func TestBufferPoolUnpin(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Pin(1)
-	bp.Pin(1)
+	putEmpty(t, bp, 1)
+	testutil.NoError(t, bp.Pin(1))
+	testutil.NoError(t, bp.Pin(1))
 
 	if err := bp.Unpin(1); err != nil {
 		t.Fatalf("Unpin failed: %v", err)
@@ -323,7 +340,7 @@ func TestBufferPoolUnpinNotFound(t *testing.T) {
 func TestBufferPoolUnpinNegative(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	err := bp.Unpin(1)
 	if err != ErrNegativePinCount {
@@ -334,7 +351,7 @@ func TestBufferPoolUnpinNegative(t *testing.T) {
 func TestBufferPoolMarkDirty(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	if err := bp.MarkDirty(1); err != nil {
 		t.Fatalf("MarkDirty failed: %v", err)
@@ -366,9 +383,7 @@ func TestBufferPoolEvictLRU(t *testing.T) {
 	bp := NewBufferPool(3, PageSize)
 
 	// Add 3 pages
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putEmpty(t, bp, 1, 2, 3)
 
 	// Evict should remove page 1 (LRU)
 	pageID, _, ok := bp.Evict()
@@ -390,12 +405,10 @@ func TestBufferPoolEvictSkipsPinned(t *testing.T) {
 	bp := NewBufferPool(3, PageSize)
 
 	// Add 3 pages
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putEmpty(t, bp, 1, 2, 3)
 
 	// Pin page 1 (the LRU)
-	bp.Pin(1)
+	testutil.NoError(t, bp.Pin(1))
 
 	// Evict should skip page 1 and remove page 2
 	pageID, _, ok := bp.Evict()
@@ -414,12 +427,10 @@ func TestBufferPoolEvictAllPinned(t *testing.T) {
 	bp := NewBufferPool(3, PageSize)
 
 	// Add and pin all pages
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.Pin(1)
-	bp.Pin(2)
-	bp.Pin(3)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.Pin(1))
+	testutil.NoError(t, bp.Pin(2))
+	testutil.NoError(t, bp.Pin(3))
 
 	// Evict should fail
 	_, _, ok := bp.Evict()
@@ -443,12 +454,11 @@ func TestBufferPoolEvictFlushesDirty(t *testing.T) {
 	// Add pages
 	data := make([]byte, PageSize)
 	data[0] = 0xFF
-	bp.Put(1, data)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putPage(t, bp, 1, data)
+	putEmpty(t, bp, 2, 3)
 
 	// Mark page 1 as dirty
-	bp.MarkDirty(1)
+	testutil.NoError(t, bp.MarkDirty(1))
 
 	// Evict should flush page 1 before evicting
 	pageID, _, ok := bp.Evict()
@@ -470,9 +480,7 @@ func TestBufferPoolEvictOnPut(t *testing.T) {
 	bp := NewBufferPool(3, PageSize)
 
 	// Fill the pool
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putEmpty(t, bp, 1, 2, 3)
 
 	// Adding a new page should trigger eviction
 	_, err := bp.Put(4, nil)
@@ -495,12 +503,10 @@ func TestBufferPoolEvictOnPutAllPinned(t *testing.T) {
 	bp := NewBufferPool(3, PageSize)
 
 	// Fill and pin all pages
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.Pin(1)
-	bp.Pin(2)
-	bp.Pin(3)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.Pin(1))
+	testutil.NoError(t, bp.Pin(2))
+	testutil.NoError(t, bp.Pin(3))
 
 	// Adding a new page should fail
 	_, err := bp.Put(4, nil)
@@ -523,11 +529,9 @@ func TestBufferPoolFlushAll(t *testing.T) {
 	})
 
 	// Add and mark pages as dirty
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.MarkDirty(1)
-	bp.MarkDirty(3)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.MarkDirty(1))
+	testutil.NoError(t, bp.MarkDirty(3))
 
 	if err := bp.FlushAll(); err != nil {
 		t.Fatalf("FlushAll failed: %v", err)
@@ -557,8 +561,8 @@ func TestBufferPoolFlushPage(t *testing.T) {
 		return nil
 	})
 
-	bp.Put(1, nil)
-	bp.MarkDirty(1)
+	putEmpty(t, bp, 1)
+	testutil.NoError(t, bp.MarkDirty(1))
 
 	if err := bp.FlushPage(1); err != nil {
 		t.Fatalf("FlushPage failed: %v", err)
@@ -583,7 +587,7 @@ func TestBufferPoolFlushPageNotDirty(t *testing.T) {
 		return nil
 	})
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	if err := bp.FlushPage(1); err != nil {
 		t.Fatalf("FlushPage failed: %v", err)
@@ -610,7 +614,7 @@ func TestBufferPoolFlushPageNotFound(t *testing.T) {
 func TestBufferPoolRemove(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	if err := bp.Remove(1); err != nil {
 		t.Fatalf("Remove failed: %v", err)
@@ -627,8 +631,8 @@ func TestBufferPoolRemove(t *testing.T) {
 func TestBufferPoolRemovePinned(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Pin(1)
+	putEmpty(t, bp, 1)
+	testutil.NoError(t, bp.Pin(1))
 
 	err := bp.Remove(1)
 	if err != ErrPagePinned {
@@ -654,8 +658,8 @@ func TestBufferPoolRemoveFlushesDirty(t *testing.T) {
 		return nil
 	})
 
-	bp.Put(1, nil)
-	bp.MarkDirty(1)
+	putEmpty(t, bp, 1)
+	testutil.NoError(t, bp.MarkDirty(1))
 
 	if err := bp.Remove(1); err != nil {
 		t.Fatalf("Remove failed: %v", err)
@@ -673,11 +677,9 @@ func TestBufferPoolRemoveFlushesDirty(t *testing.T) {
 func TestBufferPoolClear(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.MarkDirty(1)
-	bp.MarkDirty(2)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.MarkDirty(1))
+	testutil.NoError(t, bp.MarkDirty(2))
 
 	flushedCount := 0
 	bp.SetFlushCallback(func(pageID PageID, data []byte) error {
@@ -707,13 +709,11 @@ func TestBufferPoolClear(t *testing.T) {
 func TestBufferPoolStats(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.Pin(1)
-	bp.Pin(2)
-	bp.MarkDirty(2)
-	bp.MarkDirty(3)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.Pin(1))
+	testutil.NoError(t, bp.Pin(2))
+	testutil.NoError(t, bp.MarkDirty(2))
+	testutil.NoError(t, bp.MarkDirty(3))
 
 	stats := bp.Stats()
 
@@ -738,9 +738,7 @@ func TestBufferPoolStats(t *testing.T) {
 func TestBufferPoolGetAllPageIDs(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putEmpty(t, bp, 1, 2, 3)
 
 	ids := bp.GetAllPageIDs()
 	if len(ids) != 3 {
@@ -760,11 +758,9 @@ func TestBufferPoolGetAllPageIDs(t *testing.T) {
 func TestBufferPoolGetDirtyPageIDs(t *testing.T) {
 	bp := NewBufferPool(10, PageSize)
 
-	bp.Put(1, nil)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
-	bp.MarkDirty(1)
-	bp.MarkDirty(3)
+	putEmpty(t, bp, 1, 2, 3)
+	testutil.NoError(t, bp.MarkDirty(1))
+	testutil.NoError(t, bp.MarkDirty(3))
 
 	ids := bp.GetDirtyPageIDs()
 	if len(ids) != 2 {
@@ -803,7 +799,9 @@ func TestBufferPoolConcurrentAccess(t *testing.T) {
 				pageID := PageID(goroutineID*numOperations + j)
 				data := make([]byte, PageSize)
 				data[0] = byte(goroutineID)
-				bp.Put(pageID, data)
+				if _, err := bp.Put(pageID, data); err != nil {
+					t.Errorf("Put(%d): %v", pageID, err)
+				}
 			}
 		}(i)
 	}
@@ -821,7 +819,7 @@ func TestBufferPoolConcurrentGetPut(t *testing.T) {
 
 	// Pre-populate
 	for i := 0; i < 50; i++ {
-		bp.Put(PageID(i), nil)
+		putEmpty(t, bp, PageID(i))
 	}
 
 	var wg sync.WaitGroup
@@ -836,8 +834,8 @@ func TestBufferPoolConcurrentGetPut(t *testing.T) {
 				pageID := PageID(j % 50)
 				if j%2 == 0 {
 					bp.Get(pageID)
-				} else {
-					bp.Put(pageID, nil)
+				} else if _, err := bp.Put(pageID, nil); err != nil {
+					t.Errorf("Put(%d): %v", pageID, err)
 				}
 			}
 		}(i)
@@ -851,7 +849,7 @@ func TestBufferPoolConcurrentPinUnpin(t *testing.T) {
 
 	// Pre-populate
 	for i := 1; i <= 10; i++ {
-		bp.Put(PageID(i), nil)
+		putEmpty(t, bp, PageID(i))
 	}
 
 	var wg sync.WaitGroup
@@ -863,8 +861,9 @@ func TestBufferPoolConcurrentPinUnpin(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
 				pageID := PageID((j % 10) + 1)
-				bp.Pin(pageID)
-				bp.Unpin(pageID)
+				if err := errors.Join(bp.Pin(pageID), bp.Unpin(pageID)); err != nil {
+					t.Errorf("page %d: %v", pageID, err)
+				}
 			}
 		}()
 	}
@@ -898,8 +897,13 @@ func TestBufferPoolConcurrentEviction(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
 				pageID := PageID(goroutineID*100 + j)
-				bp.Put(pageID, nil)
-				bp.MarkDirty(pageID)
+				if _, err := bp.Put(pageID, nil); err != nil {
+					t.Errorf("Put(%d): %v", pageID, err)
+				}
+				// Another goroutine can evict the page before it is marked.
+				if err := bp.MarkDirty(pageID); err != nil && !errors.Is(err, ErrPageNotFound) {
+					t.Errorf("MarkDirty(%d): %v", pageID, err)
+				}
 			}
 		}(i)
 	}
@@ -921,7 +925,7 @@ func TestLRUEvictionOrder(t *testing.T) {
 
 	// Add pages in order 1, 2, 3, 4, 5
 	for i := 1; i <= 5; i++ {
-		bp.Put(PageID(i), nil)
+		putEmpty(t, bp, PageID(i))
 	}
 
 	// Access pages in order 3, 1, 5 (making 2, 4 the coldest)
@@ -993,10 +997,10 @@ func TestBufferPoolEmptyEvict(t *testing.T) {
 func TestBufferPoolSinglePage(t *testing.T) {
 	bp := NewBufferPool(1, PageSize)
 
-	bp.Put(1, nil)
+	putEmpty(t, bp, 1)
 
 	// Adding another page should evict the first
-	bp.Put(2, nil)
+	putEmpty(t, bp, 2)
 
 	if bp.Contains(1) {
 		t.Error("Page 1 should have been evicted")
@@ -1014,7 +1018,7 @@ func TestBufferPoolDataIntegrity(t *testing.T) {
 	for i := range data {
 		data[i] = byte(i % 256)
 	}
-	bp.Put(1, data)
+	putPage(t, bp, 1, data)
 
 	// Get and verify data
 	page, ok := bp.Get(1)
@@ -1037,9 +1041,8 @@ func TestBufferPoolEvictReturnsData(t *testing.T) {
 	data := make([]byte, PageSize)
 	data[0] = 0xAB
 	data[1] = 0xCD
-	bp.Put(1, data)
-	bp.Put(2, nil)
-	bp.Put(3, nil)
+	putPage(t, bp, 1, data)
+	putEmpty(t, bp, 2, 3)
 
 	// Evict should return the data
 	pageID, evictedData, ok := bp.Evict()

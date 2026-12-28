@@ -9,6 +9,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // --- Snapshot Tests ---
@@ -182,7 +183,7 @@ func createTestTxManager(t *testing.T) (*tx.TxManager, string) {
 	walPath := filepath.Join(tmpDir, "test.wal")
 	wal, err := storage.OpenWAL(walPath)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		testutil.Remove(t, tmpDir)
 		t.Fatalf("failed to create WAL: %v", err)
 	}
 
@@ -192,7 +193,7 @@ func createTestTxManager(t *testing.T) (*tx.TxManager, string) {
 // TestNewSnapshotManager tests SnapshotManager creation.
 func TestNewSnapshotManager(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -207,7 +208,7 @@ func TestNewSnapshotManager(t *testing.T) {
 // TestSnapshotManagerCreateSnapshot tests snapshot creation.
 func TestSnapshotManagerCreateSnapshot(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -247,7 +248,7 @@ func TestSnapshotManagerCreateSnapshotNilTx(t *testing.T) {
 // TestSnapshotManagerReleaseSnapshot tests snapshot release.
 func TestSnapshotManagerReleaseSnapshot(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -291,7 +292,7 @@ func TestSnapshotManagerReleaseSnapshotErrors(t *testing.T) {
 // TestSnapshotManagerGetOldestActiveSnapshot tests finding the oldest snapshot.
 func TestSnapshotManagerGetOldestActiveSnapshot(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -316,7 +317,7 @@ func TestSnapshotManagerGetOldestActiveSnapshot(t *testing.T) {
 	}
 
 	// Release s1, oldest should now be s2
-	sm.ReleaseSnapshot(s1)
+	testutil.NoError(t, sm.ReleaseSnapshot(s1))
 	if oldest := sm.GetOldestActiveSnapshot(); oldest != s2.Timestamp {
 		t.Errorf("expected oldest %d after releasing s1, got %d", s2.Timestamp, oldest)
 	}
@@ -354,7 +355,7 @@ func TestSnapshotManagerSetTimestamp(t *testing.T) {
 // TestSnapshotManagerCleanupReleasedSnapshots tests cleanup of released snapshots.
 func TestSnapshotManagerCleanupReleasedSnapshots(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -371,8 +372,8 @@ func TestSnapshotManagerCleanupReleasedSnapshots(t *testing.T) {
 	s3.AddRef() // Add extra reference
 
 	// Release once (still has one reference)
-	sm.ReleaseSnapshot(s1)
-	sm.ReleaseSnapshot(s3)
+	testutil.NoError(t, sm.ReleaseSnapshot(s1))
+	testutil.NoError(t, sm.ReleaseSnapshot(s3))
 
 	// Snapshots still in map but with one reference each
 	if sm.ActiveSnapshotCount() != 3 {
@@ -380,8 +381,8 @@ func TestSnapshotManagerCleanupReleasedSnapshots(t *testing.T) {
 	}
 
 	// Release again to fully release
-	sm.ReleaseSnapshot(s1)
-	sm.ReleaseSnapshot(s3)
+	testutil.NoError(t, sm.ReleaseSnapshot(s1))
+	testutil.NoError(t, sm.ReleaseSnapshot(s3))
 
 	// Now cleanup should find nothing (already removed on full release)
 	removed := sm.CleanupReleasedSnapshots()
@@ -397,7 +398,7 @@ func TestSnapshotManagerCleanupReleasedSnapshots(t *testing.T) {
 // TestSnapshotManagerStats tests statistics gathering.
 func TestSnapshotManagerStats(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -410,11 +411,11 @@ func TestSnapshotManagerStats(t *testing.T) {
 	_, _ = sm.CreateSnapshot(tx2)
 
 	// Release via manager (decrements ref count but doesn't remove since refCount > 0)
-	sm.ReleaseSnapshot(s1)
+	testutil.NoError(t, sm.ReleaseSnapshot(s1))
 
 	// Now s1 is still in the map but with refCount=1
 	// Release again to mark as released
-	sm.ReleaseSnapshot(s1)
+	testutil.NoError(t, sm.ReleaseSnapshot(s1))
 
 	// Now s1 should be removed from the map
 	stats := sm.Stats()
@@ -432,7 +433,7 @@ func TestSnapshotManagerStats(t *testing.T) {
 // TestSnapshotManagerConcurrency tests concurrent snapshot operations.
 func TestSnapshotManagerConcurrency(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -481,7 +482,7 @@ func TestSnapshotManagerConcurrency(t *testing.T) {
 // TestSnapshotManagerGetAllActiveSnapshots tests getting all active snapshots.
 func TestSnapshotManagerGetAllActiveSnapshots(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
@@ -504,7 +505,7 @@ func TestSnapshotManagerGetAllActiveSnapshots(t *testing.T) {
 // TestSnapshotManagerWithActiveTxIDs tests that active transaction IDs are captured.
 func TestSnapshotManagerWithActiveTxIDs(t *testing.T) {
 	txMgr, tmpDir := createTestTxManager(t)
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	sm := NewSnapshotManager(txMgr)
 
