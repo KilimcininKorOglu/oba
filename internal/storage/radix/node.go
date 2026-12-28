@@ -112,6 +112,10 @@ func (n *Node) AddChild(child *Node) {
 		return
 	}
 	firstByte := child.Key[0]
+	if replaced := n.GetChild(child.Key); replaced != nil {
+		n.SubtreeCount -= replaced.SubtreeCount
+	}
+	n.SubtreeCount += child.SubtreeCount
 	child.Parent = n
 
 	// Check if there's already a child with the same first byte
@@ -134,7 +138,6 @@ func (n *Node) AddChild(child *Node) {
 		}
 		n.ChildrenByKey[child.Key] = child
 	}
-	n.updateSubtreeCount()
 }
 
 // RemoveChild removes a child node from this node.
@@ -159,7 +162,7 @@ func (n *Node) RemoveChild(key string) *Node {
 		}
 	}
 
-	n.updateSubtreeCount()
+	n.SubtreeCount -= child.SubtreeCount
 	return child
 }
 
@@ -230,25 +233,6 @@ func (n *Node) ChildCount() int {
 		return len(n.ChildrenByKey)
 	}
 	return len(n.Children)
-}
-
-// updateSubtreeCount recalculates the subtree count based on children.
-func (n *Node) updateSubtreeCount() {
-	count := uint32(0)
-	if n.HasEntry {
-		count = 1
-	}
-	// Use ChildrenByKey if available for accurate count
-	if len(n.ChildrenByKey) > 0 {
-		for _, child := range n.ChildrenByKey {
-			count += child.SubtreeCount
-		}
-	} else {
-		for _, child := range n.Children {
-			count += child.SubtreeCount
-		}
-	}
-	n.SubtreeCount = count
 }
 
 // RecalculateSubtreeCount recursively recalculates subtree counts.

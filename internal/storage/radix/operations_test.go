@@ -1112,6 +1112,7 @@ func TestRadixTreePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to insert: %v", err)
 	}
+	testutil.NoError(t, tree.Persist())
 
 	// Close
 	testutil.Close(t, pm)
@@ -1135,6 +1136,37 @@ func TestRadixTreePersistence(t *testing.T) {
 	}
 	if pageID != 42 || slotID != 7 {
 		t.Errorf("expected (42, 7), got (%d, %d)", pageID, slotID)
+	}
+}
+
+// The cost of a write must not depend on the number of entries. A page write per
+// change needs a walk over the whole tree, so the page stays as it is until
+// Persist.
+func TestWritesLeavePageUntilPersist(t *testing.T) {
+	pm, cleanup := createTestPageManager(t)
+	defer cleanup()
+	tree := testutil.Must(NewRadixTree(pm))(t)
+	stored := func() string {
+		return string(testutil.Must(pm.ReadPage(tree.RootPageID()))(t).Data)
+	}
+	empty := stored()
+
+	const dn = "uid=alice,ou=users,dc=example,dc=com"
+	for _, write := range []func() error{
+		func() error { return tree.Insert(dn, 42, 7) },
+		func() error { return tree.Update(dn, 43, 7) },
+		func() error { return tree.Insert("uid=bob,ou=users,dc=example,dc=com", 44, 0) },
+		func() error { return tree.Delete(dn) },
+	} {
+		testutil.NoError(t, write())
+		if stored() != empty {
+			t.Fatal("a write changed the page of the tree")
+		}
+	}
+
+	testutil.NoError(t, tree.Persist())
+	if stored() == empty {
+		t.Error("Persist did not write the tree")
 	}
 }
 

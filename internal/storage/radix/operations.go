@@ -64,7 +64,9 @@ func (t *RadixTree) insertNode(components []string, pageID storage.PageID, slotI
 // 2. Traverse tree, creating nodes as needed
 // 3. Mark final node as having entry
 // 4. Update subtree counts along path
-// 5. Persist modified nodes to pages
+//
+// The change stays in memory until Persist, because a write of the page needs a
+// walk over the whole tree.
 func (t *RadixTree) Insert(dn string, pageID storage.PageID, slotID uint16) error {
 	// Parse DN into components (reverse order for tree traversal)
 	components, err := ParseDN(dn)
@@ -78,16 +80,7 @@ func (t *RadixTree) Insert(dn string, pageID storage.PageID, slotID uint16) erro
 	if err := t.insertNode(components, pageID, slotID); err != nil {
 		return err
 	}
-
-	// Mark tree as dirty and persist
 	t.markDirty()
-	if err := t.persistRoot(); err != nil {
-		// Best effort: keep operating in-memory when root page capacity is exceeded.
-		if errors.Is(err, ErrTooManyNodes) {
-			return nil
-		}
-		return err
-	}
 	return nil
 }
 
@@ -126,16 +119,7 @@ func (t *RadixTree) Delete(dn string) error {
 
 	// Clean up empty nodes (nodes with no entry and no children)
 	t.cleanupEmptyNodes(node)
-
-	// Mark tree as dirty and persist
 	t.markDirty()
-	if err := t.persistRoot(); err != nil {
-		// Best effort: keep operating in-memory when root page capacity is exceeded.
-		if errors.Is(err, ErrTooManyNodes) {
-			return nil
-		}
-		return err
-	}
 	return nil
 }
 
@@ -207,16 +191,7 @@ func (t *RadixTree) Update(dn string, pageID storage.PageID, slotID uint16) erro
 	// Update the entry location
 	node.PageID = pageID
 	node.SlotID = slotID
-
-	// Mark tree as dirty and persist
 	t.markDirty()
-	if err := t.persistRoot(); err != nil {
-		// Best effort: keep operating in-memory when root page capacity is exceeded.
-		if errors.Is(err, ErrTooManyNodes) {
-			return nil
-		}
-		return err
-	}
 	return nil
 }
 
