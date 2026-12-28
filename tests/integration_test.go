@@ -257,6 +257,10 @@ func (w *searchBackendWrapper) GetEntry(dn string) (*storage.Entry, error) {
 		return nil, err
 	}
 	entry, err := w.engine.Get(txn, dn)
+	if errors.Is(err, engine.ErrEntryNotFound) {
+		// The search handler expects no entry and no error here
+		entry, err = nil, nil
+	}
 	return entry, errors.Join(err, w.engine.Rollback(txn))
 }
 

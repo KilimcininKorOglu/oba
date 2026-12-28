@@ -10,6 +10,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // TestIntegrationModify tests add, modify, and delete operations end-to-end.
@@ -378,44 +379,29 @@ type ModifyChange struct {
 	Values    [][]byte
 }
 
+// writeAttribute writes the SEQUENCE of an attribute type and its values.
+func writeAttribute(encoder *bertest.Encoder, name string, values [][]byte) {
+	attrPos := encoder.BeginSequence()
+	encoder.WriteOctetString([]byte(name))
+	valSetPos := encoder.BeginSet()
+	for _, value := range values {
+		encoder.WriteOctetString(value)
+	}
+	encoder.EndSet(valSetPos)
+	encoder.EndSequence(attrPos)
+}
+
 // createAddRequest creates an add request message.
 func createAddRequest(messageID int, dn string, attrs []ldap.Attribute) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(256)
-
-	// Write entry DN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(dn)); err != nil {
-		return nil
-	}
+	encoder := bertest.NewEncoder(256)
+	encoder.WriteOctetString([]byte(dn))
 
 	// Write attributes (SEQUENCE OF Attribute)
 	attrListPos := encoder.BeginSequence()
 	for _, attr := range attrs {
-		// Write Attribute SEQUENCE
-		attrPos := encoder.BeginSequence()
-
-		// Write attribute type
-		if err := encoder.WriteOctetString([]byte(attr.Type)); err != nil {
-			return nil
-		}
-
-		// Write attribute values (SET OF OCTET STRING)
-		valSetPos := encoder.BeginSet()
-		for _, value := range attr.Values {
-			if err := encoder.WriteOctetString(value); err != nil {
-				return nil
-			}
-		}
-		if err := encoder.EndSet(valSetPos); err != nil {
-			return nil
-		}
-
-		if err := encoder.EndSequence(attrPos); err != nil {
-			return nil
-		}
+		writeAttribute(encoder, attr.Type, attr.Values)
 	}
-	if err := encoder.EndSequence(attrListPos); err != nil {
-		return nil
-	}
+	encoder.EndSequence(attrListPos)
 
 	return &ldap.LDAPMessage{
 		MessageID: messageID,
@@ -428,54 +414,18 @@ func createAddRequest(messageID int, dn string, attrs []ldap.Attribute) *ldap.LD
 
 // createModifyRequest creates a modify request message.
 func createModifyRequest(messageID int, dn string, changes []ModifyChange) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(256)
-
-	// Write object DN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(dn)); err != nil {
-		return nil
-	}
+	encoder := bertest.NewEncoder(256)
+	encoder.WriteOctetString([]byte(dn))
 
 	// Write changes (SEQUENCE OF change)
 	changesPos := encoder.BeginSequence()
 	for _, change := range changes {
-		// Write change SEQUENCE
 		changePos := encoder.BeginSequence()
-
-		// Write operation (ENUMERATED)
-		if err := encoder.WriteEnumerated(int64(change.Operation)); err != nil {
-			return nil
-		}
-
-		// Write modification (PartialAttribute SEQUENCE)
-		modPos := encoder.BeginSequence()
-
-		// Write attribute type
-		if err := encoder.WriteOctetString([]byte(change.Attribute)); err != nil {
-			return nil
-		}
-
-		// Write attribute values (SET OF OCTET STRING)
-		valSetPos := encoder.BeginSet()
-		for _, value := range change.Values {
-			if err := encoder.WriteOctetString(value); err != nil {
-				return nil
-			}
-		}
-		if err := encoder.EndSet(valSetPos); err != nil {
-			return nil
-		}
-
-		if err := encoder.EndSequence(modPos); err != nil {
-			return nil
-		}
-
-		if err := encoder.EndSequence(changePos); err != nil {
-			return nil
-		}
+		encoder.WriteEnumerated(int64(change.Operation))
+		writeAttribute(encoder, change.Attribute, change.Values)
+		encoder.EndSequence(changePos)
 	}
-	if err := encoder.EndSequence(changesPos); err != nil {
-		return nil
-	}
+	encoder.EndSequence(changesPos)
 
 	return &ldap.LDAPMessage{
 		MessageID: messageID,

@@ -4,14 +4,22 @@ package tests
 
 import (
 	"net"
+	"slices"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
-	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
+)
+
+const (
+	aliceDN   = "uid=alice,ou=users,dc=test,dc=com"
+	bobDN     = "uid=bob,ou=users,dc=test,dc=com"
+	charlieDN = "uid=charlie,ou=users,dc=test,dc=com"
+	spacedDN  = "cn=test user,ou=users,dc=test,dc=com"
+	adminsDN  = "cn=admins,ou=groups,dc=test,dc=com"
 )
 
 // TestClientCompatibility tests compatibility with various LDAP clients.
@@ -20,879 +28,303 @@ func TestClientCompatibility(t *testing.T) {
 		t.Skip("skipping compatibility test in short mode")
 	}
 
-	// Start test server
-	srv, err := NewTestServer(nil)
-	if err != nil {
-		t.Fatalf("failed to create test server: %v", err)
-	}
-
-	if err := srv.Start(); err != nil {
-		t.Fatalf("failed to start test server: %v", err)
-	}
+	srv := testutil.Must(NewTestServer(nil))(t)
+	testutil.NoError(t, srv.Start())
 	defer testutil.Run(t, srv.Stop)
-
-	// Wait for server to start
-	time.Sleep(100 * time.Millisecond)
-
-	// Setup test data
 	setupCompatTestData(t, srv)
 
-	t.Run("protocol_compliance", func(t *testing.T) {
-		testProtocolCompliance(t, srv)
-	})
-
-	t.Run("filter_types", func(t *testing.T) {
-		testFilterTypes(t, srv)
-	})
-
-	t.Run("search_scopes", func(t *testing.T) {
-		testSearchScopes(t, srv)
-	})
-
-	t.Run("error_codes", func(t *testing.T) {
-		testErrorCodes(t, srv)
-	})
-
-	t.Run("attribute_handling", func(t *testing.T) {
-		testAttributeHandling(t, srv)
-	})
-
-	t.Run("dn_handling", func(t *testing.T) {
-		testDNHandling(t, srv)
-	})
-
-	t.Run("concurrent_operations", func(t *testing.T) {
-		testConcurrentOperations(t, srv)
-	})
+	for name, test := range map[string]func(*testing.T, *TestServer){
+		"protocol_compliance":   testProtocolCompliance,
+		"filter_types":          testFilterTypes,
+		"substring_filters":     testSubstringFilters,
+		"search_scopes":         testSearchScopes,
+		"error_codes":           testErrorCodes,
+		"attribute_handling":    testAttributeHandling,
+		"dn_handling":           testDNHandling,
+		"concurrent_operations": testConcurrentOperations,
+	} {
+		t.Run(name, func(t *testing.T) { test(t, srv) })
+	}
 }
 
-// setupCompatTestData adds test entries for compatibility tests.
+// addTestEntry adds an entry. The attributes are pairs of a name and a value,
+// and a name may repeat.
+func addTestEntry(t *testing.T, srv *TestServer, dn string, objectClasses []string, attributes ...string) {
+	t.Helper()
+	values := map[string][]string{"objectclass": objectClasses}
+	for pair := range slices.Chunk(attributes, 2) {
+		values[pair[0]] = append(values[pair[0]], pair[1])
+	}
+	entry := backend.NewEntry(dn)
+	for name, list := range values {
+		entry.SetAttribute(name, list...)
+	}
+	testutil.NoError(t, srv.Backend().Add(entry))
+}
+
+// setupCompatTestData adds test entries for compatibility tests. The server
+// creates the base entry and the OUs itself.
 func setupCompatTestData(t *testing.T, srv *TestServer) {
-	be := srv.Backend()
+	t.Helper()
+	person := []string{"inetOrgPerson", "person", "top"}
+	addTestEntry(t, srv, aliceDN, person, "uid", "alice", "cn", "Alice Smith", "sn", "Smith",
+		"mail", "alice@test.com", "description", "Test user Alice", "telephoneNumber", "+1-555-0101")
+	addTestEntry(t, srv, bobDN, person, "uid", "bob", "cn", "Bob Jones", "sn", "Jones",
+		"mail", "bob@test.com", "description", "Test user Bob")
+	addTestEntry(t, srv, charlieDN, person, "uid", "charlie", "cn", "Charlie Admin Brown", "sn", "Brown",
+		"mail", "charlie@test.com", "description", "Admin user Charlie")
+	addTestEntry(t, srv, spacedDN, person, "cn", "Test User", "sn", "User")
+	addTestEntry(t, srv, adminsDN, []string{"groupOfNames", "top"}, "cn", "admins", "member", aliceDN, "member", charlieDN)
+}
 
-	// Base entry and OUs are created by bootstrap, only add user/group entries
+// dialTestServer opens a connection that the end of the test closes.
+func dialTestServer(t *testing.T, srv *TestServer) net.Conn {
+	t.Helper()
+	conn := testutil.Must(net.Dial("tcp", srv.Address()))(t)
+	t.Cleanup(func() { testutil.Close(t, conn) })
+	return conn
+}
 
-	// Add user entries with various attributes
-	alice := backend.NewEntry("uid=alice,ou=users,dc=test,dc=com")
-	alice.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	alice.SetAttribute("uid", "alice")
-	alice.SetAttribute("cn", "Alice Smith")
-	alice.SetAttribute("sn", "Smith")
-	alice.SetAttribute("mail", "alice@test.com")
-	alice.SetAttribute("description", "Test user Alice")
-	alice.SetAttribute("telephoneNumber", "+1-555-0101")
-	if err := be.Add(alice); err != nil {
-		t.Fatalf("failed to add alice: %v", err)
+// dialAsRoot opens a connection and binds as the root user.
+func dialAsRoot(t *testing.T, srv *TestServer) net.Conn {
+	t.Helper()
+	conn := dialTestServer(t, srv)
+	testutil.NoError(t, performBind(conn, srv.Config().RootDN, srv.Config().RootPassword))
+	return conn
+}
+
+// exchange sends a request and returns the response.
+func exchange(t *testing.T, conn net.Conn, req *ldap.LDAPMessage) *ldap.LDAPMessage {
+	t.Helper()
+	testutil.NoError(t, sendMessage(conn, req))
+	return testutil.Must(readMessage(conn))(t)
+}
+
+// searchAsRoot sends a search request as the root user and checks the result
+// code.
+func searchAsRoot(t *testing.T, srv *TestServer, req *ldap.LDAPMessage, want ldap.ResultCode) []*SearchResultEntry {
+	t.Helper()
+	conn := dialAsRoot(t, srv)
+	testutil.NoError(t, sendMessage(conn, req))
+	entries, code, err := readSearchResults(conn)
+	testutil.NoError(t, err)
+	testutil.Equal(t, "result code", code, want)
+	return entries
+}
+
+// checkDNs compares the DNs of the entries. The order is not defined.
+func checkDNs(t *testing.T, entries []*SearchResultEntry, want ...string) {
+	t.Helper()
+	got := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		got = append(got, entry.DN)
 	}
-
-	bob := backend.NewEntry("uid=bob,ou=users,dc=test,dc=com")
-	bob.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	bob.SetAttribute("uid", "bob")
-	bob.SetAttribute("cn", "Bob Jones")
-	bob.SetAttribute("sn", "Jones")
-	bob.SetAttribute("mail", "bob@test.com")
-	bob.SetAttribute("description", "Test user Bob")
-	if err := be.Add(bob); err != nil {
-		t.Fatalf("failed to add bob: %v", err)
-	}
-
-	charlie := backend.NewEntry("uid=charlie,ou=users,dc=test,dc=com")
-	charlie.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	charlie.SetAttribute("uid", "charlie")
-	charlie.SetAttribute("cn", "Charlie Admin Brown")
-	charlie.SetAttribute("sn", "Brown")
-	charlie.SetAttribute("mail", "charlie@test.com")
-	charlie.SetAttribute("description", "Admin user Charlie")
-	if err := be.Add(charlie); err != nil {
-		t.Fatalf("failed to add charlie: %v", err)
-	}
-
-	// Add group entry
-	admins := backend.NewEntry("cn=admins,ou=groups,dc=test,dc=com")
-	admins.SetAttribute("objectclass", "groupOfNames", "top")
-	admins.SetAttribute("cn", "admins")
-	admins.SetAttribute("member", "uid=alice,ou=users,dc=test,dc=com", "uid=charlie,ou=users,dc=test,dc=com")
-	if err := be.Add(admins); err != nil {
-		t.Fatalf("failed to add admins group: %v", err)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("DNs = %v, want %v", got, want)
 	}
 }
 
 // testProtocolCompliance tests basic LDAP protocol compliance.
 func testProtocolCompliance(t *testing.T, srv *TestServer) {
-	t.Run("ldap_v3_bind", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		// Test LDAP v3 bind
-		bindReq := createBindRequest(1, 3, srv.Config().RootDN, srv.Config().RootPassword)
-		if err := sendMessage(conn, bindReq); err != nil {
-			t.Fatalf("failed to send bind request: %v", err)
-		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		resultCode := parseBindResponse(resp)
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-	})
-
-	t.Run("anonymous_bind", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		// Test anonymous bind
-		bindReq := createBindRequest(1, 3, "", "")
-		if err := sendMessage(conn, bindReq); err != nil {
-			t.Fatalf("failed to send bind request: %v", err)
-		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		resultCode := parseBindResponse(resp)
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success for anonymous bind, got result code %d", resultCode)
-		}
-	})
-
-	t.Run("message_id_tracking", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		// Send bind with specific message ID
-		bindReq := createBindRequest(42, 3, "", "")
-		if err := sendMessage(conn, bindReq); err != nil {
-			t.Fatalf("failed to send bind request: %v", err)
-		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		if resp.MessageID != 42 {
-			t.Errorf("expected message ID 42, got %d", resp.MessageID)
-		}
-	})
+	tests := []struct {
+		name         string
+		messageID    int
+		version      int
+		dn, password string
+		want         ldap.ResultCode
+	}{
+		{"ldap_v3_bind", 1, 3, srv.Config().RootDN, srv.Config().RootPassword, ldap.ResultSuccess},
+		{"anonymous_bind", 1, 3, "", "", ldap.ResultSuccess},
+		{"message_id_tracking", 42, 3, "", "", ldap.ResultSuccess},
+		{"invalid_credentials", 1, 3, srv.Config().RootDN, "wrongpassword", ldap.ResultInvalidCredentials},
+		{"protocol_error_ldap_v2", 1, 2, "", "", ldap.ResultProtocolError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := exchange(t, dialTestServer(t, srv), createBindRequest(tt.messageID, tt.version, tt.dn, tt.password))
+			testutil.Equal(t, "result code", parseBindResponse(resp), tt.want)
+			testutil.Equal(t, "message ID", resp.MessageID, tt.messageID)
+		})
+	}
 }
 
 // testFilterTypes tests various LDAP filter types.
 func testFilterTypes(t *testing.T, srv *TestServer) {
 	tests := []struct {
-		name          string
-		filter        string
-		expectedCount int
-		expectDN      string
+		name   string
+		filter string
+		want   []string
 	}{
-		{
-			name:          "equality_filter",
-			filter:        "(uid=alice)",
-			expectedCount: 1,
-			expectDN:      "uid=alice,ou=users,dc=test,dc=com",
-		},
-		{
-			name:          "presence_filter",
-			filter:        "(mail=*)",
-			expectedCount: 3, // alice, bob, charlie
-		},
-		{
-			name:          "objectclass_filter",
-			filter:        "(objectclass=inetOrgPerson)",
-			expectedCount: 3,
-		},
-		{
-			name:          "no_match_filter",
-			filter:        "(uid=nonexistent)",
-			expectedCount: 0,
-		},
+		{"equality_filter", "(uid=alice)", []string{aliceDN}},
+		{"presence_filter", "(mail=*)", []string{aliceDN, bobDN, charlieDN}},
+		{"objectclass_filter", "(objectclass=groupOfNames)", []string{adminsDN}},
+		{"no_match_filter", "(uid=nonexistent)", nil},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn, err := net.Dial("tcp", srv.Address())
-			if err != nil {
-				t.Fatalf("failed to connect: %v", err)
-			}
-			defer testutil.Close(t, conn)
-
-			// Bind first
-			if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-				t.Fatalf("bind failed: %v", err)
-			}
-
-			// Search with filter
-			searchReq := createSearchRequest(2, "dc=test,dc=com", ldap.ScopeWholeSubtree, tt.filter, nil)
-			if err := sendMessage(conn, searchReq); err != nil {
-				t.Fatalf("failed to send search request: %v", err)
-			}
-
-			entries, resultCode, err := readSearchResults(conn)
-			if err != nil {
-				t.Fatalf("failed to read search results: %v", err)
-			}
-
-			if resultCode != ldap.ResultSuccess {
-				t.Errorf("expected success, got result code %d", resultCode)
-			}
-
-			if len(entries) != tt.expectedCount {
-				t.Errorf("expected %d entries, got %d", tt.expectedCount, len(entries))
-			}
-
-			if tt.expectDN != "" && len(entries) > 0 {
-				if entries[0].DN != tt.expectDN {
-					t.Errorf("expected DN %s, got %s", tt.expectDN, entries[0].DN)
-				}
-			}
+			req := createSearchRequest(2, "dc=test,dc=com", ldap.ScopeWholeSubtree, tt.filter, nil)
+			checkDNs(t, searchAsRoot(t, srv, req, ldap.ResultSuccess), tt.want...)
 		})
 	}
-
-	// Test substring filters separately with proper encoding
-	t.Run("substring_filters", func(t *testing.T) {
-		testSubstringFilters(t, srv)
-	})
 }
 
 // testSubstringFilters tests substring filter types with proper encoding.
 func testSubstringFilters(t *testing.T, srv *TestServer) {
 	tests := []struct {
-		name          string
-		attr          string
-		initial       string
-		any           []string
-		final         string
-		expectedCount int
-		expectDN      string
+		name string
+		attr string
+		tag  int
+		text string
+		want string
 	}{
-		{
-			name:          "prefix_filter",
-			attr:          "cn",
-			initial:       "Alice",
-			expectedCount: 1,
-			expectDN:      "uid=alice,ou=users,dc=test,dc=com",
-		},
-		{
-			name:          "suffix_filter",
-			attr:          "cn",
-			final:         "Jones",
-			expectedCount: 1,
-			expectDN:      "uid=bob,ou=users,dc=test,dc=com",
-		},
-		{
-			name:          "contains_filter",
-			attr:          "description",
-			any:           []string{"Admin"},
-			expectedCount: 1,
-			expectDN:      "uid=charlie,ou=users,dc=test,dc=com",
-		},
+		{"prefix_filter", "cn", ldap.SubstringInitial, "Alice", aliceDN},
+		{"suffix_filter", "cn", ldap.SubstringFinal, "Jones", bobDN},
+		{"contains_filter", "description", ldap.SubstringAny, "Admin", charlieDN},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn, err := net.Dial("tcp", srv.Address())
-			if err != nil {
-				t.Fatalf("failed to connect: %v", err)
-			}
-			defer testutil.Close(t, conn)
+			filter := bertest.NewEncoder(128)
+			filter.WriteOctetString([]byte(tt.attr))
+			pos := filter.BeginSequence()
+			filter.WriteTaggedValue(tt.tag, false, []byte(tt.text))
+			filter.EndSequence(pos)
 
-			// Bind first
-			if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-				t.Fatalf("bind failed: %v", err)
-			}
-
-			// Create search request with substring filter
-			searchReq := createSubstringSearchRequest(2, "dc=test,dc=com", ldap.ScopeWholeSubtree, tt.attr, tt.initial, tt.any, tt.final, nil)
-			if err := sendMessage(conn, searchReq); err != nil {
-				t.Fatalf("failed to send search request: %v", err)
-			}
-
-			entries, resultCode, err := readSearchResults(conn)
-			if err != nil {
-				t.Fatalf("failed to read search results: %v", err)
-			}
-
-			if resultCode != ldap.ResultSuccess {
-				t.Errorf("expected success, got result code %d", resultCode)
-			}
-
-			if len(entries) != tt.expectedCount {
-				t.Errorf("expected %d entries, got %d", tt.expectedCount, len(entries))
-			}
-
-			if tt.expectDN != "" && len(entries) > 0 {
-				if entries[0].DN != tt.expectDN {
-					t.Errorf("expected DN %s, got %s", tt.expectDN, entries[0].DN)
-				}
-			}
+			req := encodeSearchRequest(2, "dc=test,dc=com", ldap.ScopeWholeSubtree, nil, func(e *bertest.Encoder) {
+				e.WriteTaggedValue(ldap.FilterTagSubstrings, true, filter.Bytes())
+			})
+			checkDNs(t, searchAsRoot(t, srv, req, ldap.ResultSuccess), tt.want)
 		})
-	}
-}
-
-// createSubstringSearchRequest creates a search request with a substring filter.
-func createSubstringSearchRequest(messageID int, baseDN string, scope ldap.SearchScope, attr, initial string, any []string, final string, attrs []string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(256)
-
-	// Write baseObject (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(baseDN)); err != nil {
-		return nil
-	}
-
-	// Write scope (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(scope)); err != nil {
-		return nil
-	}
-
-	// Write derefAliases (ENUMERATED) - never
-	if err := encoder.WriteEnumerated(0); err != nil {
-		return nil
-	}
-
-	// Write sizeLimit (INTEGER)
-	if err := encoder.WriteInteger(0); err != nil {
-		return nil
-	}
-
-	// Write timeLimit (INTEGER)
-	if err := encoder.WriteInteger(0); err != nil {
-		return nil
-	}
-
-	// Write typesOnly (BOOLEAN)
-	if err := encoder.WriteBoolean(false); err != nil {
-		return nil
-	}
-
-	// Write substring filter
-	subEncoder := bertest.NewEncoder(128)
-	subEncoder.WriteOctetString([]byte(attr))
-
-	// substrings SEQUENCE
-	subSeqPos := subEncoder.BeginSequence()
-	if initial != "" {
-		subEncoder.WriteTaggedValue(ldap.SubstringInitial, false, []byte(initial))
-	}
-	for _, a := range any {
-		subEncoder.WriteTaggedValue(ldap.SubstringAny, false, []byte(a))
-	}
-	if final != "" {
-		subEncoder.WriteTaggedValue(ldap.SubstringFinal, false, []byte(final))
-	}
-	subEncoder.EndSequence(subSeqPos)
-
-	if err := encoder.WriteTaggedValue(ldap.FilterTagSubstrings, true, subEncoder.Bytes()); err != nil {
-		return nil
-	}
-
-	// Write attributes (SEQUENCE OF AttributeDescription)
-	attrPos := encoder.BeginSequence()
-	for _, a := range attrs {
-		if err := encoder.WriteOctetString([]byte(a)); err != nil {
-			return nil
-		}
-	}
-	if err := encoder.EndSequence(attrPos); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationSearchRequest,
-			Data: encoder.Bytes(),
-		},
 	}
 }
 
 // testSearchScopes tests different search scopes.
 func testSearchScopes(t *testing.T, srv *TestServer) {
-	t.Run("base_scope", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		searchReq := createSearchRequest(2, "uid=alice,ou=users,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		if len(entries) != 1 {
-			t.Errorf("expected 1 entry for base scope, got %d", len(entries))
-		}
-	})
-
-	t.Run("onelevel_scope", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		searchReq := createSearchRequest(2, "ou=users,dc=test,dc=com", ldap.ScopeSingleLevel, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		// Should find alice, bob, charlie (3 users)
-		if len(entries) != 3 {
-			t.Errorf("expected 3 entries for onelevel scope, got %d", len(entries))
-		}
-	})
-
-	t.Run("subtree_scope", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		searchReq := createSearchRequest(2, "dc=test,dc=com", ldap.ScopeWholeSubtree, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		// Should find: base, ou=users, ou=groups, alice, bob, charlie, admins (7 entries)
-		if len(entries) < 7 {
-			t.Errorf("expected at least 7 entries for subtree scope, got %d", len(entries))
-		}
-	})
+	users, groups := "ou=users,dc=test,dc=com", "ou=groups,dc=test,dc=com"
+	tests := []struct {
+		name  string
+		base  string
+		scope ldap.SearchScope
+		want  []string
+	}{
+		{"base_scope", aliceDN, ldap.ScopeBaseObject, []string{aliceDN}},
+		{"onelevel_scope", users, ldap.ScopeSingleLevel, []string{aliceDN, bobDN, charlieDN, spacedDN}},
+		{"subtree_scope", groups, ldap.ScopeWholeSubtree, []string{groups, adminsDN}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := createSearchRequest(2, tt.base, tt.scope, "(objectclass=*)", nil)
+			checkDNs(t, searchAsRoot(t, srv, req, ldap.ResultSuccess), tt.want...)
+		})
+	}
 }
 
 // testErrorCodes tests that correct LDAP error codes are returned.
 func testErrorCodes(t *testing.T, srv *TestServer) {
-	t.Run("invalid_credentials", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		bindReq := createBindRequest(1, 3, srv.Config().RootDN, "wrongpassword")
-		if err := sendMessage(conn, bindReq); err != nil {
-			t.Fatalf("failed to send bind request: %v", err)
-		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		resultCode := parseBindResponse(resp)
-		if resultCode != ldap.ResultInvalidCredentials {
-			t.Errorf("expected invalid credentials (49), got result code %d", resultCode)
-		}
-	})
-
 	t.Run("no_such_object", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Search for non-existent base DN
-		searchReq := createSearchRequest(2, "ou=nonexistent,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		_, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		// Accept either NoSuchObject or OperationsError
-		if resultCode != ldap.ResultNoSuchObject && resultCode != ldap.ResultOperationsError {
-			t.Errorf("expected no such object (32) or operations error (1), got result code %d", resultCode)
-		}
+		req := createSearchRequest(2, "ou=nonexistent,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", nil)
+		checkDNs(t, searchAsRoot(t, srv, req, ldap.ResultNoSuchObject))
 	})
 
 	t.Run("entry_already_exists", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Try to add an entry that already exists
-		attrs := []ldap.Attribute{
+		req := createAddRequest(2, aliceDN, []ldap.Attribute{
 			{Type: "objectclass", Values: [][]byte{[]byte("inetOrgPerson"), []byte("person"), []byte("top")}},
 			{Type: "uid", Values: [][]byte{[]byte("alice")}},
 			{Type: "cn", Values: [][]byte{[]byte("Alice Duplicate")}},
 			{Type: "sn", Values: [][]byte{[]byte("Duplicate")}},
-		}
-		addReq := createAddRequest(2, "uid=alice,ou=users,dc=test,dc=com", attrs)
-		if err := sendMessage(conn, addReq); err != nil {
-			t.Fatalf("failed to send add request: %v", err)
-		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		resultCode := parseAddResponse(resp)
-		if resultCode != ldap.ResultEntryAlreadyExists {
-			t.Errorf("expected entry already exists (68), got result code %d", resultCode)
-		}
+		})
+		resp := exchange(t, dialAsRoot(t, srv), req)
+		testutil.Equal(t, "result code", parseAddResponse(resp), ldap.ResultEntryAlreadyExists)
+		checkAttributes(t, srv, aliceDN, map[string][]string{"cn": {"Alice Smith"}})
 	})
+}
 
-	t.Run("protocol_error_ldap_v2", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
+// checkAttributes requests the wanted attributes of an entry. The answer must
+// hold these attributes and no other one.
+func checkAttributes(t *testing.T, srv *TestServer, dn string, want map[string][]string) {
+	t.Helper()
+	names := make([]string, 0, len(want))
+	for name := range want {
+		names = append(names, name)
+	}
+	entries := searchAsRoot(t, srv, createSearchRequest(2, dn, ldap.ScopeBaseObject, "(objectclass=*)", names), ldap.ResultSuccess)
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1", len(entries))
+	}
+	testutil.Equal(t, "attributes", len(entries[0].Attributes), len(want))
+	for _, attr := range entries[0].Attributes {
+		var values []string
+		for _, value := range attr.Values {
+			values = append(values, string(value))
 		}
-		defer testutil.Close(t, conn)
-
-		// Try LDAP v2 bind
-		bindReq := createBindRequest(1, 2, "", "")
-		if err := sendMessage(conn, bindReq); err != nil {
-			t.Fatalf("failed to send bind request: %v", err)
+		if !slices.Equal(values, want[attr.Type]) {
+			t.Errorf("%s = %v, want %v", attr.Type, values, want[attr.Type])
 		}
-
-		resp, err := readMessage(conn)
-		if err != nil {
-			t.Fatalf("failed to read response: %v", err)
-		}
-
-		resultCode := parseBindResponse(resp)
-		if resultCode != ldap.ResultProtocolError {
-			t.Errorf("expected protocol error (2), got result code %d", resultCode)
-		}
-	})
+	}
 }
 
 // testAttributeHandling tests attribute handling compatibility.
 func testAttributeHandling(t *testing.T, srv *TestServer) {
 	t.Run("attribute_selection", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Request only specific attributes
-		searchReq := createSearchRequest(2, "uid=alice,ou=users,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", []string{"cn", "mail"})
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 entry, got %d", len(entries))
-		}
-
-		// Check that requested attributes are present
-		hasCN := false
-		hasMail := false
-		for _, attr := range entries[0].Attributes {
-			if attr.Type == "cn" {
-				hasCN = true
-			}
-			if attr.Type == "mail" {
-				hasMail = true
-			}
-		}
-
-		if !hasCN {
-			t.Error("expected cn attribute in response")
-		}
-		if !hasMail {
-			t.Error("expected mail attribute in response")
-		}
+		checkAttributes(t, srv, aliceDN, map[string][]string{"cn": {"Alice Smith"}, "mail": {"alice@test.com"}})
 	})
-
 	t.Run("multi_value_attributes", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Search for admins group which has multiple member values
-		searchReq := createSearchRequest(2, "cn=admins,ou=groups,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", []string{"member"})
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 entry, got %d", len(entries))
-		}
-
-		// Check for member attribute with multiple values
-		for _, attr := range entries[0].Attributes {
-			if attr.Type == "member" {
-				if len(attr.Values) < 2 {
-					t.Errorf("expected at least 2 member values, got %d", len(attr.Values))
-				}
-				return
-			}
-		}
-		t.Error("expected member attribute in response")
+		checkAttributes(t, srv, adminsDN, map[string][]string{"member": {aliceDN, charlieDN}})
 	})
 }
 
 // testDNHandling tests DN handling compatibility.
 func testDNHandling(t *testing.T, srv *TestServer) {
-	t.Run("case_insensitive_dn", func(t *testing.T) {
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Search with different case DN
-		searchReq := createSearchRequest(2, "UID=ALICE,OU=USERS,DC=TEST,DC=COM", ldap.ScopeBaseObject, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		if len(entries) != 1 {
-			t.Errorf("expected 1 entry for case-insensitive DN, got %d", len(entries))
-		}
-	})
-
-	t.Run("dn_with_spaces", func(t *testing.T) {
-		// Add an entry with spaces in DN component
-		be := srv.Backend()
-		spaceEntry := backend.NewEntry("cn=Test User,ou=users,dc=test,dc=com")
-		spaceEntry.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-		spaceEntry.SetAttribute("cn", "Test User")
-		spaceEntry.SetAttribute("sn", "User")
-		if err := be.Add(spaceEntry); err != nil {
-			t.Fatalf("failed to add entry with spaces: %v", err)
-		}
-
-		conn, err := net.Dial("tcp", srv.Address())
-		if err != nil {
-			t.Fatalf("failed to connect: %v", err)
-		}
-		defer testutil.Close(t, conn)
-
-		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-			t.Fatalf("bind failed: %v", err)
-		}
-
-		// Search for entry with spaces
-		searchReq := createSearchRequest(2, "cn=Test User,ou=users,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", nil)
-		if err := sendMessage(conn, searchReq); err != nil {
-			t.Fatalf("failed to send search request: %v", err)
-		}
-
-		entries, resultCode, err := readSearchResults(conn)
-		if err != nil {
-			t.Fatalf("failed to read search results: %v", err)
-		}
-
-		if resultCode != ldap.ResultSuccess {
-			t.Errorf("expected success, got result code %d", resultCode)
-		}
-
-		if len(entries) != 1 {
-			t.Errorf("expected 1 entry for DN with spaces, got %d", len(entries))
-		}
-	})
+	for name, dn := range map[string]string{
+		"case_insensitive_dn": "UID=ALICE,OU=USERS,DC=TEST,DC=COM",
+		"dn_with_spaces":      spacedDN,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := createSearchRequest(2, dn, ldap.ScopeBaseObject, "(objectclass=*)", nil)
+			testutil.Equal(t, "entries", len(searchAsRoot(t, srv, req, ldap.ResultSuccess)), 1)
+		})
+	}
 }
 
 // testConcurrentOperations tests concurrent LDAP operations.
 func testConcurrentOperations(t *testing.T, srv *TestServer) {
-	t.Run("concurrent_searches", func(t *testing.T) {
-		const numGoroutines = 10
-		const numSearches = 5
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if err := searchRepeatedly(srv, 5); err != nil {
+				t.Errorf("concurrent search failed: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+}
 
-		errChan := make(chan error, numGoroutines*numSearches)
-		doneChan := make(chan bool, numGoroutines)
-
-		for i := 0; i < numGoroutines; i++ {
-			go func() {
-				conn, err := net.Dial("tcp", srv.Address())
-				if err != nil {
-					errChan <- err
-					doneChan <- true
-					return
-				}
-				defer testutil.Close(t, conn)
-
-				if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-					errChan <- err
-					doneChan <- true
-					return
-				}
-
-				for j := 0; j < numSearches; j++ {
-					searchReq := createSearchRequest(j+2, "dc=test,dc=com", ldap.ScopeWholeSubtree, "(objectclass=*)", nil)
-					if err := sendMessage(conn, searchReq); err != nil {
-						errChan <- err
-						continue
-					}
-
-					_, resultCode, err := readSearchResults(conn)
-					if err != nil {
-						errChan <- err
-						continue
-					}
-
-					if resultCode != ldap.ResultSuccess {
-						errChan <- &ldapError{code: resultCode, message: "search failed"}
-					}
-				}
-				doneChan <- true
-			}()
+// searchRepeatedly binds and sends searches on one connection.
+func searchRepeatedly(srv *TestServer, count int) (err error) {
+	conn, err := net.Dial("tcp", srv.Address())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := conn.Close(); err == nil {
+			err = closeErr
 		}
-
-		// Wait for all goroutines
-		for i := 0; i < numGoroutines; i++ {
-			<-doneChan
+	}()
+	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+		return err
+	}
+	for i := range count {
+		if err := sendMessage(conn, createSearchRequest(i+2, "dc=test,dc=com", ldap.ScopeWholeSubtree, "(objectclass=*)", nil)); err != nil {
+			return err
 		}
-
-		close(errChan)
-		var errors []error
-		for err := range errChan {
-			errors = append(errors, err)
+		_, code, err := readSearchResults(conn)
+		if err != nil {
+			return err
 		}
-
-		if len(errors) > 0 {
-			t.Errorf("concurrent searches had %d errors: %v", len(errors), errors[0])
+		if code != ldap.ResultSuccess {
+			return &ldapError{code: code, message: "search failed"}
 		}
-	})
-
-	t.Run("concurrent_binds", func(t *testing.T) {
-		const numGoroutines = 10
-
-		errChan := make(chan error, numGoroutines)
-		doneChan := make(chan bool, numGoroutines)
-
-		for i := 0; i < numGoroutines; i++ {
-			go func() {
-				conn, err := net.Dial("tcp", srv.Address())
-				if err != nil {
-					errChan <- err
-					doneChan <- true
-					return
-				}
-				defer testutil.Close(t, conn)
-
-				if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-					errChan <- err
-				}
-				doneChan <- true
-			}()
-		}
-
-		// Wait for all goroutines
-		for i := 0; i < numGoroutines; i++ {
-			<-doneChan
-		}
-
-		close(errChan)
-		var errors []error
-		for err := range errChan {
-			errors = append(errors, err)
-		}
-
-		if len(errors) > 0 {
-			t.Errorf("concurrent binds had %d errors: %v", len(errors), errors[0])
-		}
-	})
+	}
+	return nil
 }

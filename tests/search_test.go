@@ -3,6 +3,7 @@ package tests
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // TestIntegrationSearch tests search operations end-to-end.
@@ -257,65 +259,12 @@ func testSearchNonexistentBase(t *testing.T, srv *TestServer) {
 		t.Fatalf("failed to read search results: %v", err)
 	}
 
-	// Accept either NoSuchObject or OperationsError (implementation may vary)
-	if resultCode != ldap.ResultNoSuchObject && resultCode != ldap.ResultOperationsError {
-		t.Errorf("expected no such object or operations error, got result code %d", resultCode)
-	}
+	testutil.Equal(t, "result code", resultCode, ldap.ResultNoSuchObject)
 }
 
 // testSearchAttributeSelection tests search with specific attribute selection.
 func testSearchAttributeSelection(t *testing.T, srv *TestServer) {
-	conn, err := net.Dial("tcp", srv.Address())
-	if err != nil {
-		t.Fatalf("failed to connect: %v", err)
-	}
-	defer testutil.Close(t, conn)
-
-	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
-		t.Fatalf("bind failed: %v", err)
-	}
-
-	// Search requesting only cn and mail attributes
-	searchReq := createSearchRequest(2, "uid=alice,ou=users,dc=test,dc=com", ldap.ScopeBaseObject, "(objectclass=*)", []string{"cn", "mail"})
-	if err := sendMessage(conn, searchReq); err != nil {
-		t.Fatalf("failed to send search request: %v", err)
-	}
-
-	// Read search result entries and done
-	entries, resultCode, err := readSearchResults(conn)
-	if err != nil {
-		t.Fatalf("failed to read search results: %v", err)
-	}
-
-	if resultCode != ldap.ResultSuccess {
-		t.Errorf("expected success, got result code %d", resultCode)
-	}
-
-	if len(entries) != 1 {
-		t.Errorf("expected 1 entry, got %d", len(entries))
-		return
-	}
-
-	// Check that only requested attributes are returned
-	entry := entries[0]
-	hasCN := false
-	hasMail := false
-	for _, attr := range entry.Attributes {
-		if attr.Type == "cn" {
-			hasCN = true
-		}
-		if attr.Type == "mail" {
-			hasMail = true
-		}
-	}
-
-	if !hasCN {
-		t.Error("expected cn attribute in response")
-	}
-	if !hasMail {
-		t.Error("expected mail attribute in response")
-	}
+	checkAttributes(t, srv, aliceDN, map[string][]string{"cn": {"Alice Smith"}, "mail": {"alice@test.com"}})
 }
 
 // performBind performs a bind operation and returns any error.
@@ -356,53 +305,29 @@ type SearchResultEntry struct {
 
 // createSearchRequest creates a search request message.
 func createSearchRequest(messageID int, baseDN string, scope ldap.SearchScope, filterStr string, attrs []string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(256)
+	return encodeSearchRequest(messageID, baseDN, scope, attrs, func(encoder *bertest.Encoder) {
+		encodeFilter(encoder, filterStr)
+	})
+}
 
-	// Write baseObject (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(baseDN)); err != nil {
-		return nil
-	}
-
-	// Write scope (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(scope)); err != nil {
-		return nil
-	}
-
-	// Write derefAliases (ENUMERATED) - never
-	if err := encoder.WriteEnumerated(0); err != nil {
-		return nil
-	}
-
-	// Write sizeLimit (INTEGER)
-	if err := encoder.WriteInteger(0); err != nil {
-		return nil
-	}
-
-	// Write timeLimit (INTEGER)
-	if err := encoder.WriteInteger(0); err != nil {
-		return nil
-	}
-
-	// Write typesOnly (BOOLEAN)
-	if err := encoder.WriteBoolean(false); err != nil {
-		return nil
-	}
-
-	// Write filter
-	if err := encodeFilter(encoder, filterStr); err != nil {
-		return nil
-	}
+// encodeSearchRequest creates a search request message with the filter that
+// writeFilter encodes.
+func encodeSearchRequest(messageID int, baseDN string, scope ldap.SearchScope, attrs []string, writeFilter func(*bertest.Encoder)) *ldap.LDAPMessage {
+	encoder := bertest.NewEncoder(256)
+	encoder.WriteOctetString([]byte(baseDN))
+	encoder.WriteEnumerated(int64(scope))
+	encoder.WriteEnumerated(0) // derefAliases: never
+	encoder.WriteInteger(0)    // sizeLimit
+	encoder.WriteInteger(0)    // timeLimit
+	encoder.WriteBoolean(false)
+	writeFilter(encoder)
 
 	// Write attributes (SEQUENCE OF AttributeDescription)
 	attrPos := encoder.BeginSequence()
 	for _, attr := range attrs {
-		if err := encoder.WriteOctetString([]byte(attr)); err != nil {
-			return nil
-		}
+		encoder.WriteOctetString([]byte(attr))
 	}
-	if err := encoder.EndSequence(attrPos); err != nil {
-		return nil
-	}
+	encoder.EndSequence(attrPos)
 
 	return &ldap.LDAPMessage{
 		MessageID: messageID,
@@ -414,41 +339,22 @@ func createSearchRequest(messageID int, baseDN string, scope ldap.SearchScope, f
 }
 
 // encodeFilter encodes a simple filter string.
-func encodeFilter(encoder *ber.BEREncoder, filterStr string) error {
-	// Parse simple filter formats: (attr=value), (attr=*), (objectclass=*)
-	if len(filterStr) < 3 || filterStr[0] != '(' || filterStr[len(filterStr)-1] != ')' {
-		// Default to presence filter for objectClass
-		return encoder.WriteTaggedValue(ldap.FilterTagPresent, false, []byte("objectclass"))
+// The formats are (attr=value) and (attr=*).
+func encodeFilter(encoder *bertest.Encoder, filterStr string) {
+	attr, value, ok := strings.Cut(strings.Trim(filterStr, "()"), "=")
+	if !ok {
+		panic("not a simple filter: " + filterStr)
+	}
+	if value == "*" {
+		encoder.WriteTaggedValue(ldap.FilterTagPresent, false, []byte(attr))
+		return
 	}
 
-	inner := filterStr[1 : len(filterStr)-1]
-
-	// Check for presence filter (attr=*)
-	if len(inner) > 2 && inner[len(inner)-2:] == "=*" {
-		attr := inner[:len(inner)-2]
-		return encoder.WriteTaggedValue(ldap.FilterTagPresent, false, []byte(attr))
-	}
-
-	// Check for equality filter (attr=value)
-	for i, c := range inner {
-		if c == '=' {
-			attr := inner[:i]
-			value := inner[i+1:]
-
-			// Encode as AttributeValueAssertion [3] SEQUENCE
-			pos := encoder.WriteContextTag(ldap.FilterTagEquality, true)
-			if err := encoder.WriteOctetString([]byte(attr)); err != nil {
-				return err
-			}
-			if err := encoder.WriteOctetString([]byte(value)); err != nil {
-				return err
-			}
-			return encoder.EndContextTag(pos)
-		}
-	}
-
-	// Default to presence filter for objectClass
-	return encoder.WriteTaggedValue(ldap.FilterTagPresent, false, []byte("objectclass"))
+	// Encode as AttributeValueAssertion [3] SEQUENCE
+	pos := encoder.WriteContextTag(ldap.FilterTagEquality, true)
+	encoder.WriteOctetString([]byte(attr))
+	encoder.WriteOctetString([]byte(value))
+	encoder.EndContextTag(pos)
 }
 
 // readSearchResults reads all search result entries and the final done message.
@@ -499,48 +405,42 @@ func parseSearchResultEntry(msg *ldap.LDAPMessage) (*SearchResultEntry, error) {
 	}
 
 	// Read attributes (SEQUENCE OF PartialAttribute)
-	if decoder.Remaining() > 0 {
-		_, err := decoder.ExpectSequence()
+	if _, err := decoder.ExpectSequence(); err != nil {
+		return nil, err
+	}
+	for decoder.Remaining() > 0 {
+		attrDecoder, err := decoder.ReadSequenceContents()
 		if err != nil {
-			return entry, nil // No attributes
+			return nil, err
 		}
-
-		for decoder.Remaining() > 0 {
-			// Read PartialAttribute SEQUENCE
-			attrDecoder, err := decoder.ReadSequenceContents()
-			if err != nil {
-				break
-			}
-
-			// Read attribute type
-			attrType, err := attrDecoder.ReadOctetString()
-			if err != nil {
-				break
-			}
-
-			attr := ldap.Attribute{
-				Type: string(attrType),
-			}
-
-			// Read attribute values (SET OF OCTET STRING)
-			if attrDecoder.Remaining() > 0 {
-				_, err := attrDecoder.ExpectSet()
-				if err == nil {
-					for attrDecoder.Remaining() > 0 {
-						value, err := attrDecoder.ReadOctetString()
-						if err != nil {
-							break
-						}
-						attr.Values = append(attr.Values, value)
-					}
-				}
-			}
-
-			entry.Attributes = append(entry.Attributes, attr)
+		attr, err := parsePartialAttribute(attrDecoder)
+		if err != nil {
+			return nil, err
 		}
+		entry.Attributes = append(entry.Attributes, attr)
 	}
 
 	return entry, nil
+}
+
+// parsePartialAttribute reads the type and the SET of values of an attribute.
+func parsePartialAttribute(decoder *ber.BERDecoder) (ldap.Attribute, error) {
+	attrType, err := decoder.ReadOctetString()
+	if err != nil {
+		return ldap.Attribute{}, err
+	}
+	attr := ldap.Attribute{Type: string(attrType)}
+	if _, err := decoder.ExpectSet(); err != nil {
+		return attr, err
+	}
+	for decoder.Remaining() > 0 {
+		value, err := decoder.ReadOctetString()
+		if err != nil {
+			return attr, err
+		}
+		attr.Values = append(attr.Values, value)
+	}
+	return attr, nil
 }
 
 // parseSearchResultDone parses a search result done message.

@@ -51,6 +51,7 @@ func TestLdapUtils(t *testing.T) {
 
 	t.Run("ldapmodify", func(t *testing.T) {
 		testLdapmodify(t, srv.Address())
+		testLdapmodifyDelete(t, srv.Address())
 	})
 
 	t.Run("ldapdelete", func(t *testing.T) {
@@ -302,6 +303,10 @@ cn: Robert Jones
 		}
 	})
 
+}
+
+// testLdapmodifyDelete tests an attribute deletion with ldapmodify.
+func testLdapmodifyDelete(t *testing.T, addr string) {
 	t.Run("modify_delete_attribute", func(t *testing.T) {
 		// First add an attribute to delete
 		addLdif := `dn: uid=alice,ou=users,dc=test,dc=com
@@ -404,47 +409,27 @@ sn: Delete
 
 // testLdapwhoami tests ldapwhoami command compatibility.
 func testLdapwhoami(t *testing.T, addr string) {
-	t.Run("whoami_anonymous", func(t *testing.T) {
-		args := []string{"-x", "-H", "ldap://" + addr}
-		cmd := exec.Command("ldapwhoami", args...)
-		output, err := cmd.CombinedOutput()
-
-		if err != nil {
-			// Check if it's an unsupported operation error
-			if strings.Contains(string(output), "unsupported operation") ||
-				strings.Contains(string(output), "Protocol error") {
+	// RFC 4532: the answer is empty for an anonymous client, which ldapwhoami
+	// prints as "anonymous", and else the authorization ID.
+	tests := []struct {
+		name string
+		bind []string
+		want string
+	}{
+		{"whoami_anonymous", nil, "anonymous"},
+		{"whoami_authenticated", []string{"-D", "cn=admin,dc=test,dc=com", "-w", "secret"}, "dn:cn=admin,dc=test,dc=com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"-x", "-H", "ldap://" + addr}, tt.bind...)
+			output, err := exec.Command("ldapwhoami", args...).CombinedOutput()
+			if err != nil && strings.Contains(string(output), "Protocol error") {
 				t.Skip("ldapwhoami extended operation not supported by server")
 			}
-			t.Logf("ldapwhoami output: %s", output)
-			t.Fatalf("ldapwhoami failed: %v", err)
-		}
-
-		// Anonymous bind should return empty or "anonymous"
-		outputStr := strings.TrimSpace(string(output))
-		if outputStr != "" && outputStr != "anonymous" && !strings.Contains(outputStr, "anonymous") {
-			t.Logf("ldapwhoami anonymous output: %s", outputStr)
-		}
-	})
-
-	t.Run("whoami_authenticated", func(t *testing.T) {
-		args := []string{"-x", "-H", "ldap://" + addr, "-D", "cn=admin,dc=test,dc=com", "-w", "secret"}
-		cmd := exec.Command("ldapwhoami", args...)
-		output, err := cmd.CombinedOutput()
-
-		if err != nil {
-			// Check if it's an unsupported operation error
-			if strings.Contains(string(output), "unsupported operation") ||
-				strings.Contains(string(output), "Protocol error") {
-				t.Skip("ldapwhoami extended operation not supported by server")
+			if err != nil {
+				t.Fatalf("ldapwhoami failed: %v, output: %s", err, output)
 			}
-			t.Logf("ldapwhoami output: %s", output)
-			t.Fatalf("ldapwhoami failed: %v", err)
-		}
-
-		// Should return the bound DN
-		outputStr := string(output)
-		if !strings.Contains(outputStr, "cn=admin") && !strings.Contains(outputStr, "dn:") {
-			t.Logf("ldapwhoami authenticated output: %s", outputStr)
-		}
-	})
+			testutil.Equal(t, "authorization ID", strings.TrimSpace(string(output)), tt.want)
+		})
+	}
 }
