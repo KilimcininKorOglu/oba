@@ -2,7 +2,9 @@
 package backup
 
 import (
+	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +37,8 @@ func NewBackupManagerWithEngine(pageManager *storage.PageManager, engine storage
 	}
 }
 
-// Backup performs a backup operation based on the provided options.
+// Backup performs a backup operation based on the provided options. A failed
+// backup leaves no output file.
 func (bm *BackupManager) Backup(opts *BackupOptions) (*BackupStats, error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
@@ -57,8 +60,6 @@ func (bm *BackupManager) Backup(opts *BackupOptions) (*BackupStats, error) {
 }
 
 // fullBackup creates a full native backup of the database.
-// It creates a consistent snapshot using MVCC to ensure the backup
-// doesn't block ongoing operations.
 func (bm *BackupManager) fullBackup(opts *BackupOptions) (*BackupStats, error) {
 	if bm.pageManager == nil {
 		return nil, ErrNilPageManager
@@ -67,109 +68,55 @@ func (bm *BackupManager) fullBackup(opts *BackupOptions) (*BackupStats, error) {
 	startTime := time.Now()
 	stats := &BackupStats{}
 
-	// Open output file
-	out, err := fsutil.Create(opts.OutputPath)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	defer out.Close()
-
-	// Get page manager stats for consistent snapshot
-	pmStats := bm.pageManager.Stats()
-	totalPages := pmStats.TotalPages
-	pageSize := bm.pageManager.PageSize()
-
-	// Create backup header
 	header := NewBackupHeader()
-	header.PageSize = uint32(pageSize)
-	header.TotalPages = totalPages
+	header.PageSize = storage.PageSize
+	header.TotalPages = bm.pageManager.Stats().TotalPages
 	header.SetCompressed(opts.Compress)
 	header.SetIncremental(opts.Incremental)
 
-	// Write placeholder header (will update checksum at end)
-	headerBuf, err := header.Serialize()
+	written, err := backupWriter{
+		headerSize: BackupHeaderSize,
+		compress:   opts.Compress,
+		body: func(w io.Writer) error {
+			// Page 0 is the file header
+			for id := storage.PageID(1); uint64(id) < header.TotalPages; id++ {
+				if err := writePage(w, bm.pageManager, id); err != nil {
+					return err
+				}
+				stats.TotalPages++
+			}
+			return nil
+		},
+		header: func(checksum uint32, _ int64) ([]byte, error) {
+			header.Checksum = checksum
+			return header.Serialize()
+		},
+	}.write(opts.OutputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	if _, err := out.Write(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrBackupFailed, err)
 	}
 
-	// Setup writer (with optional compression)
-	var writer io.Writer
-	var compressWriter *CompressWriter
-	var checksumWriter *checksumWriter
-
-	if opts.Compress {
-		compressWriter = NewCompressWriter(out)
-		checksumWriter = newChecksumWriter(compressWriter)
-		writer = checksumWriter
-	} else {
-		checksumWriter = newChecksumWriter(out)
-		writer = checksumWriter
-	}
-
-	// Copy all pages (starting from page 1, page 0 is header)
-	for pageID := storage.PageID(1); pageID < storage.PageID(totalPages); pageID++ {
-		page, err := bm.pageManager.ReadPage(pageID)
-		if err != nil {
-			// Skip pages that can't be read (might be free pages)
-			continue
-		}
-
-		// Serialize page
-		pageData, err := page.Serialize()
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to serialize page %d: %v", ErrBackupFailed, pageID, err)
-		}
-
-		// Write page data
-		if _, err := writer.Write(pageData); err != nil {
-			return nil, fmt.Errorf("%w: failed to write page %d: %v", ErrBackupFailed, pageID, err)
-		}
-
-		stats.TotalPages++
-	}
-
-	// Close compression writer if used
-	if compressWriter != nil {
-		if err := compressWriter.Close(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-		stats.CompressedBytes = compressWriter.Written()
-	}
-
-	// Update header with checksum
-	header.Checksum = checksumWriter.Checksum()
-	header.EntryCount = stats.EntryCount
-
-	// Seek back to beginning and rewrite header
-	if _, err := out.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	headerBuf, err = header.Serialize()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	if _, err := out.Write(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	// Sync to disk
-	if err := out.Sync(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	// Get final file size
-	fileInfo, err := out.Stat()
-	if err == nil {
-		stats.TotalBytes = fileInfo.Size()
-	}
-
+	stats.TotalBytes = written.fileSize
+	stats.CompressedBytes = written.compressedSize
 	stats.Duration = time.Since(startTime)
-
 	return stats, nil
+}
+
+// writePage writes the page to w. A restore finds a page by its position, so an
+// unreadable page must stop the backup.
+func writePage(w io.Writer, pm *storage.PageManager, id storage.PageID) error {
+	page, err := pm.ReadPage(id)
+	if err != nil {
+		return err
+	}
+	data, err := page.Serialize()
+	if err != nil {
+		return fmt.Errorf("serialize page %d: %w", id, err)
+	}
+	if _, err := w.Write(data); err != nil {
+		return fmt.Errorf("write page %d: %w", id, err)
+	}
+	return nil
 }
 
 // ldifBackup creates an LDIF format backup.
@@ -179,59 +126,22 @@ func (bm *BackupManager) ldifBackup(opts *BackupOptions) (*BackupStats, error) {
 	}
 
 	startTime := time.Now()
-	stats := &BackupStats{}
-
-	// Open output file
-	out, err := fsutil.Create(opts.OutputPath)
+	written, err := backupWriter{
+		compress: opts.Compress,
+		body: func(w io.Writer) error {
+			// An empty BaseDN exports all entries
+			return NewLDIFExporter(bm.engine).Export(w, opts.BaseDN)
+		},
+	}.write(opts.OutputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	defer out.Close()
-
-	// Setup writer (with optional compression)
-	var writer io.Writer
-	var compressWriter *CompressWriter
-
-	if opts.Compress {
-		compressWriter = NewCompressWriter(out)
-		writer = compressWriter
-	} else {
-		writer = out
+		return nil, fmt.Errorf("%w: %w", ErrBackupFailed, err)
 	}
 
-	// Use LDIF exporter
-	exporter := NewLDIFExporter(bm.engine)
-	baseDN := opts.BaseDN
-	if baseDN == "" {
-		baseDN = "" // Export all entries
-	}
-
-	if err := exporter.Export(writer, baseDN); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	// Close compression writer if used
-	if compressWriter != nil {
-		if err := compressWriter.Close(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-		stats.CompressedBytes = compressWriter.Written()
-	}
-
-	// Sync to disk
-	if err := out.Sync(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	// Get final file size
-	fileInfo, err := out.Stat()
-	if err == nil {
-		stats.TotalBytes = fileInfo.Size()
-	}
-
-	stats.Duration = time.Since(startTime)
-
-	return stats, nil
+	return &BackupStats{
+		TotalBytes:      written.fileSize,
+		CompressedBytes: written.compressedSize,
+		Duration:        time.Since(startTime),
+	}, nil
 }
 
 // Restore restores a database from a backup file.
@@ -251,260 +161,133 @@ func (bm *BackupManager) Restore(opts *RestoreOptions) (*BackupStats, error) {
 }
 
 // fullRestore restores from a native backup file.
-func (bm *BackupManager) fullRestore(opts *RestoreOptions) (*BackupStats, error) {
+func (bm *BackupManager) fullRestore(opts *RestoreOptions) (stats *BackupStats, err error) {
 	if bm.pageManager == nil {
 		return nil, ErrNilPageManager
 	}
 
 	startTime := time.Now()
-	stats := &BackupStats{}
-
-	// Open input file
 	in, err := os.Open(opts.InputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
-	defer in.Close()
-
-	// Read and validate header
-	headerBuf := make([]byte, BackupHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
+	defer fsutil.CloseInto(&err, in)
 
 	header := &BackupHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	if err := readHeader(in, BackupHeaderSize, header); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
+	}
+	if err := checkPageSize(header.PageSize); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
+	}
+	reader, err := header.data().open(in, opts.Verify)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
 
-	if err := header.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Setup reader (with optional decompression)
-	var reader io.Reader
-	var decompressReader *DecompressReader
-
-	if header.IsCompressed() {
-		decompressReader = NewDecompressReader(in)
-		reader = decompressReader
-	} else {
-		reader = in
-	}
-
-	// Verify checksum if requested
-	if opts.Verify {
-		checksumWriter := newChecksumWriter(io.Discard)
-		pageSize := int(header.PageSize)
-		pageBuf := make([]byte, pageSize)
-
-		for {
-			n, err := io.ReadFull(reader, pageBuf)
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				break
-			}
-			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-			}
-			checksumWriter.Write(pageBuf[:n])
+	stats = &BackupStats{EntryCount: header.EntryCount}
+	err = readRecords(reader, storage.PageSize, func(record []byte) error {
+		if err := restorePage(bm.pageManager, record, nil); err != nil {
+			return err
 		}
-
-		if checksumWriter.Checksum() != header.Checksum {
-			return nil, ErrChecksumMismatch
-		}
-
-		// Seek back to start of data
-		if _, err := in.Seek(BackupHeaderSize, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-
-		// Recreate reader
-		if header.IsCompressed() {
-			decompressReader = NewDecompressReader(in)
-			reader = decompressReader
-		} else {
-			reader = in
-		}
-	}
-
-	// Restore pages
-	pageSize := int(header.PageSize)
-	pageBuf := make([]byte, pageSize)
-	pageID := storage.PageID(1) // Start from page 1
-
-	for {
-		n, err := io.ReadFull(reader, pageBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-
-		if n < pageSize {
-			break
-		}
-
-		// Deserialize page
-		page := &storage.Page{}
-		if err := page.Deserialize(pageBuf); err != nil {
-			return nil, fmt.Errorf("%w: failed to deserialize page %d: %v", ErrRestoreFailed, pageID, err)
-		}
-
-		// Write page
-		if err := bm.pageManager.WritePage(page); err != nil {
-			return nil, fmt.Errorf("%w: failed to write page %d: %v", ErrRestoreFailed, pageID, err)
-		}
-
 		stats.TotalPages++
-		pageID++
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
-
-	// Sync to disk
 	if err := bm.pageManager.Sync(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
 
 	stats.Duration = time.Since(startTime)
-	stats.EntryCount = header.EntryCount
-
 	return stats, nil
 }
 
+// restorePage writes a serialized page to pm, at id when id is not nil and else
+// at the ID in the page header.
+func restorePage(pm *storage.PageManager, data []byte, id *storage.PageID) error {
+	page := &storage.Page{}
+	if err := page.Deserialize(data); err != nil {
+		return err
+	}
+	if id != nil {
+		page.Header.PageID = *id
+	}
+	if err := pm.WritePage(page); err != nil {
+		return fmt.Errorf("write page %d: %w", page.Header.PageID, err)
+	}
+	return nil
+}
+
 // ldifRestore restores from an LDIF backup file.
-func (bm *BackupManager) ldifRestore(opts *RestoreOptions) (*BackupStats, error) {
+func (bm *BackupManager) ldifRestore(opts *RestoreOptions) (stats *BackupStats, err error) {
 	if bm.engine == nil {
 		return nil, ErrNilEngine
 	}
 
 	startTime := time.Now()
-	stats := &BackupStats{}
-
-	// Open input file
 	in, err := os.Open(opts.InputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
-	defer in.Close()
+	defer fsutil.CloseInto(&err, in)
 
-	// Setup reader (check for compression by trying to read header)
-	var reader io.Reader
-
-	// Try to detect compression by reading first 8 bytes
-	headerBuf := make([]byte, 8)
-	n, err := in.Read(headerBuf)
-	if err != nil && err != io.EOF {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	reader, err := ldifReader(in)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
-
-	// Seek back to start
-	if _, err := in.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	if err := NewLDIFImporter(bm.engine).ImportBatch(reader); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
+	return &BackupStats{Duration: time.Since(startTime)}, nil
+}
 
-	// Check if it looks like compressed data (has block header)
-	if n >= 8 {
-		// Check if first bytes look like LDIF (starts with "dn:" or "#")
-		if headerBuf[0] == 'd' || headerBuf[0] == '#' || headerBuf[0] == '\n' {
-			reader = in
-		} else {
-			// Assume compressed
-			reader = NewDecompressReader(in)
-		}
-	} else {
-		reader = in
+// ldifReader returns a reader of the LDIF text in r. Compressed data starts
+// with the size of its first block, at most CompressBlockSize. Four characters
+// of text always form a larger number.
+func ldifReader(r io.Reader) (io.Reader, error) {
+	buffered := bufio.NewReader(r)
+	start, err := buffered.Peek(4)
+	if errors.Is(err, io.EOF) {
+		return buffered, nil
 	}
-
-	// Use LDIF importer
-	importer := NewLDIFImporter(bm.engine)
-	if err := importer.ImportBatch(reader); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	if err != nil {
+		return nil, err
 	}
-
-	stats.Duration = time.Since(startTime)
-
-	return stats, nil
+	if binary.LittleEndian.Uint32(start) > CompressBlockSize {
+		return buffered, nil
+	}
+	return NewDecompressReader(buffered), nil
 }
 
 // VerifyBackup verifies the integrity of a backup file.
-func (bm *BackupManager) VerifyBackup(path string) error {
-	// Open input file
+func (bm *BackupManager) VerifyBackup(path string) (err error) {
 	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+		return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
-	defer in.Close()
-
-	// Read header
-	headerBuf := make([]byte, BackupHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
+	defer fsutil.CloseInto(&err, in)
 
 	header := &BackupHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+	if err := readHeader(in, BackupHeaderSize, header); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
-
-	if err := header.Validate(); err != nil {
-		return err
-	}
-
-	// Setup reader
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Calculate checksum
-	checksumWriter := newChecksumWriter(io.Discard)
-	pageSize := int(header.PageSize)
-	pageBuf := make([]byte, pageSize)
-
-	for {
-		n, err := io.ReadFull(reader, pageBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBackupCorrupted, err)
-		}
-		checksumWriter.Write(pageBuf[:n])
-	}
-
-	if checksumWriter.Checksum() != header.Checksum {
-		return ErrChecksumMismatch
-	}
-
-	return nil
+	return header.data().verify(in)
 }
 
 // GetBackupInfo returns information about a backup file.
-func (bm *BackupManager) GetBackupInfo(path string) (*BackupHeader, error) {
-	// Open input file
+func (bm *BackupManager) GetBackupInfo(path string) (header *BackupHeader, err error) {
 	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
-	defer in.Close()
+	defer fsutil.CloseInto(&err, in)
 
-	// Read header
-	headerBuf := make([]byte, BackupHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+	header = &BackupHeader{}
+	if err := readHeader(in, BackupHeaderSize, header); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
-
-	header := &BackupHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-
-	if err := header.Validate(); err != nil {
-		return nil, err
-	}
-
 	return header, nil
 }
 
@@ -512,122 +295,100 @@ func (bm *BackupManager) GetBackupInfo(path string) (*BackupHeader, error) {
 // This includes data.oba, index.oba, and wal.oba files.
 func (bm *BackupManager) directoryBackup(opts *BackupOptions) (*BackupStats, error) {
 	startTime := time.Now()
-	stats := &BackupStats{}
 
-	// Open output file
-	out, err := fsutil.Create(opts.OutputPath)
+	files, err := existingStorageFiles(opts.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrBackupFailed, err)
 	}
-	defer out.Close()
 
-	// Create backup header
 	header := NewBackupHeader()
+	header.TotalPages = uint64(len(files))
 	header.SetCompressed(opts.Compress)
 	header.SetMultiFile(true)
 
-	// Write placeholder header
-	headerBuf, err := header.Serialize()
+	stats := &BackupStats{TotalPages: header.TotalPages}
+	written, err := backupWriter{
+		headerSize:     BackupHeaderSize,
+		compress:       opts.Compress,
+		checksumStored: true,
+		body: func(w io.Writer) error {
+			size, err := writeStorageFiles(w, files)
+			stats.TotalBytes = size
+			return err
+		},
+		header: func(checksum uint32, _ int64) ([]byte, error) {
+			header.Checksum = checksum
+			return header.Serialize()
+		},
+	}.write(opts.OutputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	if _, err := out.Write(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrBackupFailed, err)
 	}
 
-	// Setup writer
-	var writer io.Writer
-	var compressWriter *CompressWriter
-	checksumWriter := newChecksumWriter(out)
-
-	if opts.Compress {
-		compressWriter = NewCompressWriter(checksumWriter)
-		writer = compressWriter
-	} else {
-		writer = checksumWriter
-	}
-
-	// Count files to backup
-	var fileCount uint32
-	for _, fileName := range StorageFiles {
-		filePath := filepath.Join(opts.DataDir, fileName)
-		if _, err := os.Stat(filePath); err == nil {
-			fileCount++
-		}
-	}
-
-	// Write file count
-	if err := binary.Write(writer, binary.LittleEndian, fileCount); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
-	// Backup each storage file
-	for _, fileName := range StorageFiles {
-		filePath := filepath.Join(opts.DataDir, fileName)
-
-		// Check if file exists
-		fileInfo, err := os.Stat(filePath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-
-		// Write file name length and name
-		nameBytes := []byte(fileName)
-		if err := binary.Write(writer, binary.LittleEndian, uint16(len(nameBytes))); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-		if _, err := writer.Write(nameBytes); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-
-		// Write file size
-		fileSize := fileInfo.Size()
-		if err := binary.Write(writer, binary.LittleEndian, fileSize); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-
-		// Copy file content
-		f, err := os.Open(filePath) // #nosec G304 -- fixed file name in the operator's data directory
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-
-		written, err := io.Copy(writer, f)
-		f.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-
-		stats.TotalBytes += written
-	}
-
-	// Close compression writer if used
-	if compressWriter != nil {
-		if err := compressWriter.Close(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-		}
-		stats.CompressedBytes = compressWriter.Written()
-	}
-
-	// Update header with checksum
-	header.Checksum = checksumWriter.Checksum()
-	header.TotalPages = uint64(fileCount)
-
-	// Seek back and write final header
-	if _, err := out.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	headerBuf, err = header.Serialize()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-	if _, err := out.Write(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBackupFailed, err)
-	}
-
+	stats.CompressedBytes = written.compressedSize
 	stats.Duration = time.Since(startTime)
 	return stats, nil
+}
+
+// existingStorageFiles returns the paths of the storage files in dataDir.
+func existingStorageFiles(dataDir string) ([]string, error) {
+	var paths []string
+	for _, name := range StorageFiles {
+		path := filepath.Join(dataDir, name)
+		_, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// writeStorageFiles writes the number of files and then each file, and returns
+// the total size of the files.
+func writeStorageFiles(w io.Writer, paths []string) (int64, error) {
+	count := uint32(len(paths)) // #nosec G115 -- at most len(StorageFiles) paths
+	if err := binary.Write(w, binary.LittleEndian, count); err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, path := range paths {
+		size, err := writeStorageFile(w, path)
+		if err != nil {
+			return total, fmt.Errorf("back up %s: %w", path, err)
+		}
+		total += size
+	}
+	return total, nil
+}
+
+// writeStorageFile writes the name, the size and the content of a file.
+func writeStorageFile(w io.Writer, path string) (size int64, err error) {
+	f, err := os.Open(path) // #nosec G304 -- fixed file name in the operator's data directory
+	if err != nil {
+		return 0, err
+	}
+	defer fsutil.CloseInto(&err, f)
+
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	size = info.Size()
+	name := []byte(filepath.Base(path))
+	nameLen := uint16(len(name)) // #nosec G115 -- a name from StorageFiles
+	for _, field := range []any{nameLen, name, size} {
+		if err := binary.Write(w, binary.LittleEndian, field); err != nil {
+			return 0, err
+		}
+	}
+	// Copy exactly size bytes. A server that still runs can append to the file
+	// during the copy, and more bytes than size would break the layout.
+	if _, err := io.CopyN(w, f, size); err != nil {
+		return 0, err
+	}
+	return size, nil
 }

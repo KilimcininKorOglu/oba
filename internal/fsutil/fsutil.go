@@ -3,8 +3,8 @@ package fsutil
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 )
 
 // FileMode is the permission of every file Oba creates.
@@ -44,32 +44,41 @@ func OpenFile(path string, flag int) (*os.File, error) {
 // WriteFile atomically replaces the file at path with FileMode. The new content
 // is the concatenation of data.
 func WriteFile(path string, data ...[]byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	return WriteFileFunc(path, func(f *os.File) error {
+		for _, part := range data {
+			if _, err := f.Write(part); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// WriteFileFunc atomically replaces the file at path with FileMode. The new
+// content is what write puts into f. When write fails, the file at path stays
+// as it was.
+func WriteFileFunc(path string, write func(f *os.File) error) error {
+	s, err := Stage(path)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
-	if err := writeAndSync(tmp, data); err != nil {
-		return errors.Join(err, os.Remove(tmpPath))
+	if err := write(s.File); err != nil {
+		return join(err, s.Discard())
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return errors.Join(err, os.Remove(tmpPath))
-	}
-	return syncDir(filepath.Dir(path))
+	return Commit(s)
 }
 
-// writeAndSync writes data to f, sets FileMode, syncs and closes f.
-func writeAndSync(f *os.File, data [][]byte) error {
-	for _, part := range data {
-		if _, err := f.Write(part); err != nil {
-			return errors.Join(err, f.Close())
-		}
+// CloseInto closes c and adds a close error to *err. Defer it in a function
+// with a named error result.
+func CloseInto(err *error, c io.Closer) {
+	*err = join(*err, c.Close())
+}
+
+// join returns err unchanged when second is nil, so comparisons with err still
+// hold.
+func join(err, second error) error {
+	if second == nil {
+		return err
 	}
-	if err := f.Chmod(FileMode); err != nil {
-		return errors.Join(err, f.Close())
-	}
-	if err := f.Sync(); err != nil {
-		return errors.Join(err, f.Close())
-	}
-	return f.Close()
+	return errors.Join(err, second)
 }

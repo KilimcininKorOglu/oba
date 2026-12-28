@@ -44,32 +44,20 @@ func (e *LDIFExporter) Export(w io.Writer, baseDN string) error {
 		return ErrExportFailed
 	}
 
-	tx, err := e.engine.Begin()
+	err := storage.View(e.engine, func(tx any) error {
+		iter := e.engine.SearchByDN(tx, baseDN, storage.ScopeSubtree)
+		defer iter.Close()
+
+		for iter.Next() {
+			if err := e.writeEntry(w, iter.Entry()); err != nil {
+				return err
+			}
+		}
+		return iter.Error()
+	})
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrTransactionFail, err)
+		return fmt.Errorf("%w: %w", ErrExportFailed, err)
 	}
-	defer e.engine.Rollback(tx)
-
-	iter := e.engine.SearchByDN(tx, baseDN, storage.ScopeSubtree)
-	defer iter.Close()
-
-	entryCount := 0
-	for iter.Next() {
-		entry := iter.Entry()
-		if entry == nil {
-			continue
-		}
-
-		if err := e.writeEntry(w, entry); err != nil {
-			return fmt.Errorf("%w: %v", ErrExportFailed, err)
-		}
-		entryCount++
-	}
-
-	if err := iter.Error(); err != nil {
-		return fmt.Errorf("%w: %v", ErrExportFailed, err)
-	}
-
 	return nil
 }
 
@@ -203,21 +191,27 @@ func (i *LDIFImporter) Import(r io.Reader) error {
 	}
 
 	for _, entry := range entries {
-		tx, err := i.engine.Begin()
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrTransactionFail, err)
-		}
-
-		if err := i.engine.Put(tx, entry); err != nil {
-			i.engine.Rollback(tx)
-			return fmt.Errorf("%w: failed to import entry %s: %v", ErrImportFailed, entry.DN, err)
-		}
-
-		if err := i.engine.Commit(tx); err != nil {
-			return fmt.Errorf("%w: failed to commit entry %s: %v", ErrImportFailed, entry.DN, err)
+		if err := i.importEntries(entry); err != nil {
+			return err
 		}
 	}
 
+	return nil
+}
+
+// importEntries stores the entries in one transaction.
+func (i *LDIFImporter) importEntries(entries ...*storage.Entry) error {
+	err := storage.Update(i.engine, func(tx any) error {
+		for _, entry := range entries {
+			if err := i.engine.Put(tx, entry); err != nil {
+				return fmt.Errorf("entry %s: %w", entry.DN, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrImportFailed, err)
+	}
 	return nil
 }
 
@@ -237,23 +231,7 @@ func (i *LDIFImporter) ImportBatch(r io.Reader) error {
 		return err
 	}
 
-	tx, err := i.engine.Begin()
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrTransactionFail, err)
-	}
-
-	for _, entry := range entries {
-		if err := i.engine.Put(tx, entry); err != nil {
-			i.engine.Rollback(tx)
-			return fmt.Errorf("%w: failed to import entry %s: %v", ErrImportFailed, entry.DN, err)
-		}
-	}
-
-	if err := i.engine.Commit(tx); err != nil {
-		return fmt.Errorf("%w: %v", ErrImportFailed, err)
-	}
-
-	return nil
+	return i.importEntries(entries...)
 }
 
 // Parse parses LDIF content and returns entries without importing them.

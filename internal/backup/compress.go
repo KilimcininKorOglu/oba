@@ -3,6 +3,8 @@ package backup
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 )
 
@@ -360,12 +362,17 @@ func (dr *DecompressReader) Read(p []byte) (n int, err error) {
 	return total, nil
 }
 
-// readBlock reads and decompresses the next block.
+// maxCompressedBlock is the largest size of a compressed block: a full block
+// of literals with its length bytes.
+const maxCompressedBlock = CompressBlockSize + CompressBlockSize/255 + 16
+
+// readBlock reads and decompresses the next block. It returns io.EOF only at
+// the end marker, so data that is cut off is an error.
 func (dr *DecompressReader) readBlock() error {
 	// Read block header
 	header := make([]byte, 8)
 	if _, err := io.ReadFull(dr.r, header); err != nil {
-		return err
+		return cutOff(err)
 	}
 
 	originalSize := binary.LittleEndian.Uint32(header[0:4])
@@ -375,15 +382,21 @@ func (dr *DecompressReader) readBlock() error {
 	if originalSize == 0 && compressedSize == 0 {
 		return io.EOF
 	}
+	if originalSize > CompressBlockSize || compressedSize > maxCompressedBlock {
+		return fmt.Errorf("%w: block of %d bytes, %d compressed", ErrBackupCorrupted, originalSize, compressedSize)
+	}
 
 	// Read compressed data
 	compressed := make([]byte, compressedSize)
 	if _, err := io.ReadFull(dr.r, compressed); err != nil {
-		return err
+		return cutOff(err)
 	}
 
-	// Decompress
-	dr.buffer = dr.decompress(compressed, int(originalSize))
+	block, err := decompressBlock(compressed, int(originalSize))
+	if err != nil {
+		return err
+	}
+	dr.buffer = block
 	dr.bufferPos = 0
 	dr.bufferLen = len(dr.buffer)
 	dr.totalRead += int64(dr.bufferLen)
@@ -391,78 +404,102 @@ func (dr *DecompressReader) readBlock() error {
 	return nil
 }
 
-// decompress decompresses LZ4-style compressed data.
-func (dr *DecompressReader) decompress(src []byte, originalSize int) []byte {
-	if len(src) == 0 {
+// cutOff turns an end of file inside the data into io.ErrUnexpectedEOF.
+func cutOff(err error) error {
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// errBadBlock is returned for a compressed block that does not decode to its
+// original size.
+var errBadBlock = fmt.Errorf("%w: invalid compressed block", ErrBackupCorrupted)
+
+// blockDecoder decodes one LZ4-style compressed block.
+type blockDecoder struct {
+	src []byte
+	dst []byte
+}
+
+// decompressBlock decodes src, which must decode to originalSize bytes.
+func decompressBlock(src []byte, originalSize int) ([]byte, error) {
+	d := &blockDecoder{src: src, dst: make([]byte, 0, originalSize)}
+	for len(d.src) > 0 {
+		if err := d.sequence(); err != nil {
+			return nil, err
+		}
+	}
+	if len(d.dst) != originalSize {
+		return nil, errBadBlock
+	}
+	return d.dst, nil
+}
+
+// sequence decodes a token, its literals and, unless the block ends there, its
+// match.
+func (d *blockDecoder) sequence() error {
+	token := d.src[0]
+	d.src = d.src[1:]
+
+	literalLen, err := d.length(int(token >> 4))
+	if err != nil {
+		return err
+	}
+	if literalLen > len(d.src) || literalLen > d.space() {
+		return errBadBlock
+	}
+	d.dst = append(d.dst, d.src[:literalLen]...)
+	d.src = d.src[literalLen:]
+
+	if len(d.src) == 0 {
 		return nil
 	}
+	return d.match(int(token & 0x0F))
+}
 
-	dst := make([]byte, 0, originalSize)
-	srcPos := 0
+// match copies earlier output. The copied range can overlap its own output.
+func (d *blockDecoder) match(lengthBits int) error {
+	if len(d.src) < 2 {
+		return errBadBlock
+	}
+	offset := int(binary.LittleEndian.Uint16(d.src))
+	d.src = d.src[2:]
 
-	for srcPos < len(src) {
-		// Read token
-		token := src[srcPos]
-		srcPos++
+	matchLen, err := d.length(lengthBits)
+	if err != nil {
+		return err
+	}
+	matchLen += MinMatchLength
+	if offset == 0 || offset > len(d.dst) || matchLen > d.space() {
+		return errBadBlock
+	}
+	start := len(d.dst) - offset
+	for i := range matchLen {
+		d.dst = append(d.dst, d.dst[start+i])
+	}
+	return nil
+}
 
-		// Literal length
-		literalLen := int(token >> 4)
-		if literalLen == 15 {
-			for srcPos < len(src) {
-				extra := int(src[srcPos])
-				srcPos++
-				literalLen += extra
-				if extra != 255 {
-					break
-				}
-			}
-		}
-
-		// Copy literals
-		if literalLen > 0 {
-			if srcPos+literalLen > len(src) {
-				break
-			}
-			dst = append(dst, src[srcPos:srcPos+literalLen]...)
-			srcPos += literalLen
-		}
-
-		// Check if we have a match
-		if srcPos >= len(src) {
-			break
-		}
-
-		// Read offset
-		if srcPos+2 > len(src) {
-			break
-		}
-		offset := int(src[srcPos]) | int(src[srcPos+1])<<8
-		srcPos += 2
-
-		// Match length
-		matchLen := int(token & 0x0F)
-		if matchLen == 15 {
-			for srcPos < len(src) {
-				extra := int(src[srcPos])
-				srcPos++
-				matchLen += extra
-				if extra != 255 {
-					break
-				}
-			}
-		}
-		matchLen += MinMatchLength
-
-		// Copy match
-		if offset > 0 && offset <= len(dst) {
-			matchStart := len(dst) - offset
-			for i := 0; i < matchLen; i++ {
-				dst = append(dst, dst[matchStart+i])
-			}
+// length returns the length that starts with the 4 bits of a token. The value
+// 15 continues in the next bytes until a byte below 255.
+func (d *blockDecoder) length(bits int) (int, error) {
+	if bits < 15 {
+		return bits, nil
+	}
+	for i, b := range d.src {
+		bits += int(b)
+		if b != 255 {
+			d.src = d.src[i+1:]
+			return bits, nil
 		}
 	}
+	return 0, errBadBlock
+}
 
-	return dst
+// space returns how many bytes of the original size are still missing.
+func (d *blockDecoder) space() int {
+	return cap(d.dst) - len(d.dst)
 }
 
 // TotalRead returns the total decompressed bytes read.

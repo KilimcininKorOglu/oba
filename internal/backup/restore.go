@@ -2,13 +2,15 @@
 package backup
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,12 +21,19 @@ import (
 // Restore errors.
 var (
 	ErrDataDirEmpty       = errors.New("data directory is empty")
-	ErrDataDirNotExist    = errors.New("data directory does not exist")
 	ErrUnknownBackupType  = errors.New("unknown backup format")
-	ErrRestoreInProgress  = errors.New("restore already in progress")
 	ErrInvalidBackupChain = errors.New("invalid backup chain: LSN mismatch")
 	ErrNoBackupsToRestore = errors.New("no backups to restore")
 )
+
+// Backup types.
+const (
+	backupTypeFull        = "full"
+	backupTypeIncremental = "incremental"
+)
+
+// dataFileName is the name of the main database file.
+const dataFileName = "data.oba"
 
 // RestoreStats contains statistics about a restore operation.
 type RestoreStats struct {
@@ -56,364 +65,158 @@ func NewRestoreManager(dataDir string) *RestoreManager {
 	}
 }
 
+// targetDir returns the directory a restore writes to.
+func (rm *RestoreManager) targetDir(opts *RestoreOptions) (string, error) {
+	dir := cmp.Or(opts.DataDir, rm.dataDir)
+	if dir == "" {
+		return "", ErrDataDirEmpty
+	}
+	return dir, nil
+}
+
 // Restore restores a database from a backup file.
 // It automatically detects the backup type (full or incremental) and
-// performs the appropriate restore operation.
-func (rm *RestoreManager) Restore(opts *RestoreOptions) (*RestoreStats, error) {
-	// Set default format if not specified (RestoreManager auto-detects)
-	if opts.Format == "" {
-		opts.Format = FormatNative
-	}
-
+// performs the appropriate restore operation. The files in the data directory
+// change only after the whole backup was read.
+func (rm *RestoreManager) Restore(opts *RestoreOptions) (stats *RestoreStats, err error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
-
-	// Determine target data directory
-	dataDir := opts.DataDir
-	if dataDir == "" {
-		dataDir = rm.dataDir
-	}
-	if dataDir == "" {
-		return nil, ErrDataDirEmpty
+	dataDir, err := rm.targetDir(opts)
+	if err != nil {
+		return nil, err
 	}
 
-	// Open backup file
 	in, err := os.Open(opts.InputPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
-	defer in.Close()
+	defer fsutil.CloseInto(&err, in)
 
-	// Read magic number to determine backup type
+	backupType, err := detectBackupType(in)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
+	}
+
+	startTime := time.Now()
+	stats = &RestoreStats{BackupType: backupType, BackupsApplied: 1}
+	restore := restoreFull
+	if backupType == backupTypeIncremental {
+		restore = restoreIncremental
+	}
+	if err := restore(in, opts.Verify, dataDir, stats); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
+	}
+	stats.Duration = time.Since(startTime)
+	return stats, nil
+}
+
+// detectBackupType returns the backup type that the magic number of in names.
+func detectBackupType(in io.Reader) (string, error) {
 	var magic [4]byte
 	if _, err := io.ReadFull(in, magic[:]); err != nil {
-		return nil, fmt.Errorf("%w: failed to read magic: %v", ErrRestoreFailed, err)
+		return "", fmt.Errorf("read magic: %w", err)
 	}
-
-	// Seek back to beginning
-	if _, err := in.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Dispatch based on backup type
-	switch string(magic[:]) {
-	case string(BackupMagic[:]):
-		return rm.restoreFull(in, opts, dataDir)
-	case string(IncrementalMagic[:]):
-		return rm.restoreIncremental(in, opts, dataDir)
+	switch magic {
+	case BackupMagic:
+		return backupTypeFull, nil
+	case IncrementalMagic:
+		return backupTypeIncremental, nil
 	default:
-		return nil, fmt.Errorf("%w: magic=%v", ErrUnknownBackupType, magic)
+		return "", ErrUnknownBackupType
 	}
 }
 
 // restoreFull restores from a full backup file.
-func (rm *RestoreManager) restoreFull(in *os.File, opts *RestoreOptions, dataDir string) (*RestoreStats, error) {
-	startTime := time.Now()
-	stats := &RestoreStats{
-		BackupType:     "full",
-		BackupsApplied: 1,
-	}
-
-	// Read and validate header
-	headerBuf := make([]byte, BackupHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: failed to read header: %v", ErrRestoreFailed, err)
-	}
-
+func restoreFull(in io.ReadSeeker, verify bool, dataDir string, stats *RestoreStats) error {
 	header := &BackupHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	if err := readHeader(in, BackupHeaderSize, header); err != nil {
+		return err
 	}
-
-	if err := header.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Check if this is a multi-file backup
-	if header.IsMultiFile() {
-		return rm.restoreMultiFile(in, opts, dataDir, header)
-	}
-
-	// Setup reader (with optional decompression)
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Verify checksum if requested
-	if opts.Verify {
-		if err := rm.verifyFullBackupChecksum(in, header); err != nil {
-			return nil, err
-		}
-
-		// Seek back to start of data
-		if _, err := in.Seek(BackupHeaderSize, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-
-		// Recreate reader
-		if header.IsCompressed() {
-			reader = NewDecompressReader(in)
-		} else {
-			reader = in
-		}
-	}
-
-	// Ensure data directory exists
-	if err := fsutil.MkdirAll(dataDir); err != nil {
-		return nil, fmt.Errorf("%w: failed to create data directory: %v", ErrRestoreFailed, err)
-	}
-
-	// Create new data file
-	dataPath := filepath.Join(dataDir, "data.oba")
-	out, err := fsutil.Create(dataPath)
+	reader, err := header.data().open(in, verify)
 	if err != nil {
-		return nil, fmt.Errorf("%w: failed to create data file: %v", ErrRestoreFailed, err)
+		return err
 	}
-	defer out.Close()
+	if err := fsutil.MkdirAll(dataDir); err != nil {
+		return err
+	}
+	if header.IsMultiFile() {
+		return restoreStorageFiles(reader, dataDir, stats)
+	}
+	return fsutil.WriteFileFunc(filepath.Join(dataDir, dataFileName), func(out *os.File) error {
+		return restorePages(out, reader, header, stats)
+	})
+}
 
-	// Write file header first
+// restorePages writes a database file with the pages in r to out.
+func restorePages(out io.Writer, r io.Reader, header *BackupHeader, stats *RestoreStats) error {
+	if err := checkPageSize(header.PageSize); err != nil {
+		return err
+	}
+
 	fileHeader := storage.NewFileHeader()
 	fileHeader.PageSize = header.PageSize
-	fileHeader.TotalPages = header.TotalPages + 1 // +1 for header page
-
+	fileHeader.TotalPages = header.TotalPages
 	headerBytes, err := fileHeader.Serialize()
 	if err != nil {
-		return nil, fmt.Errorf("%w: failed to serialize file header: %v", ErrRestoreFailed, err)
+		return err
 	}
-
 	if _, err := out.Write(headerBytes); err != nil {
-		return nil, fmt.Errorf("%w: failed to write file header: %v", ErrRestoreFailed, err)
+		return err
 	}
 
-	// Copy pages from backup
-	pageSize := int(header.PageSize)
-	pageBuf := make([]byte, pageSize)
-	var totalBytes int64
-
-	for {
-		n, err := io.ReadFull(reader, pageBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			if n > 0 {
-				// Write partial page
-				if _, err := out.Write(pageBuf[:n]); err != nil {
-					return nil, fmt.Errorf("%w: failed to write page: %v", ErrRestoreFailed, err)
-				}
-				totalBytes += int64(n)
-			}
-			break
+	return readRecords(r, storage.PageSize, func(page []byte) error {
+		if _, err := out.Write(page); err != nil {
+			return err
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to read page: %v", ErrRestoreFailed, err)
-		}
-
-		if _, err := out.Write(pageBuf[:n]); err != nil {
-			return nil, fmt.Errorf("%w: failed to write page: %v", ErrRestoreFailed, err)
-		}
-
 		stats.TotalPages++
-		totalBytes += int64(n)
-	}
-
-	// Sync to disk
-	if err := out.Sync(); err != nil {
-		return nil, fmt.Errorf("%w: failed to sync: %v", ErrRestoreFailed, err)
-	}
-
-	stats.TotalBytes = totalBytes
-	stats.Duration = time.Since(startTime)
-
-	return stats, nil
+		stats.TotalBytes += int64(len(page))
+		return nil
+	})
 }
 
 // restoreIncremental restores from an incremental backup file.
 // This requires an existing database to apply the incremental changes to.
-func (rm *RestoreManager) restoreIncremental(in *os.File, opts *RestoreOptions, dataDir string) (*RestoreStats, error) {
-	startTime := time.Now()
-	stats := &RestoreStats{
-		BackupType:     "incremental",
-		BackupsApplied: 1,
-	}
-
-	// Read and validate header
-	headerBuf := make([]byte, IncrementalHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: failed to read header: %v", ErrRestoreFailed, err)
-	}
-
-	header := &IncrementalHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	if err := header.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Setup reader (with optional decompression)
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Verify checksum if requested
-	if opts.Verify {
-		if err := rm.verifyIncrementalBackupChecksum(in, header); err != nil {
-			return nil, err
+func restoreIncremental(in io.ReadSeeker, verify bool, dataDir string, stats *RestoreStats) error {
+	path := filepath.Join(dataDir, dataFileName)
+	return fsutil.WriteFileFunc(path, func(out *os.File) error {
+		if err := copyFile(out, path); err != nil {
+			return fmt.Errorf("incremental restore requires an existing database: %w", err)
 		}
+		return readIncrementalPages(in, verify, func(id storage.PageID, page []byte) error {
+			offset, err := pageOffset(id)
+			if err != nil {
+				return err
+			}
+			if _, err := out.WriteAt(page, offset); err != nil {
+				return fmt.Errorf("write page %d: %w", id, err)
+			}
+			stats.TotalPages++
+			stats.TotalBytes += int64(len(page))
+			return nil
+		})
+	})
+}
 
-		// Seek back to start of data
-		if _, err := in.Seek(IncrementalHeaderSize, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-
-		// Recreate reader
-		if header.IsCompressed() {
-			reader = NewDecompressReader(in)
-		} else {
-			reader = in
-		}
+// pageOffset returns the position of a page in the database file. The page ID
+// comes from the backup file, and page 0 is the file header, which no backup
+// holds.
+func pageOffset(id storage.PageID) (int64, error) {
+	if id == 0 || uint64(id) > math.MaxInt64/storage.PageSize-1 {
+		return 0, fmt.Errorf("%w: invalid page ID %d", ErrBackupCorrupted, id)
 	}
+	return int64(id) * storage.PageSize, nil // #nosec G115 -- checked above
+}
 
-	// Open existing data file for modification
-	dataPath := filepath.Join(dataDir, "data.oba")
-	out, err := fsutil.OpenFile(dataPath, os.O_RDWR)
+// copyFile appends the content of the file at path to out.
+func copyFile(out io.Writer, path string) (err error) {
+	in, err := os.Open(path) // #nosec G304 -- fixed file name in the operator's data directory
 	if err != nil {
-		return nil, fmt.Errorf("%w: failed to open data file (incremental restore requires existing database): %v", ErrRestoreFailed, err)
+		return err
 	}
-	defer out.Close()
-
-	// Restore pages
-	pageSize := int(header.PageSize)
-	pageIDSize := 8
-	entrySize := pageIDSize + pageSize
-
-	for i := uint64(0); i < header.PageCount; i++ {
-		entryBuf := make([]byte, entrySize)
-		n, err := io.ReadFull(reader, entryBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to read page entry: %v", ErrRestoreFailed, err)
-		}
-
-		if n < entrySize {
-			break
-		}
-
-		// Read page ID
-		pageID := storage.PageID(binary.LittleEndian.Uint64(entryBuf[:pageIDSize]))
-
-		// Calculate file offset for this page
-		offset := int64(pageID) * int64(pageSize)
-
-		// Write page data at the correct offset
-		if _, err := out.WriteAt(entryBuf[pageIDSize:], offset); err != nil {
-			return nil, fmt.Errorf("%w: failed to write page %d: %v", ErrRestoreFailed, pageID, err)
-		}
-
-		stats.TotalPages++
-		stats.TotalBytes += int64(pageSize)
-	}
-
-	// Sync to disk
-	if err := out.Sync(); err != nil {
-		return nil, fmt.Errorf("%w: failed to sync: %v", ErrRestoreFailed, err)
-	}
-
-	stats.Duration = time.Since(startTime)
-
-	return stats, nil
-}
-
-// verifyFullBackupChecksum verifies the checksum of a full backup.
-func (rm *RestoreManager) verifyFullBackupChecksum(in *os.File, header *BackupHeader) error {
-	// Seek to start of data
-	if _, err := in.Seek(BackupHeaderSize, io.SeekStart); err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Setup reader
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Calculate checksum
-	checksumWriter := newChecksumWriter(io.Discard)
-	pageSize := int(header.PageSize)
-	pageBuf := make([]byte, pageSize)
-
-	for {
-		n, err := io.ReadFull(reader, pageBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			if n > 0 {
-				checksumWriter.Write(pageBuf[:n])
-			}
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-		checksumWriter.Write(pageBuf[:n])
-	}
-
-	if checksumWriter.Checksum() != header.Checksum {
-		return ErrChecksumMismatch
-	}
-
-	return nil
-}
-
-// verifyIncrementalBackupChecksum verifies the checksum of an incremental backup.
-func (rm *RestoreManager) verifyIncrementalBackupChecksum(in *os.File, header *IncrementalHeader) error {
-	// Seek to start of data
-	if _, err := in.Seek(IncrementalHeaderSize, io.SeekStart); err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-	}
-
-	// Setup reader
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Calculate checksum
-	checksumWriter := newChecksumWriter(io.Discard)
-	pageSize := int(header.PageSize)
-	pageIDSize := 8
-	entrySize := pageIDSize + pageSize
-
-	for i := uint64(0); i < header.PageCount; i++ {
-		entryBuf := make([]byte, entrySize)
-		n, err := io.ReadFull(reader, entryBuf)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			if n > 0 {
-				checksumWriter.Write(entryBuf[:n])
-			}
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrIncrementalCorrupted, err)
-		}
-		checksumWriter.Write(entryBuf[:n])
-	}
-
-	if checksumWriter.Checksum() != header.Checksum {
-		return ErrChecksumMismatch
-	}
-
-	return nil
+	defer fsutil.CloseInto(&err, in)
+	_, err = io.Copy(out, in)
+	return err
 }
 
 // RestoreChain restores from a full backup and applies a sequence of incremental backups.
@@ -423,218 +226,100 @@ func (rm *RestoreManager) RestoreChain(backups []string, opts *RestoreOptions) (
 	if len(backups) == 0 {
 		return nil, ErrNoBackupsToRestore
 	}
-
-	// Determine target data directory
-	dataDir := opts.DataDir
-	if dataDir == "" {
-		dataDir = rm.dataDir
+	dataDir, err := rm.targetDir(opts)
+	if err != nil {
+		return nil, err
 	}
-	if dataDir == "" {
-		return nil, ErrDataDirEmpty
+	if err := rm.checkChainTypes(backups); err != nil {
+		return nil, err
 	}
 
 	startTime := time.Now()
-	totalStats := &RestoreStats{
-		BackupType: "chain",
-	}
-
-	// First backup must be a full backup
-	firstOpts := &RestoreOptions{
-		InputPath: backups[0],
-		Verify:    opts.Verify,
-		DataDir:   dataDir,
-	}
-
-	// Verify first backup is a full backup
-	backupType, err := rm.GetBackupType(backups[0])
-	if err != nil {
-		return nil, fmt.Errorf("%w: failed to determine backup type: %v", ErrRestoreFailed, err)
-	}
-
-	if backupType != "full" {
-		return nil, fmt.Errorf("%w: first backup in chain must be a full backup", ErrInvalidBackupChain)
-	}
-
-	// Restore full backup
-	stats, err := rm.Restore(firstOpts)
-	if err != nil {
-		return nil, fmt.Errorf("%w: failed to restore full backup: %v", ErrRestoreFailed, err)
-	}
-
-	totalStats.TotalPages += stats.TotalPages
-	totalStats.TotalBytes += stats.TotalBytes
-	totalStats.BackupsApplied++
-
-	// Apply incremental backups in order
-	for i := 1; i < len(backups); i++ {
-		incrOpts := &RestoreOptions{
-			InputPath: backups[i],
-			Verify:    opts.Verify,
-			DataDir:   dataDir,
-		}
-
-		// Verify this is an incremental backup
-		backupType, err := rm.GetBackupType(backups[i])
+	total := &RestoreStats{BackupType: "chain"}
+	for _, path := range backups {
+		stats, err := rm.Restore(&RestoreOptions{InputPath: path, Verify: opts.Verify, DataDir: dataDir})
 		if err != nil {
-			return nil, fmt.Errorf("%w: failed to determine backup type for %s: %v", ErrRestoreFailed, backups[i], err)
+			return nil, fmt.Errorf("apply backup %s: %w", path, err)
 		}
-
-		if backupType != "incremental" {
-			return nil, fmt.Errorf("%w: backup %d in chain must be incremental", ErrInvalidBackupChain, i)
-		}
-
-		stats, err := rm.Restore(incrOpts)
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to apply incremental backup %s: %v", ErrRestoreFailed, backups[i], err)
-		}
-
-		totalStats.TotalPages += stats.TotalPages
-		totalStats.TotalBytes += stats.TotalBytes
-		totalStats.BackupsApplied++
+		total.TotalPages += stats.TotalPages
+		total.TotalBytes += stats.TotalBytes
+		total.BackupsApplied++
 	}
+	total.Duration = time.Since(startTime)
+	return total, nil
+}
 
-	totalStats.Duration = time.Since(startTime)
-
-	return totalStats, nil
+// checkChainTypes checks that backups is one full backup followed by
+// incremental backups, before a restore changes any file.
+func (rm *RestoreManager) checkChainTypes(backups []string) error {
+	want := backupTypeFull
+	for i, path := range backups {
+		backupType, err := rm.GetBackupType(path)
+		if err != nil {
+			return fmt.Errorf("%w: failed to determine backup type of %s: %w", ErrRestoreFailed, path, err)
+		}
+		if backupType != want {
+			return fmt.Errorf("%w: backup %d in chain must be %s", ErrInvalidBackupChain, i, want)
+		}
+		want = backupTypeIncremental
+	}
+	return nil
 }
 
 // GetBackupType returns the type of a backup file ("full" or "incremental").
-func (rm *RestoreManager) GetBackupType(path string) (string, error) {
+func (rm *RestoreManager) GetBackupType(path string) (backupType string, err error) {
 	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
 		return "", err
 	}
-	defer in.Close()
+	defer fsutil.CloseInto(&err, in)
 
-	var magic [4]byte
-	if _, err := io.ReadFull(in, magic[:]); err != nil {
-		return "", err
-	}
-
-	switch string(magic[:]) {
-	case string(BackupMagic[:]):
-		return "full", nil
-	case string(IncrementalMagic[:]):
-		return "incremental", nil
-	default:
-		return "", ErrUnknownBackupType
-	}
+	return detectBackupType(in)
 }
 
 // VerifyBackup verifies the integrity of a backup file.
-func (rm *RestoreManager) VerifyBackup(path string) error {
-	backupType, err := rm.GetBackupType(path)
+func (rm *RestoreManager) VerifyBackup(path string) (err error) {
+	info, err := rm.GetBackupInfo(path)
 	if err != nil {
 		return err
 	}
-
 	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+		return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
-	defer in.Close()
+	defer fsutil.CloseInto(&err, in)
 
-	switch backupType {
-	case "full":
-		return rm.verifyFullBackup(in)
-	case "incremental":
-		return rm.verifyIncrementalBackup(in)
-	default:
+	header, ok := info.(interface{ data() backupData })
+	if !ok {
 		return ErrUnknownBackupType
 	}
+	return header.data().verify(in)
 }
 
-// verifyFullBackup verifies a full backup file.
-func (rm *RestoreManager) verifyFullBackup(in *os.File) error {
-	// Read header
-	headerBuf := make([]byte, BackupHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+// GetBackupInfo returns the header of a backup file, a *BackupHeader or an
+// *IncrementalHeader.
+func (rm *RestoreManager) GetBackupInfo(path string) (info any, err error) {
+	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
+	defer fsutil.CloseInto(&err, in)
 
-	header := &BackupHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-
-	if err := header.Validate(); err != nil {
-		return err
-	}
-
-	return rm.verifyFullBackupChecksum(in, header)
-}
-
-// verifyIncrementalBackup verifies an incremental backup file.
-func (rm *RestoreManager) verifyIncrementalBackup(in *os.File) error {
-	// Read header
-	headerBuf := make([]byte, IncrementalHeaderSize)
-	if _, err := io.ReadFull(in, headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-
-	header := &IncrementalHeader{}
-	if err := header.Deserialize(headerBuf); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-
-	if err := header.Validate(); err != nil {
-		return err
-	}
-
-	return rm.verifyIncrementalBackupChecksum(in, header)
-}
-
-// GetBackupInfo returns information about a backup file.
-func (rm *RestoreManager) GetBackupInfo(path string) (interface{}, error) {
-	backupType, err := rm.GetBackupType(path)
+	backupType, err := detectBackupType(in)
 	if err != nil {
 		return nil, err
 	}
 
-	in, err := os.Open(path) // #nosec G304 -- path is a command-line argument of the operator
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+	var header backupHeader = &BackupHeader{}
+	size := BackupHeaderSize
+	if backupType == backupTypeIncremental {
+		header = &IncrementalHeader{}
+		size = IncrementalHeaderSize
 	}
-	defer in.Close()
-
-	switch backupType {
-	case "full":
-		headerBuf := make([]byte, BackupHeaderSize)
-		if _, err := io.ReadFull(in, headerBuf); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-		}
-
-		header := &BackupHeader{}
-		if err := header.Deserialize(headerBuf); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-		}
-
-		if err := header.Validate(); err != nil {
-			return nil, err
-		}
-
-		return header, nil
-
-	case "incremental":
-		headerBuf := make([]byte, IncrementalHeaderSize)
-		if _, err := io.ReadFull(in, headerBuf); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-		}
-
-		header := &IncrementalHeader{}
-		if err := header.Deserialize(headerBuf); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-		}
-
-		if err := header.Validate(); err != nil {
-			return nil, err
-		}
-
-		return header, nil
-
-	default:
-		return nil, ErrUnknownBackupType
+	if err := readHeader(in, size, header); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 	}
+	return header, nil
 }
 
 // BackupChainInfo contains information about a backup chain.
@@ -658,113 +343,70 @@ type BackupChainInfo struct {
 	IsComplete bool
 }
 
+// foundBackup is a backup file in a directory with its header.
+type foundBackup[H any] struct {
+	path   string
+	header H
+}
+
 // DiscoverBackupChain discovers and validates a backup chain in a directory.
 // It finds the full backup and all related incremental backups.
 func (rm *RestoreManager) DiscoverBackupChain(dir string) (*BackupChainInfo, error) {
-	// List all files in directory
-	entries, err := os.ReadDir(dir)
+	full, incremental, err := rm.findBackups(dir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read directory: %w", err)
+		return nil, err
 	}
-
-	var fullBackups []string
-	var incrBackups []string
-
-	// Categorize backup files
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		path := filepath.Join(dir, entry.Name())
-		backupType, err := rm.GetBackupType(path)
-		if err != nil {
-			continue // Skip non-backup files
-		}
-
-		switch backupType {
-		case "full":
-			fullBackups = append(fullBackups, path)
-		case "incremental":
-			incrBackups = append(incrBackups, path)
-		}
-	}
-
-	if len(fullBackups) == 0 {
+	if len(full) == 0 {
 		return nil, ErrNoBaseBackup
 	}
 
 	// Use the most recent full backup (by timestamp in header)
-	var latestFullBackup string
-	var latestFullTimestamp int64
-
-	for _, path := range fullBackups {
-		info, err := rm.GetBackupInfo(path)
-		if err != nil {
-			continue
-		}
-
-		header, ok := info.(*BackupHeader)
-		if !ok {
-			continue
-		}
-
-		if header.Timestamp > latestFullTimestamp {
-			latestFullTimestamp = header.Timestamp
-			latestFullBackup = path
-		}
-	}
-
-	if latestFullBackup == "" {
-		return nil, ErrNoBaseBackup
-	}
-
-	// Build chain info
-	chainInfo := &BackupChainInfo{
-		FullBackup:   latestFullBackup,
-		TotalBackups: 1,
-		IsComplete:   true,
-	}
-
-	// Sort incremental backups by LSN
-	type incrInfo struct {
-		path    string
-		baseLSN uint64
-		currLSN uint64
-	}
-
-	var incrInfos []incrInfo
-	for _, path := range incrBackups {
-		info, err := rm.GetBackupInfo(path)
-		if err != nil {
-			continue
-		}
-
-		header, ok := info.(*IncrementalHeader)
-		if !ok {
-			continue
-		}
-
-		incrInfos = append(incrInfos, incrInfo{
-			path:    path,
-			baseLSN: header.BaseLSN,
-			currLSN: header.CurrentLSN,
-		})
-	}
-
-	// Sort by base LSN
-	sort.Slice(incrInfos, func(i, j int) bool {
-		return incrInfos[i].baseLSN < incrInfos[j].baseLSN
+	latest := slices.MaxFunc(full, func(a, b foundBackup[*BackupHeader]) int {
+		return cmp.Compare(a.header.Timestamp, b.header.Timestamp)
+	})
+	slices.SortFunc(incremental, func(a, b foundBackup[*IncrementalHeader]) int {
+		return cmp.Compare(a.header.BaseLSN, b.header.BaseLSN)
 	})
 
-	// Build ordered chain
-	for _, info := range incrInfos {
-		chainInfo.IncrementalBackups = append(chainInfo.IncrementalBackups, info.path)
-		chainInfo.TotalBackups++
-		chainInfo.EndLSN = info.currLSN
+	chain := &BackupChainInfo{
+		FullBackup:   latest.path,
+		TotalBackups: 1 + len(incremental),
+		IsComplete:   true,
+	}
+	for _, b := range incremental {
+		chain.IncrementalBackups = append(chain.IncrementalBackups, b.path)
+		chain.EndLSN = b.header.CurrentLSN
+	}
+	return chain, nil
+}
+
+// findBackups returns the full and the incremental backups in dir. It skips
+// files that are not a valid backup.
+func (rm *RestoreManager) findBackups(dir string) ([]foundBackup[*BackupHeader], []foundBackup[*IncrementalHeader], error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read directory: %w", err)
 	}
 
-	return chainInfo, nil
+	var full []foundBackup[*BackupHeader]
+	var incremental []foundBackup[*IncrementalHeader]
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		info, err := rm.GetBackupInfo(path)
+		if err != nil {
+			continue // Not a backup file
+		}
+		switch header := info.(type) {
+		case *BackupHeader:
+			full = append(full, foundBackup[*BackupHeader]{path, header})
+		case *IncrementalHeader:
+			incremental = append(incremental, foundBackup[*IncrementalHeader]{path, header})
+		}
+	}
+	return full, incremental, nil
 }
 
 // RestoreToPointInTime restores the database to a specific point in time.
@@ -777,28 +419,21 @@ func (rm *RestoreManager) RestoreToPointInTime(dir string, targetTime time.Time,
 		return nil, err
 	}
 
-	// Build list of backups to apply
-	backups := []string{chainInfo.FullBackup}
-
 	// Add incremental backups up to target time
-	for _, incrPath := range chainInfo.IncrementalBackups {
-		info, err := rm.GetBackupInfo(incrPath)
+	backups := []string{chainInfo.FullBackup}
+	for _, path := range chainInfo.IncrementalBackups {
+		info, err := rm.GetBackupInfo(path)
 		if err != nil {
-			continue
+			return nil, err
 		}
-
 		header, ok := info.(*IncrementalHeader)
 		if !ok {
-			continue
+			return nil, fmt.Errorf("%w: %s is not an incremental backup", ErrInvalidBackupChain, path)
 		}
-
-		// Check if this backup is before or at target time
-		backupTime := time.Unix(header.Timestamp, 0)
-		if backupTime.After(targetTime) {
+		if time.Unix(header.Timestamp, 0).After(targetTime) {
 			break
 		}
-
-		backups = append(backups, incrPath)
+		backups = append(backups, path)
 	}
 
 	// Restore the chain
@@ -822,114 +457,86 @@ func (rm *RestoreManager) CleanDataDir() error {
 		return ErrDataDirEmpty
 	}
 
-	// Check if directory exists
-	if _, err := os.Stat(rm.dataDir); os.IsNotExist(err) {
+	entries, err := os.ReadDir(rm.dataDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil // Nothing to clean
 	}
-
-	// Remove all files in the directory
-	entries, err := os.ReadDir(rm.dataDir)
 	if err != nil {
 		return err
 	}
 
 	for _, entry := range entries {
-		path := filepath.Join(rm.dataDir, entry.Name())
 		// Only remove .oba files to be safe
-		if strings.HasSuffix(entry.Name(), ".oba") {
-			if err := os.Remove(path); err != nil {
-				return err
-			}
+		if !strings.HasSuffix(entry.Name(), ".oba") {
+			continue
+		}
+		if err := os.Remove(filepath.Join(rm.dataDir, entry.Name())); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-// restoreMultiFile restores from a multi-file backup.
-func (rm *RestoreManager) restoreMultiFile(in *os.File, opts *RestoreOptions, dataDir string, header *BackupHeader) (*RestoreStats, error) {
-	startTime := time.Now()
-	stats := &RestoreStats{
-		BackupType:     "full",
-		BackupsApplied: 1,
+// restoreStorageFiles restores the storage files of a multi-file backup. It
+// puts them in place together, because the files only fit each other.
+func restoreStorageFiles(r io.Reader, dataDir string, stats *RestoreStats) error {
+	var count uint32
+	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
+		return fmt.Errorf("read file count: %w", err)
 	}
 
-	// Setup reader (with optional decompression)
-	var reader io.Reader
-	if header.IsCompressed() {
-		reader = NewDecompressReader(in)
-	} else {
-		reader = in
-	}
-
-	// Ensure data directory exists
-	if err := fsutil.MkdirAll(dataDir); err != nil {
-		return nil, fmt.Errorf("%w: failed to create data directory: %v", ErrRestoreFailed, err)
-	}
-
-	// Read file count
-	var fileCount uint32
-	if err := binary.Read(reader, binary.LittleEndian, &fileCount); err != nil {
-		return nil, fmt.Errorf("%w: failed to read file count: %v", ErrRestoreFailed, err)
-	}
-
-	// Restore each file
-	for i := uint32(0); i < fileCount; i++ {
-		// Read file name length
-		var nameLen uint16
-		if err := binary.Read(reader, binary.LittleEndian, &nameLen); err != nil {
-			return nil, fmt.Errorf("%w: failed to read file name length: %v", ErrRestoreFailed, err)
-		}
-
-		// Read file name
-		nameBytes := make([]byte, nameLen)
-		if _, err := io.ReadFull(reader, nameBytes); err != nil {
-			return nil, fmt.Errorf("%w: failed to read file name: %v", ErrRestoreFailed, err)
-		}
-		fileName := string(nameBytes)
-
-		// Validate filename to prevent path traversal
-		cleanName := filepath.Clean(fileName)
-		if cleanName != filepath.Base(cleanName) || strings.Contains(cleanName, "..") {
-			return nil, fmt.Errorf("%w: invalid file name in backup: %s", ErrRestoreFailed, fileName)
-		}
-		fileName = cleanName
-
-		// Read file size
-		var fileSize int64
-		if err := binary.Read(reader, binary.LittleEndian, &fileSize); err != nil {
-			return nil, fmt.Errorf("%w: failed to read file size: %v", ErrRestoreFailed, err)
-		}
-
-		// Create output file with path traversal verification
-		outPath := filepath.Join(dataDir, fileName)
-		absDataDir, err := filepath.Abs(dataDir)
+	var staged []*fsutil.Staged
+	for range count {
+		s, size, err := stageStorageFile(r, dataDir)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+			return errors.Join(err, fsutil.Discard(staged...))
 		}
-		absOutPath, err := filepath.Abs(outPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRestoreFailed, err)
-		}
-		if !strings.HasPrefix(absOutPath, absDataDir+string(filepath.Separator)) {
-			return nil, fmt.Errorf("%w: path traversal detected: %s", ErrRestoreFailed, fileName)
-		}
-		out, err := fsutil.Create(outPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to create file %s: %v", ErrRestoreFailed, fileName, err)
-		}
-
-		// Copy file content
-		written, err := io.CopyN(out, reader, fileSize)
-		out.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to write file %s: %v", ErrRestoreFailed, fileName, err)
-		}
-
-		stats.TotalBytes += written
+		staged = append(staged, s)
+		stats.TotalBytes += size
 		stats.TotalPages++
 	}
+	return fsutil.Commit(staged...)
+}
 
-	stats.Duration = time.Since(startTime)
-	return stats, nil
+// stageStorageFile reads the next file of a multi-file backup into a staged
+// file in dataDir and returns its size.
+func stageStorageFile(r io.Reader, dataDir string) (*fsutil.Staged, int64, error) {
+	name, size, err := readFileEntry(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	s, err := fsutil.Stage(filepath.Join(dataDir, name))
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err := io.CopyN(s, r, size); err != nil {
+		return nil, 0, errors.Join(fmt.Errorf("restore %s: %w", name, err), s.Discard())
+	}
+	return s, size, nil
+}
+
+// readFileEntry reads the name and the size of the next file. It accepts only
+// the names in StorageFiles, so a backup cannot write outside the data
+// directory or to another file in it.
+func readFileEntry(r io.Reader) (string, int64, error) {
+	var nameLen uint16
+	if err := binary.Read(r, binary.LittleEndian, &nameLen); err != nil {
+		return "", 0, fmt.Errorf("read file name length: %w", err)
+	}
+	name := make([]byte, nameLen)
+	if _, err := io.ReadFull(r, name); err != nil {
+		return "", 0, fmt.Errorf("read file name: %w", err)
+	}
+	if !slices.Contains(StorageFiles, string(name)) {
+		return "", 0, fmt.Errorf("%w: unexpected file name %q", ErrBackupCorrupted, name)
+	}
+	var size int64
+	if err := binary.Read(r, binary.LittleEndian, &size); err != nil {
+		return "", 0, fmt.Errorf("read file size: %w", err)
+	}
+	if size < 0 {
+		return "", 0, fmt.Errorf("%w: negative size of file %s", ErrBackupCorrupted, name)
+	}
+	return string(name), size, nil
 }

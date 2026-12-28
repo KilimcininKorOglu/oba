@@ -126,7 +126,8 @@ func (o *RestoreOptions) Validate() error {
 	return nil
 }
 
-// BackupHeader represents the header of a native backup file.
+// BackupHeader represents the header of a native backup file. The file holds
+// its fields in this order, little-endian and without padding.
 // Layout (64 bytes):
 //   - Bytes 0-3:   Magic number ("OBAB")
 //   - Bytes 4-7:   Version (uint32)
@@ -233,38 +234,8 @@ func (h *BackupHeader) SerializeTo(buf []byte) error {
 		return ErrInvalidBackup
 	}
 
-	// Clear buffer
-	for i := range buf[:BackupHeaderSize] {
-		buf[i] = 0
-	}
-
-	// Write magic
-	copy(buf[0:4], h.Magic[:])
-
-	// Write version
-	binary.LittleEndian.PutUint32(buf[4:8], h.Version)
-
-	// Write timestamp
-	binary.LittleEndian.PutUint64(buf[8:16], uint64(h.Timestamp))
-
-	// Write flags
-	binary.LittleEndian.PutUint32(buf[16:20], h.Flags)
-
-	// Write page size
-	binary.LittleEndian.PutUint32(buf[20:24], h.PageSize)
-
-	// Write total pages
-	binary.LittleEndian.PutUint64(buf[24:32], h.TotalPages)
-
-	// Write entry count
-	binary.LittleEndian.PutUint64(buf[32:40], h.EntryCount)
-
-	// Write checksum
-	binary.LittleEndian.PutUint32(buf[40:44], h.Checksum)
-
-	// Reserved bytes are already zeroed
-
-	return nil
+	_, err := binary.Encode(buf, binary.LittleEndian, h)
+	return err
 }
 
 // Deserialize reads the backup header from a byte slice.
@@ -273,34 +244,8 @@ func (h *BackupHeader) Deserialize(buf []byte) error {
 		return ErrInvalidBackup
 	}
 
-	// Read magic
-	copy(h.Magic[:], buf[0:4])
-
-	// Read version
-	h.Version = binary.LittleEndian.Uint32(buf[4:8])
-
-	// Read timestamp
-	h.Timestamp = int64(binary.LittleEndian.Uint64(buf[8:16]))
-
-	// Read flags
-	h.Flags = binary.LittleEndian.Uint32(buf[16:20])
-
-	// Read page size
-	h.PageSize = binary.LittleEndian.Uint32(buf[20:24])
-
-	// Read total pages
-	h.TotalPages = binary.LittleEndian.Uint64(buf[24:32])
-
-	// Read entry count
-	h.EntryCount = binary.LittleEndian.Uint64(buf[32:40])
-
-	// Read checksum
-	h.Checksum = binary.LittleEndian.Uint32(buf[40:44])
-
-	// Read reserved
-	copy(h.Reserved[:], buf[44:64])
-
-	return nil
+	_, err := binary.Decode(buf, binary.LittleEndian, h)
+	return err
 }
 
 // Validate validates the backup header.
@@ -318,7 +263,8 @@ func (h *BackupHeader) Validate() error {
 
 // BackupStats contains statistics about a backup operation.
 type BackupStats struct {
-	// TotalPages is the total number of pages backed up.
+	// TotalPages is the total number of pages backed up, or the number of files
+	// for a backup of a data directory.
 	TotalPages uint64
 
 	// TotalBytes is the total size of the backup in bytes.
