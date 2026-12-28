@@ -7,58 +7,22 @@ import (
 
 // TestDefaultPolicy verifies the default policy has sensible values.
 func TestDefaultPolicy(t *testing.T) {
-	p := DefaultPolicy()
-
-	if !p.Enabled {
-		t.Error("default policy should be enabled")
+	want := Policy{
+		Enabled:           true,
+		MinLength:         8,
+		MaxLength:         128,
+		RequireUppercase:  true,
+		RequireLowercase:  true,
+		RequireDigit:      true,
+		MaxAge:            90 * 24 * time.Hour,
+		HistoryCount:      5,
+		MaxFailures:       5,
+		LockoutDuration:   15 * time.Minute,
+		AllowUserChange:   true,
+		MustChangeOnReset: true,
 	}
-
-	if p.MinLength != 8 {
-		t.Errorf("expected MinLength 8, got %d", p.MinLength)
-	}
-
-	if p.MaxLength != 128 {
-		t.Errorf("expected MaxLength 128, got %d", p.MaxLength)
-	}
-
-	if !p.RequireUppercase {
-		t.Error("default policy should require uppercase")
-	}
-
-	if !p.RequireLowercase {
-		t.Error("default policy should require lowercase")
-	}
-
-	if !p.RequireDigit {
-		t.Error("default policy should require digit")
-	}
-
-	if p.RequireSpecial {
-		t.Error("default policy should not require special by default")
-	}
-
-	if p.MaxAge != 90*24*time.Hour {
-		t.Errorf("expected MaxAge 90 days, got %v", p.MaxAge)
-	}
-
-	if p.HistoryCount != 5 {
-		t.Errorf("expected HistoryCount 5, got %d", p.HistoryCount)
-	}
-
-	if p.MaxFailures != 5 {
-		t.Errorf("expected MaxFailures 5, got %d", p.MaxFailures)
-	}
-
-	if p.LockoutDuration != 15*time.Minute {
-		t.Errorf("expected LockoutDuration 15m, got %v", p.LockoutDuration)
-	}
-
-	if !p.AllowUserChange {
-		t.Error("default policy should allow user change")
-	}
-
-	if !p.MustChangeOnReset {
-		t.Error("default policy should require change on reset")
+	if got := *DefaultPolicy(); got != want {
+		t.Errorf("DefaultPolicy() = %+v, want %+v", got, want)
 	}
 }
 

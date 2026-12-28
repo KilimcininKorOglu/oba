@@ -130,67 +130,48 @@ func (p *Policy) Validate(password string) error {
 		return nil
 	}
 
-	// Check minimum length
+	return firstError(append(p.lengthErrors(password), p.characterErrors(password)...))
+}
+
+// firstError returns the first error of the list, or nil.
+func firstError(errs []ValidationError) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	return &errs[0]
+}
+
+// lengthErrors returns the length requirements that the password breaks.
+func (p *Policy) lengthErrors(password string) []ValidationError {
+	var errs []ValidationError
 	if p.MinLength > 0 && len(password) < p.MinLength {
-		return &ValidationError{
-			Code:    ErrTooShort,
-			Message: "password is too short",
-		}
+		errs = append(errs, ValidationError{Code: ErrTooShort, Message: "password is too short"})
 	}
-
-	// Check maximum length
 	if p.MaxLength > 0 && len(password) > p.MaxLength {
-		return &ValidationError{
-			Code:    ErrTooLong,
-			Message: "password is too long",
+		errs = append(errs, ValidationError{Code: ErrTooLong, Message: "password is too long"})
+	}
+	return errs
+}
+
+// characterErrors returns the character classes that the policy requires and the
+// password does not have.
+func (p *Policy) characterErrors(password string) []ValidationError {
+	var errs []ValidationError
+	for _, class := range []struct {
+		required bool
+		contains func(rune) bool
+		missing  ValidationError
+	}{
+		{p.RequireUppercase, unicode.IsUpper, ValidationError{ErrNoUppercase, "password must contain at least one uppercase letter"}},
+		{p.RequireLowercase, unicode.IsLower, ValidationError{ErrNoLowercase, "password must contain at least one lowercase letter"}},
+		{p.RequireDigit, unicode.IsDigit, ValidationError{ErrNoDigit, "password must contain at least one digit"}},
+		{p.RequireSpecial, isSpecialChar, ValidationError{ErrNoSpecial, "password must contain at least one special character"}},
+	} {
+		if class.required && !strings.ContainsFunc(password, class.contains) {
+			errs = append(errs, class.missing)
 		}
 	}
-
-	// Check character requirements
-	var hasUpper, hasLower, hasDigit, hasSpecial bool
-
-	for _, r := range password {
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		case isSpecialChar(r):
-			hasSpecial = true
-		}
-	}
-
-	if p.RequireUppercase && !hasUpper {
-		return &ValidationError{
-			Code:    ErrNoUppercase,
-			Message: "password must contain at least one uppercase letter",
-		}
-	}
-
-	if p.RequireLowercase && !hasLower {
-		return &ValidationError{
-			Code:    ErrNoLowercase,
-			Message: "password must contain at least one lowercase letter",
-		}
-	}
-
-	if p.RequireDigit && !hasDigit {
-		return &ValidationError{
-			Code:    ErrNoDigit,
-			Message: "password must contain at least one digit",
-		}
-	}
-
-	if p.RequireSpecial && !hasSpecial {
-		return &ValidationError{
-			Code:    ErrNoSpecial,
-			Message: "password must contain at least one special character",
-		}
-	}
-
-	return nil
+	return errs
 }
 
 // IsExpired checks if a password has expired based on the last change time.
@@ -247,68 +228,38 @@ func (p *Policy) Merge(override *Policy) *Policy {
 
 	result := p.Clone()
 
-	// Only override if the override policy is enabled
-	if override.Enabled {
-		result.Enabled = override.Enabled
-	}
+	// A flag can only be switched on. A user policy can add requirements but not
+	// remove them.
+	mergeFlag(&result.Enabled, override.Enabled)
+	mergeFlag(&result.RequireUppercase, override.RequireUppercase)
+	mergeFlag(&result.RequireLowercase, override.RequireLowercase)
+	mergeFlag(&result.RequireDigit, override.RequireDigit)
+	mergeFlag(&result.RequireSpecial, override.RequireSpecial)
+	mergeFlag(&result.AllowUserChange, override.AllowUserChange)
+	mergeFlag(&result.MustChangeOnReset, override.MustChangeOnReset)
 
-	if override.MinLength > 0 {
-		result.MinLength = override.MinLength
-	}
-
-	if override.MaxLength > 0 {
-		result.MaxLength = override.MaxLength
-	}
-
-	// Boolean fields: only override if the override value is true
-	// This allows user policies to add requirements but not remove them
-	if override.RequireUppercase {
-		result.RequireUppercase = true
-	}
-
-	if override.RequireLowercase {
-		result.RequireLowercase = true
-	}
-
-	if override.RequireDigit {
-		result.RequireDigit = true
-	}
-
-	if override.RequireSpecial {
-		result.RequireSpecial = true
-	}
-
-	// AllowUserChange and MustChangeOnReset: only override if explicitly set
-	// These are typically set at the global level
-	if override.AllowUserChange {
-		result.AllowUserChange = true
-	}
-
-	if override.MustChangeOnReset {
-		result.MustChangeOnReset = true
-	}
-
-	if override.MaxAge > 0 {
-		result.MaxAge = override.MaxAge
-	}
-
-	if override.MinAge > 0 {
-		result.MinAge = override.MinAge
-	}
-
-	if override.HistoryCount > 0 {
-		result.HistoryCount = override.HistoryCount
-	}
-
-	if override.MaxFailures > 0 {
-		result.MaxFailures = override.MaxFailures
-	}
-
-	if override.LockoutDuration > 0 {
-		result.LockoutDuration = override.LockoutDuration
-	}
+	mergeLimit(&result.MinLength, override.MinLength)
+	mergeLimit(&result.MaxLength, override.MaxLength)
+	mergeLimit(&result.MaxAge, override.MaxAge)
+	mergeLimit(&result.MinAge, override.MinAge)
+	mergeLimit(&result.HistoryCount, override.HistoryCount)
+	mergeLimit(&result.MaxFailures, override.MaxFailures)
+	mergeLimit(&result.LockoutDuration, override.LockoutDuration)
 
 	return result
+}
+
+func mergeFlag(target *bool, override bool) {
+	if override {
+		*target = true
+	}
+}
+
+// mergeLimit replaces the limit when the override is set, which means positive.
+func mergeLimit[T int | time.Duration](target *T, override T) {
+	if override > 0 {
+		*target = override
+	}
 }
 
 // isSpecialChar checks if a rune is a special character.

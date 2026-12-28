@@ -2,11 +2,6 @@
 // for the Oba LDAP server.
 package password
 
-import (
-	"strings"
-	"unicode"
-)
-
 // Validator provides password complexity validation against a policy.
 // It wraps a Policy and provides additional validation capabilities
 // including password history checking.
@@ -28,71 +23,7 @@ func NewValidator(policy *Policy) *Validator {
 // Validate checks if a password meets all policy requirements.
 // Returns nil if the password is valid, or a ValidationError describing the failure.
 func (v *Validator) Validate(password string) error {
-	if !v.policy.Enabled {
-		return nil
-	}
-
-	// Check minimum length
-	if v.policy.MinLength > 0 && len(password) < v.policy.MinLength {
-		return &ValidationError{
-			Code:    ErrTooShort,
-			Message: "password is too short",
-		}
-	}
-
-	// Check maximum length
-	if v.policy.MaxLength > 0 && len(password) > v.policy.MaxLength {
-		return &ValidationError{
-			Code:    ErrTooLong,
-			Message: "password is too long",
-		}
-	}
-
-	// Check character class requirements
-	var hasUpper, hasLower, hasDigit, hasSpecial bool
-
-	for _, r := range password {
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		case isSpecialCharacter(r):
-			hasSpecial = true
-		}
-	}
-
-	if v.policy.RequireUppercase && !hasUpper {
-		return &ValidationError{
-			Code:    ErrNoUppercase,
-			Message: "password must contain at least one uppercase letter",
-		}
-	}
-
-	if v.policy.RequireLowercase && !hasLower {
-		return &ValidationError{
-			Code:    ErrNoLowercase,
-			Message: "password must contain at least one lowercase letter",
-		}
-	}
-
-	if v.policy.RequireDigit && !hasDigit {
-		return &ValidationError{
-			Code:    ErrNoDigit,
-			Message: "password must contain at least one digit",
-		}
-	}
-
-	if v.policy.RequireSpecial && !hasSpecial {
-		return &ValidationError{
-			Code:    ErrNoSpecial,
-			Message: "password must contain at least one special character",
-		}
-	}
-
-	return nil
+	return v.policy.Validate(password)
 }
 
 // ValidateWithHistory checks if a password meets policy requirements
@@ -190,21 +121,7 @@ func (v *Validator) CheckLength(password string) error {
 		return nil
 	}
 
-	if v.policy.MinLength > 0 && len(password) < v.policy.MinLength {
-		return &ValidationError{
-			Code:    ErrTooShort,
-			Message: "password is too short",
-		}
-	}
-
-	if v.policy.MaxLength > 0 && len(password) > v.policy.MaxLength {
-		return &ValidationError{
-			Code:    ErrTooLong,
-			Message: "password is too long",
-		}
-	}
-
-	return nil
+	return firstError(v.policy.lengthErrors(password))
 }
 
 // CheckCharacterClasses validates only the character class requirements.
@@ -214,50 +131,7 @@ func (v *Validator) CheckCharacterClasses(password string) error {
 		return nil
 	}
 
-	var hasUpper, hasLower, hasDigit, hasSpecial bool
-
-	for _, r := range password {
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		case isSpecialCharacter(r):
-			hasSpecial = true
-		}
-	}
-
-	if v.policy.RequireUppercase && !hasUpper {
-		return &ValidationError{
-			Code:    ErrNoUppercase,
-			Message: "password must contain at least one uppercase letter",
-		}
-	}
-
-	if v.policy.RequireLowercase && !hasLower {
-		return &ValidationError{
-			Code:    ErrNoLowercase,
-			Message: "password must contain at least one lowercase letter",
-		}
-	}
-
-	if v.policy.RequireDigit && !hasDigit {
-		return &ValidationError{
-			Code:    ErrNoDigit,
-			Message: "password must contain at least one digit",
-		}
-	}
-
-	if v.policy.RequireSpecial && !hasSpecial {
-		return &ValidationError{
-			Code:    ErrNoSpecial,
-			Message: "password must contain at least one special character",
-		}
-	}
-
-	return nil
+	return firstError(v.policy.characterErrors(password))
 }
 
 // GetAllErrors returns all validation errors for a password.
@@ -268,72 +142,5 @@ func (v *Validator) GetAllErrors(password string) []ValidationError {
 		return nil
 	}
 
-	var errors []ValidationError
-
-	// Check length
-	if v.policy.MinLength > 0 && len(password) < v.policy.MinLength {
-		errors = append(errors, ValidationError{
-			Code:    ErrTooShort,
-			Message: "password is too short",
-		})
-	}
-
-	if v.policy.MaxLength > 0 && len(password) > v.policy.MaxLength {
-		errors = append(errors, ValidationError{
-			Code:    ErrTooLong,
-			Message: "password is too long",
-		})
-	}
-
-	// Check character classes
-	var hasUpper, hasLower, hasDigit, hasSpecial bool
-
-	for _, r := range password {
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		case isSpecialCharacter(r):
-			hasSpecial = true
-		}
-	}
-
-	if v.policy.RequireUppercase && !hasUpper {
-		errors = append(errors, ValidationError{
-			Code:    ErrNoUppercase,
-			Message: "password must contain at least one uppercase letter",
-		})
-	}
-
-	if v.policy.RequireLowercase && !hasLower {
-		errors = append(errors, ValidationError{
-			Code:    ErrNoLowercase,
-			Message: "password must contain at least one lowercase letter",
-		})
-	}
-
-	if v.policy.RequireDigit && !hasDigit {
-		errors = append(errors, ValidationError{
-			Code:    ErrNoDigit,
-			Message: "password must contain at least one digit",
-		})
-	}
-
-	if v.policy.RequireSpecial && !hasSpecial {
-		errors = append(errors, ValidationError{
-			Code:    ErrNoSpecial,
-			Message: "password must contain at least one special character",
-		})
-	}
-
-	return errors
-}
-
-// isSpecialCharacter checks if a rune is a special character.
-func isSpecialCharacter(r rune) bool {
-	specialChars := "!@#$%^&*()_+-=[]{}|;':\",./<>?`~"
-	return strings.ContainsRune(specialChars, r)
+	return append(v.policy.lengthErrors(password), v.policy.characterErrors(password)...)
 }

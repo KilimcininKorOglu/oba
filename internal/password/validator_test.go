@@ -1,6 +1,7 @@
 package password
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -472,52 +473,15 @@ func TestValidatorGetAllErrors(t *testing.T) {
 	})
 
 	// Password that fails multiple checks
-	errors := v.GetAllErrors("x")
-
-	if len(errors) == 0 {
-		t.Error("expected multiple errors, got none")
+	var codes []ValidationErrorCode
+	for _, e := range v.GetAllErrors("x") {
+		codes = append(codes, e.Code)
 	}
 
-	// Check that we got expected errors
-	hasShort := false
-	hasNoUpper := false
-	hasNoDigit := false
-	hasNoSpecial := false
-
-	for _, e := range errors {
-		switch e.Code {
-		case ErrTooShort:
-			hasShort = true
-		case ErrNoUppercase:
-			hasNoUpper = true
-		case ErrNoDigit:
-			hasNoDigit = true
-		case ErrNoSpecial:
-			hasNoSpecial = true
-		}
-	}
-
-	if !hasShort {
-		t.Error("expected ErrTooShort in errors")
-	}
-
-	if !hasNoUpper {
-		t.Error("expected ErrNoUppercase in errors")
-	}
-
-	if !hasNoDigit {
-		t.Error("expected ErrNoDigit in errors")
-	}
-
-	if !hasNoSpecial {
-		t.Error("expected ErrNoSpecial in errors")
-	}
-
-	// "x" is lowercase, so should not have ErrNoLowercase
-	for _, e := range errors {
-		if e.Code == ErrNoLowercase {
-			t.Error("should not have ErrNoLowercase for 'x'")
-		}
+	// "x" is lowercase, so ErrNoLowercase is not in the list
+	want := []ValidationErrorCode{ErrTooShort, ErrNoUppercase, ErrNoDigit, ErrNoSpecial}
+	if !slices.Equal(codes, want) {
+		t.Errorf("error codes = %v, want %v", codes, want)
 	}
 }
 
