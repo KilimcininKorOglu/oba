@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
@@ -43,8 +44,7 @@ type LDAPServer struct {
 	listener                net.Listener
 	tlsListener             net.Listener
 	tlsConfig               *tls.Config
-	tlsCertFile             string
-	tlsKeyFile              string
+	tlsCert                 atomic.Pointer[tls.Certificate] // used by tlsConfig
 	persistentSearchHandler *server.PersistentSearchHandler
 	restServer              *rest.Server
 	aclManager              *acl.Manager

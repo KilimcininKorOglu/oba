@@ -81,23 +81,13 @@ func (s *LDAPServer) GetWriteTimeout() time.Duration {
 	return s.writeTimeout
 }
 
-// ReloadTLSCert reloads TLS certificate and key from files.
+// ReloadTLSCert makes new connections use the certificate and key of the files.
 func (s *LDAPServer) ReloadTLSCert(certFile, keyFile string) error {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
 		return fmt.Errorf("failed to load TLS certificate: %w", err)
 	}
-
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-
-	// Update TLS config with new certificate
-	if s.tlsConfig != nil {
-		s.tlsConfig.Certificates = []tls.Certificate{cert}
-	}
-	s.tlsCertFile = certFile
-	s.tlsKeyFile = keyFile
-
+	s.tlsCert.Store(&cert)
 	return nil
 }
 

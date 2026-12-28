@@ -21,8 +21,7 @@ import (
 type ServerConfig struct {
 	Address        string
 	TLSAddress     string
-	TLSCert        string
-	TLSKey         string
+	TLSConfig      *tls.Config // Without it there is no TLS listener
 	JWTSecret      string
 	TokenTTL       time.Duration
 	ReadTimeout    time.Duration
@@ -211,27 +210,17 @@ func (s *Server) Start() error {
 
 	go s.serve(s.server, listener)
 
-	if s.config.TLSAddress != "" && s.config.TLSCert != "" && s.config.TLSKey != "" {
-		cert, err := tls.LoadX509KeyPair(s.config.TLSCert, s.config.TLSKey)
-		if err != nil {
-			return err
-		}
-
-		tlsConfig := &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-
+	if s.config.TLSAddress != "" && s.config.TLSConfig != nil {
 		s.tlsServer = &http.Server{
 			Addr:         s.config.TLSAddress,
 			Handler:      s.router,
-			TLSConfig:    tlsConfig,
+			TLSConfig:    s.config.TLSConfig,
 			ReadTimeout:  s.config.ReadTimeout,
 			WriteTimeout: s.config.WriteTimeout,
 			IdleTimeout:  s.config.IdleTimeout,
 		}
 
-		tlsListener, err := tls.Listen("tcp", s.config.TLSAddress, tlsConfig)
+		tlsListener, err := tls.Listen("tcp", s.config.TLSAddress, s.config.TLSConfig)
 		if err != nil {
 			return err
 		}

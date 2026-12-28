@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"strings"
@@ -45,8 +46,6 @@ func NewServer(cfg *config.Config) (*LDAPServer, error) {
 	s := &LDAPServer{
 		config:         cfg,
 		logger:         newServerLogger(cfg),
-		tlsCertFile:    cfg.Server.TLSCert,
-		tlsKeyFile:     cfg.Server.TLSKey,
 		maxConnections: cfg.Server.MaxConnections,
 		readTimeout:    cfg.Server.ReadTimeout,
 		writeTimeout:   cfg.Server.WriteTimeout,
@@ -137,15 +136,20 @@ func (s *LDAPServer) setupStorage() error {
 	return nil
 }
 
-// setupTLS loads the certificate, if there is one.
+// setupTLS loads the certificate, if there is one. Each handshake asks for the
+// certificate, because ReloadTLSCert replaces it while the server runs.
 func (s *LDAPServer) setupTLS() error {
-	if s.tlsCertFile == "" || s.tlsKeyFile == "" {
+	certFile, keyFile := s.config.Server.TLSCert, s.config.Server.TLSKey
+	if certFile == "" || keyFile == "" {
 		return nil
 	}
-	tlsConfig, err := server.LoadTLSConfig(server.NewTLSConfig().WithCertFile(s.tlsCertFile, s.tlsKeyFile))
+	tlsConfig, err := server.LoadTLSConfig(server.NewTLSConfig().WithCertFile(certFile, keyFile))
 	if err != nil {
 		return fmt.Errorf("failed to load TLS config: %w", err)
 	}
+	s.tlsCert.Store(&tlsConfig.Certificates[0])
+	tlsConfig.Certificates = nil
+	tlsConfig.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return s.tlsCert.Load(), nil }
 	s.tlsConfig = tlsConfig
 	return nil
 }
@@ -229,8 +233,7 @@ func (s *LDAPServer) setupREST() error {
 	s.restServer = rest.NewServer(&rest.ServerConfig{
 		Address:        cfg.Address,
 		TLSAddress:     cfg.TLSAddress,
-		TLSCert:        s.config.Server.TLSCert,
-		TLSKey:         s.config.Server.TLSKey,
+		TLSConfig:      s.tlsConfig,
 		JWTSecret:      cfg.JWTSecret,
 		InternalSecret: cfg.InternalSecret,
 		TokenTTL:       cfg.TokenTTL,
