@@ -436,15 +436,15 @@ Examples: `30s`, `5m`, `1h`, `90d`
 
 ## REST API Configuration
 
-| Parameter        | Type     | Default | Description                  |
-|------------------|----------|---------|------------------------------|
-| rest.enabled     | bool     | false   | Enable REST API              |
-| rest.address     | string   | ":8080" | HTTP listen address          |
-| rest.tlsAddress  | string   | ""      | HTTPS listen address         |
-| rest.jwtSecret   | string   | ""      | JWT secret for token signing |
-| rest.tokenTTL    | duration | 24h     | JWT token validity period    |
-| rest.rateLimit   | int      | 100     | Requests per second per IP   |
-| rest.corsOrigins | []string | ["*"]   | Allowed CORS origins         |
+| Parameter        | Type     | Default | Description                                                                                                                                  |
+|------------------|----------|---------|----------------------------------------------------------------------------------------------------------------------------------------------|
+| rest.enabled     | bool     | false   | Enable REST API                                                                                                                              |
+| rest.address     | string   | ":8080" | HTTP listen address                                                                                                                          |
+| rest.tlsAddress  | string   | ""      | HTTPS listen address                                                                                                                         |
+| rest.jwtSecret   | string   | ""      | Key that signs the tokens. Empty: the server creates a random key and stores it in the replicated data, so all servers of a cluster share it |
+| rest.tokenTTL    | duration | 24h     | JWT token validity period                                                                                                                    |
+| rest.rateLimit   | int      | 100     | Requests per second per IP                                                                                                                   |
+| rest.corsOrigins | []string | ["*"]   | Allowed CORS origins                                                                                                                         |
 
 Example:
 

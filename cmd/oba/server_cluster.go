@@ -99,6 +99,9 @@ func (s *LDAPServer) lead() {
 	if err := s.backend.CreateBaseEntries(s.ctx, s.config.Directory.BaseDN); err != nil && s.ctx.Err() == nil {
 		logger.Error("base entries not created", "error", err)
 	}
+	if err := createTokenKey(s.store); err != nil && s.ctx.Err() == nil {
+		logger.Error("key for the REST tokens not created, the next leader creates it", "error", err)
+	}
 	count, err := s.backend.HashStoredPasswords(s.ctx)
 	if count > 0 {
 		logger.Info("stored plain text passwords hashed", "entries", count)

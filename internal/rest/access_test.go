@@ -46,7 +46,7 @@ func newAccessTestServer(t *testing.T) *Server {
 	h.auth.backend.SetAccessPolicy(manager)
 
 	s := NewServer(&ServerConfig{
-		JWTSecret: "access-test-jwt-secret-of-sufficient-length", TokenTTL: time.Hour,
+		TokenKey: FixedTokenKey("access-test-jwt-secret-of-sufficient-length"), TokenTTL: time.Hour,
 		AdminDNs: []string{cookieTestRootDN},
 	}, h.auth.backend, logging.NewNop())
 	t.Cleanup(s.handlers.StopAudit)

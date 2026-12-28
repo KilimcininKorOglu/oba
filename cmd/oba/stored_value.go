@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
@@ -13,7 +14,23 @@ import (
 const (
 	settingsValue = "settings"
 	aclValue      = "acl"
+	tokenKeyValue = "token-key"
 )
+
+const tokenKeySize = 32
+
+// createTokenKey stores a random key for the tokens of the REST API, if there is
+// none. All servers share it, so a login on one server is valid on each of them.
+func createTokenKey(store *replica.Store) error {
+	return storedValue{store, tokenKeyValue}.Replace(func(stored []byte) ([]byte, error) {
+		if len(stored) > 0 {
+			return stored, nil
+		}
+		key := make([]byte, tokenKeySize)
+		_, err := rand.Read(key)
+		return key, err
+	})
+}
 
 // errSameValue ends a write that would store the present value again.
 var errSameValue = errors.New("the value is already stored")

@@ -42,7 +42,7 @@ func newCookieTestHandlers(t *testing.T) *Handlers {
 	})
 	t.Cleanup(be.Close)
 	testutil.NoError(t, be.CreateBaseEntries(t.Context(), "dc=example,dc=com"))
-	auth := NewAuthenticator(be, "cookie-test-jwt-secret-of-sufficient-length", time.Hour)
+	auth := NewAuthenticator(be, FixedTokenKey("cookie-test-jwt-secret-of-sufficient-length"), time.Hour)
 	h := NewHandlers(be, auth)
 	h.SetCluster(store)
 	t.Cleanup(h.StopAudit)

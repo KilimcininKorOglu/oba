@@ -89,7 +89,8 @@ rest:
   # HTTPS listen address (optional, uses server.tlsCert and server.tlsKey)
   tlsAddress: ":8443"
   
-  # JWT secret for token signing (required for JWT auth)
+  # Key that signs the tokens (optional). Without it the server creates a random
+  # key that all servers of a cluster share.
   # Generate with: openssl rand -hex 32
   jwtSecret: "your-secret-key-at-least-32-characters-long"
   
@@ -111,7 +112,7 @@ rest:
 | `enabled`     | bool     | `false` | Enable or disable the REST API                |
 | `address`     | string   | `:8080` | HTTP listen address                           |
 | `tlsAddress`  | string   | `""`    | HTTPS listen address (empty to disable)       |
-| `jwtSecret`   | string   | `""`    | Secret key for JWT token signing              |
+| `jwtSecret`   | string   | `""`    | Key that signs the tokens (empty: random key) |
 | `tokenTTL`    | duration | `24h`   | JWT token validity period                     |
 | `rateLimit`   | int      | `100`   | Max requests per second per IP (0 = disabled) |
 | `corsOrigins` | []string | `["*"]` | Allowed CORS origins                          |

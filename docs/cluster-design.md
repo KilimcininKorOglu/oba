@@ -45,7 +45,7 @@ The replicated log gives the order of all changes. The database is the result of
 - The log is synced to disk before a node confirms an entry. The commit of the database needs no sync of its own, because the log can repeat it.
 - The log is shortened only up to an index that the database has synced to disk.
 
-The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the failed logins and the results of recent requests. They change in the same transaction as the entries.
+The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the key for the REST tokens, the failed logins and the results of recent requests. They change in the same transaction as the entries.
 
 ## Commands
 

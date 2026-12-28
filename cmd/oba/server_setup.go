@@ -281,6 +281,15 @@ func convertACLConfig(cfg *config.ACLConfig) (*acl.Config, error) {
 	return aclConfig, nil
 }
 
+// tokenKey returns the key for the tokens of the REST API: the configured one, or
+// else the one that all servers share, see createTokenKey.
+func (s *LDAPServer) tokenKey(configured string) rest.TokenKey {
+	if configured != "" {
+		return rest.FixedTokenKey(configured)
+	}
+	return storedValue{s.store, tokenKeyValue}.Value
+}
+
 // setupREST creates the REST server, if it is enabled.
 func (s *LDAPServer) setupREST() error {
 	cfg := s.config.REST
@@ -291,7 +300,7 @@ func (s *LDAPServer) setupREST() error {
 		Address:      cfg.Address,
 		TLSAddress:   cfg.TLSAddress,
 		TLSConfig:    s.tlsConfig,
-		JWTSecret:    cfg.JWTSecret,
+		TokenKey:     s.tokenKey(cfg.JWTSecret),
 		TokenTTL:     cfg.TokenTTL,
 		RateLimit:    cfg.RateLimit,
 		CORSOrigins:  cfg.CORSOrigins,

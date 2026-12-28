@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +59,6 @@ func (c *serverCluster) configure(id uint64, addr string) *config.Config {
 	cfg.Server.Address, cfg.Server.TLSAddress, cfg.Storage.DataDir = "", "", c.t.TempDir()
 	cfg.ACL.Rules = exampleRules()
 	cfg.REST.Enabled, cfg.REST.Address, cfg.REST.RateLimit = true, freeAddr(c.t), 1000
-	cfg.REST.JWTSecret = "cluster-test-secret-of-sufficient-length"
 	cfg.Cluster = config.ClusterConfig{
 		Enabled: true, Listen: addr, Address: addr, Join: true, SnapshotInterval: 10000,
 		CACert: filepath.Join(c.certs, "ca.crt"),
@@ -324,6 +326,57 @@ func TestLogsOfAllServersAreVisibleOnEach(t *testing.T) {
 	c.servers[1].checkMarkers("lines after the restart", all)
 	testutil.Equal(t, "clear", c.servers[2].status(http.MethodDelete, "/logs", ""), http.StatusOK)
 	c.servers[1].checkMarkers("lines after the clear", "map[] []")
+}
+
+// acceptsToken tells if an endpoint for the administrator accepts the token.
+func (l *liveServer) acceptsToken(token string) bool {
+	l.t.Helper()
+	resp, body := l.send(http.MethodGet, "/logs/stats", "", "Authorization", "Bearer "+token)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusUnauthorized {
+		l.t.Fatalf("answer to a token = %d %s", resp.StatusCode, body)
+	}
+	return resp.StatusCode == http.StatusOK
+}
+
+// forgedToken makes an administrator token the way RFC 7519 and RFC 7515 define it.
+func forgedToken(key string) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	message := encode([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		encode(fmt.Appendf(nil, `{"dn":%q,"iat":1,"exp":%d}`, rootDN, time.Now().Add(time.Hour).Unix()))
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(message))
+	return message + "." + encode(mac.Sum(nil))
+}
+
+// A load balancer sends each request to another server, so a login must be valid
+// on all of them, also after a restart. Without rest.jwtSecret nobody may know the
+// key.
+func TestLoginIsValidOnEachServer(t *testing.T) {
+	c := newServerCluster(t, 3)
+	for _, cfg := range c.configs {
+		cfg.Logging.Store = config.LogStoreConfig{Enabled: true, DBPath: t.TempDir(), MaxEntries: 1000}
+	}
+	c.start(1, 2, 3)
+	c.checkEqual()
+	var login struct {
+		Token string `json:"token"`
+	}
+	waitFor(t, "a login with a token", func() bool {
+		resp, body := c.servers[1].send(http.MethodPost, "/auth/bind", fmt.Sprintf(`{"dn":%q,"password":%q}`, rootDN, rootPW))
+		return resp.StatusCode == http.StatusOK && json.Unmarshal([]byte(body), &login) == nil
+	})
+	check := func(when string) {
+		for id, s := range c.servers {
+			waitFor(t, fmt.Sprintf("the token is valid on server %d %s", id, when), func() bool { return s.acceptsToken(login.Token) })
+			testutil.Equal(t, "forged token accepted "+when, s.acceptsToken(forgedToken("")), false)
+		}
+	}
+	check("after the login")
+	for _, id := range []uint64{1, 2, 3} {
+		c.stop(id)
+	}
+	c.start(1, 2, 3)
+	check("after the restart")
 }
 
 func TestServerWithTheWrongCertificateDoesNotStart(t *testing.T) {

@@ -21,7 +21,7 @@ type ServerConfig struct {
 	Address      string
 	TLSAddress   string
 	TLSConfig    *tls.Config // Without it there is no TLS listener
-	JWTSecret    string
+	TokenKey     TokenKey    // Signs the tokens. Without one there are no tokens.
 	TokenTTL     time.Duration
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
@@ -64,7 +64,11 @@ type Server struct {
 
 // NewServer creates a new REST server.
 func NewServer(cfg *ServerConfig, be *backend.ObaBackend, logger logging.Logger) *Server {
-	auth := NewAuthenticator(be, cfg.JWTSecret, cfg.TokenTTL)
+	tokenKey := cfg.TokenKey
+	if tokenKey == nil {
+		tokenKey = FixedTokenKey("")
+	}
+	auth := NewAuthenticator(be, tokenKey, cfg.TokenTTL)
 	handlers := NewHandlers(be, auth)
 
 	router := NewRouter()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 )
 
 // Auth errors.
@@ -30,18 +31,26 @@ type JWTClaims struct {
 
 // Authenticator handles authentication.
 type Authenticator struct {
-	backend   *backend.ObaBackend
-	jwtSecret []byte
-	tokenTTL  time.Duration
-	mu        sync.RWMutex
+	backend  *backend.ObaBackend
+	tokenKey TokenKey
+	tokenTTL time.Duration
+	mu       sync.RWMutex
+}
+
+// TokenKey returns the key that signs the tokens. It is empty while there is none.
+type TokenKey func() ([]byte, error)
+
+// FixedTokenKey returns a key that never changes.
+func FixedTokenKey(secret string) TokenKey {
+	return func() ([]byte, error) { return []byte(secret), nil }
 }
 
 // NewAuthenticator creates a new authenticator.
-func NewAuthenticator(be *backend.ObaBackend, jwtSecret string, tokenTTL time.Duration) *Authenticator {
+func NewAuthenticator(be *backend.ObaBackend, tokenKey TokenKey, tokenTTL time.Duration) *Authenticator {
 	return &Authenticator{
-		backend:   be,
-		jwtSecret: []byte(jwtSecret),
-		tokenTTL:  tokenTTL,
+		backend:  be,
+		tokenKey: tokenKey,
+		tokenTTL: tokenTTL,
 	}
 }
 
@@ -145,7 +154,10 @@ func (a *Authenticator) generateToken(dn string) (string, error) {
 	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadJSON)
 
 	message := headerB64 + "." + payloadB64
-	signature := a.sign([]byte(message))
+	signature, err := a.sign([]byte(message))
+	if err != nil {
+		return "", err
+	}
 	signatureB64 := base64.RawURLEncoding.EncodeToString(signature)
 
 	return message + "." + signatureB64, nil
@@ -164,7 +176,10 @@ func (a *Authenticator) ValidateToken(token string) (*JWTClaims, error) {
 		return nil, ErrInvalidToken
 	}
 
-	expectedSig := a.sign([]byte(message))
+	expectedSig, err := a.sign([]byte(message))
+	if err != nil {
+		return nil, err
+	}
 	if !hmac.Equal(signature, expectedSig) {
 		return nil, ErrInvalidToken
 	}
@@ -186,10 +201,18 @@ func (a *Authenticator) ValidateToken(token string) (*JWTClaims, error) {
 	return &claims, nil
 }
 
-func (a *Authenticator) sign(message []byte) []byte {
-	h := hmac.New(sha256.New, a.jwtSecret)
+// sign refuses to work without a key, because everybody can sign with an empty one.
+func (a *Authenticator) sign(message []byte) ([]byte, error) {
+	key, err := a.tokenKey()
+	if err != nil {
+		return nil, err
+	}
+	if len(key) == 0 {
+		return nil, fmt.Errorf("%w: no key for the tokens yet", replica.ErrUnavailable)
+	}
+	h := hmac.New(sha256.New, key)
 	h.Write(message)
-	return h.Sum(nil)
+	return h.Sum(nil), nil
 }
 
 func splitToken(token string) []string {
