@@ -68,8 +68,12 @@ func (a *Authenticator) Authenticate(dn, password string) (string, error) {
 }
 
 // checkPassword checks the credentials and counts the result for the lockout of
-// the account. Every password check of the REST API goes through it.
+// the account. Every password check of the REST API goes through it. The backend
+// accepts an empty DN as an anonymous bind, which is no login.
 func (a *Authenticator) checkPassword(dn, password string) error {
+	if strings.TrimSpace(dn) == "" {
+		return backend.ErrInvalidCredentials
+	}
 	if a.backend.IsAccountLocked(dn) {
 		return backend.ErrAccountLocked
 	}
