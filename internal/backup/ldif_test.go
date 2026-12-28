@@ -9,6 +9,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestNeedsBase64Encoding tests the base64 encoding detection.
@@ -366,7 +367,7 @@ func TestRoundTrip(t *testing.T) {
 	// Verify each entry
 	for i, orig := range original {
 		// DN comparison (case-insensitive for LDIF)
-		if strings.ToLower(parsed[i].DN) != strings.ToLower(orig.DN) {
+		if !strings.EqualFold(parsed[i].DN, orig.DN) {
 			t.Errorf("Entry %d DN mismatch: got %q, want %q", i, parsed[i].DN, orig.DN)
 		}
 
@@ -389,7 +390,7 @@ func TestLDIFExporterWithEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer testutil.Close(t, db)
 
 	// Insert test entries
 	entries := []*storage.Entry{
@@ -442,7 +443,7 @@ func TestLDIFImporterWithEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer testutil.Close(t, db)
 
 	ldif := `dn: dc=example,dc=com
 objectclass: organization
@@ -471,7 +472,7 @@ mail: alice@example.com
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
 	}
-	defer db.Commit(tx)
+	defer testutil.Run(t, func() error { return db.Commit(tx) })
 
 	// Check alice entry
 	entry, err := db.Get(tx, "uid=alice,ou=users,dc=example,dc=com")
@@ -498,7 +499,7 @@ func TestLDIFImporterBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer testutil.Close(t, db)
 
 	ldif := `dn: dc=example,dc=com
 objectclass: organization
@@ -521,7 +522,7 @@ cn: Users
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
 	}
-	defer db.Commit(tx)
+	defer testutil.Run(t, func() error { return db.Commit(tx) })
 
 	iter := db.SearchByDN(tx, "dc=example,dc=com", storage.ScopeSubtree)
 	count := 0
@@ -561,7 +562,7 @@ func TestLDIFExporterNilWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer testutil.Close(t, db)
 
 	exporter := NewLDIFExporter(db)
 	err = exporter.Export(nil, "dc=example,dc=com")
@@ -577,7 +578,7 @@ func TestLDIFImporterNilReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
-	defer db.Close()
+	defer testutil.Close(t, db)
 
 	importer := NewLDIFImporter(db)
 	err = importer.Import(nil)
@@ -671,7 +672,7 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 		t.Fatalf("Export failed: %v", err)
 	}
 
-	srcDB.Close()
+	testutil.NoError(t, srcDB.Close())
 
 	// Create destination database
 	dstDir := t.TempDir()
@@ -679,7 +680,7 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open destination database: %v", err)
 	}
-	defer dstDB.Close()
+	defer testutil.Close(t, dstDB)
 
 	// Import to destination
 	importer := NewLDIFImporter(dstDB)
@@ -692,7 +693,7 @@ func TestExportImportRoundTripWithEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
 	}
-	defer dstDB.Commit(tx)
+	defer testutil.Run(t, func() error { return dstDB.Commit(tx) })
 
 	iter := dstDB.SearchByDN(tx, "dc=example,dc=com", storage.ScopeSubtree)
 	count := 0

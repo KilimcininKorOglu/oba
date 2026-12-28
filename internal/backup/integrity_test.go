@@ -110,16 +110,16 @@ func TestDirectoryBackupVerifiesAndRestores(t *testing.T) {
 	})
 }
 
-// checkRefusedRestore checks that a restore fails and changes no file.
-func checkRefusedRestore(t *testing.T, path string, verify bool) error {
+// checkRefusedRestore checks that a restore fails and changes no file. A want
+// other than nil names the error.
+func checkRefusedRestore(t *testing.T, path string, verify bool, want error) {
 	t.Helper()
 	dir := writeTestFiles(t, t.TempDir(), oldTestFiles())
 	_, err := NewRestoreManager(dir).Restore(&RestoreOptions{InputPath: path, Verify: verify})
-	if err == nil {
-		t.Error("Restore() = nil, want an error")
+	if err == nil || want != nil && !errors.Is(err, want) {
+		t.Errorf("Restore() = %v, want an error (%v)", err, want)
 	}
 	checkDirContent(t, dir, oldTestFiles())
-	return err
 }
 
 func TestRestoreVerifyRefusesDamagedDirectoryBackup(t *testing.T) {
@@ -129,9 +129,7 @@ func TestRestoreVerifyRefusesDamagedDirectoryBackup(t *testing.T) {
 			data[len(data)/2] ^= 0xFF
 			return data
 		})
-		if err := checkRefusedRestore(t, path, true); !errors.Is(err, ErrChecksumMismatch) {
-			t.Errorf("Restore() = %v, want ErrChecksumMismatch", err)
-		}
+		checkRefusedRestore(t, path, true, ErrChecksumMismatch)
 	})
 }
 
@@ -139,7 +137,7 @@ func TestRestoreOfCutOffDirectoryBackupKeepsFiles(t *testing.T) {
 	eachCompression(t, func(t *testing.T, compress bool) {
 		path := backUpDirectory(t, compress)
 		changeFile(t, path, func(data []byte) []byte { return data[:len(data)-10] })
-		checkRefusedRestore(t, path, false)
+		checkRefusedRestore(t, path, false, nil)
 	})
 }
 
@@ -178,7 +176,7 @@ func TestRestoreRefusesCraftedFileEntry(t *testing.T) {
 	}
 	for name, entry := range entries {
 		t.Run(name, func(t *testing.T) {
-			checkRefusedRestore(t, writeFileEntryBackup(t, entry.name, entry.size), false)
+			checkRefusedRestore(t, writeFileEntryBackup(t, entry.name, entry.size), false, nil)
 		})
 	}
 }
@@ -267,7 +265,7 @@ func TestRestoreRefusesInvalidPageSize(t *testing.T) {
 		if err := os.WriteFile(path, append(buf, "payload"...), 0o600); err != nil {
 			t.Fatalf("write backup: %v", err)
 		}
-		checkRefusedRestore(t, path, false)
+		checkRefusedRestore(t, path, false, nil)
 	}
 }
 
@@ -333,7 +331,7 @@ func TestIncrementalRestoreRefusesInvalidPageID(t *testing.T) {
 		if err := os.WriteFile(path, buf, 0o600); err != nil {
 			t.Fatalf("write backup: %v", err)
 		}
-		checkRefusedRestore(t, path, false)
+		checkRefusedRestore(t, path, false, nil)
 	}
 }
 

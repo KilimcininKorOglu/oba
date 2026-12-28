@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestBackupOptions tests the BackupOptions validation.
@@ -266,8 +267,8 @@ func TestCompression(t *testing.T) {
 
 		var compressed bytes.Buffer
 		cw := NewCompressWriter(&compressed)
-		cw.Write(original)
-		cw.Close()
+		testutil.Must(cw.Write(original))(t)
+		testutil.NoError(t, cw.Close())
 
 		// Compressed size should be smaller
 		if compressed.Len() >= len(original) {
@@ -298,8 +299,8 @@ func TestCompression(t *testing.T) {
 
 		var compressed bytes.Buffer
 		cw := NewCompressWriter(&compressed)
-		cw.Write(original)
-		cw.Close()
+		testutil.Must(cw.Write(original))(t)
+		testutil.NoError(t, cw.Close())
 
 		dr := NewDecompressReader(&compressed)
 		decompressed := make([]byte, len(original))
@@ -372,7 +373,7 @@ func TestFullBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a page manager with test data
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -491,7 +492,7 @@ func TestVerifyBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a page manager with test data
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -508,7 +509,7 @@ func TestVerifyBackup(t *testing.T) {
 
 	// Allocate some pages
 	for i := 0; i < 3; i++ {
-		pm.AllocatePage(storage.PageTypeData)
+		testutil.Must(pm.AllocatePage(storage.PageTypeData))(t)
 	}
 
 	// Create backup
@@ -529,8 +530,7 @@ func TestVerifyBackup(t *testing.T) {
 		t.Errorf("VerifyBackup() error = %v", err)
 	}
 
-	// Close page manager
-	pm.Close()
+	testutil.NoError(t, pm.Close())
 
 	// Test with corrupted backup
 	t.Run("corrupted backup", func(t *testing.T) {

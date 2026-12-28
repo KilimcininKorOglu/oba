@@ -2,13 +2,31 @@
 package backup
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
+
+// checkRestoredPages checks that each page in the restored database holds want.
+func checkRestoredPages(t *testing.T, dir string, ids []storage.PageID, want []byte) {
+	t.Helper()
+	data := testutil.Must(os.ReadFile(filepath.Join(dir, "data.oba")))(t)
+	for _, id := range ids {
+		start := int(id) * storage.PageSize
+		if len(data) < start+storage.PageSize {
+			t.Errorf("page %d is missing", id)
+			continue
+		}
+		if !bytes.Contains(data[start:start+storage.PageSize], want) {
+			t.Errorf("page %d does not hold %q", id, want)
+		}
+	}
+}
 
 // TestRestoreOptionsValidation tests the RestoreOptions validation for RestoreManager.
 func TestRestoreOptionsValidation(t *testing.T) {
@@ -81,7 +99,7 @@ func TestFullBackupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source page manager with test data
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -132,7 +150,7 @@ func TestFullBackupRestore(t *testing.T) {
 	}
 
 	// Close source
-	srcPM.Close()
+	testutil.NoError(t, srcPM.Close())
 
 	// Create restore manager
 	restoreDir := filepath.Join(tmpDir, "restored")
@@ -198,7 +216,7 @@ func TestFullBackupRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to open restored database: %v", err)
 		}
-		defer restoredPM.Close()
+		defer testutil.Close(t, restoredPM)
 
 		// Verify we can read pages
 		for _, pageID := range createdPageIDs {
@@ -226,7 +244,7 @@ func TestCompressedBackupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source page manager
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -272,7 +290,7 @@ func TestCompressedBackupRestore(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	srcPM.Close()
+	testutil.NoError(t, srcPM.Close())
 
 	// Restore compressed backup
 	restoreDir := filepath.Join(tmpDir, "restored")
@@ -307,7 +325,7 @@ func TestIncrementalBackupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source page manager
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -417,8 +435,8 @@ func TestIncrementalBackupRestore(t *testing.T) {
 	}
 
 	// Close source
-	srcPM.Close()
-	wal.Close()
+	testutil.NoError(t, srcPM.Close())
+	testutil.NoError(t, wal.Close())
 
 	// Restore full backup first
 	restoreDir := filepath.Join(tmpDir, "restored")
@@ -446,6 +464,8 @@ func TestIncrementalBackupRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Incremental restore error = %v", err)
 		}
+		checkRestoredPages(t, restoreDir, initialPageIDs, testData)
+		checkRestoredPages(t, restoreDir, modifiedPageIDs, modifiedData)
 
 		if stats.BackupType != "incremental" {
 			t.Errorf("BackupType = %s, want incremental", stats.BackupType)
@@ -497,7 +517,7 @@ func TestRestoreChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source page manager
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -593,8 +613,8 @@ func TestRestoreChain(t *testing.T) {
 	}
 
 	// Close source
-	srcPM.Close()
-	wal.Close()
+	testutil.NoError(t, srcPM.Close())
+	testutil.NoError(t, wal.Close())
 
 	// Restore chain
 	restoreDir := filepath.Join(tmpDir, "restored")
@@ -658,7 +678,7 @@ func TestGetBackupType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -729,8 +749,8 @@ func TestGetBackupType(t *testing.T) {
 		t.Fatalf("IncrementalBackup() error = %v", err)
 	}
 
-	pm.Close()
-	wal.Close()
+	testutil.NoError(t, pm.Close())
+	testutil.NoError(t, wal.Close())
 
 	rm := NewRestoreManager(tmpDir)
 
@@ -777,7 +797,7 @@ func TestVerifyBackupViaRestoreManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -794,7 +814,7 @@ func TestVerifyBackupViaRestoreManager(t *testing.T) {
 
 	// Allocate some pages
 	for i := 0; i < 3; i++ {
-		pm.AllocatePage(storage.PageTypeData)
+		testutil.Must(pm.AllocatePage(storage.PageTypeData))(t)
 	}
 
 	// Create backup
@@ -810,7 +830,7 @@ func TestVerifyBackupViaRestoreManager(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	pm.Close()
+	testutil.NoError(t, pm.Close())
 
 	rm := NewRestoreManager(tmpDir)
 
@@ -852,7 +872,7 @@ func TestGetBackupInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -880,7 +900,7 @@ func TestGetBackupInfo(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	pm.Close()
+	testutil.NoError(t, pm.Close())
 
 	rm := NewRestoreManager(tmpDir)
 
@@ -912,7 +932,7 @@ func TestRestoreCorruptedBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -929,7 +949,7 @@ func TestRestoreCorruptedBackup(t *testing.T) {
 
 	// Allocate some pages
 	for i := 0; i < 3; i++ {
-		pm.AllocatePage(storage.PageTypeData)
+		testutil.Must(pm.AllocatePage(storage.PageTypeData))(t)
 	}
 
 	// Create backup
@@ -945,7 +965,7 @@ func TestRestoreCorruptedBackup(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	pm.Close()
+	testutil.NoError(t, pm.Close())
 
 	// Corrupt the backup
 	data, err := os.ReadFile(backupPath)
@@ -986,7 +1006,7 @@ func TestCleanDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	rm := NewRestoreManager(tmpDir)
 
@@ -1076,7 +1096,7 @@ func TestRestoreEmptyDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a backup file
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -1103,7 +1123,7 @@ func TestRestoreEmptyDataDir(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	pm.Close()
+	testutil.NoError(t, pm.Close())
 
 	// Create restore manager with empty data dir
 	rm := NewRestoreManager("")
@@ -1126,7 +1146,7 @@ func TestDatabaseUsableAfterRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source database with data
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -1181,7 +1201,7 @@ func TestDatabaseUsableAfterRestore(t *testing.T) {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
-	srcPM.Close()
+	testutil.NoError(t, srcPM.Close())
 
 	// Restore to new location
 	restoreDir := filepath.Join(tmpDir, "restored")
@@ -1207,7 +1227,7 @@ func TestDatabaseUsableAfterRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to open restored database: %v", err)
 	}
-	defer restoredPM.Close()
+	defer testutil.Close(t, restoredPM)
 
 	// Verify all pages
 	for _, pd := range pages {

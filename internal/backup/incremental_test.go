@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestIncrementalHeader tests the IncrementalHeader serialization and deserialization.
@@ -124,7 +125,7 @@ func TestBackupMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a page manager (needed for IncrementalBackupManager)
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -138,7 +139,7 @@ func TestBackupMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -146,7 +147,7 @@ func TestBackupMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Create incremental backup manager
 	ibm := NewIncrementalBackupManager(pm, wal, tmpDir)
@@ -221,7 +222,7 @@ func TestIncrementalBackupManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -235,7 +236,7 @@ func TestIncrementalBackupManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -243,7 +244,7 @@ func TestIncrementalBackupManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	t.Run("create manager", func(t *testing.T) {
 		ibm := NewIncrementalBackupManager(pm, wal, tmpDir)
@@ -295,7 +296,7 @@ func TestIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create a page manager with test data
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -309,7 +310,7 @@ func TestIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -317,7 +318,7 @@ func TestIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Create incremental backup manager
 	metadataDir := filepath.Join(tmpDir, "metadata")
@@ -506,7 +507,7 @@ func TestIncrementalRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create source page manager
 	srcDataPath := filepath.Join(tmpDir, "src_data.oba")
@@ -585,8 +586,8 @@ func TestIncrementalRestore(t *testing.T) {
 	}
 
 	// Close source
-	srcPM.Close()
-	wal.Close()
+	testutil.NoError(t, srcPM.Close())
+	testutil.NoError(t, wal.Close())
 
 	// Create destination page manager
 	dstDataPath := filepath.Join(tmpDir, "dst_data.oba")
@@ -594,7 +595,7 @@ func TestIncrementalRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create destination page manager: %v", err)
 	}
-	defer dstPM.Close()
+	defer testutil.Close(t, dstPM)
 
 	// Allocate pages in destination to match source
 	for range modifiedPageIDs {
@@ -649,7 +650,7 @@ func TestVerifyIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -663,7 +664,7 @@ func TestVerifyIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -671,7 +672,7 @@ func TestVerifyIncrementalBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Create incremental backup manager
 	metadataDir := filepath.Join(tmpDir, "metadata")
@@ -749,7 +750,7 @@ func TestIncrementalBackupSizeSmallerThanFull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager with many pages
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -763,7 +764,7 @@ func TestIncrementalBackupSizeSmallerThanFull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -771,7 +772,7 @@ func TestIncrementalBackupSizeSmallerThanFull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Allocate many pages (simulating existing data)
 	for i := 0; i < 20; i++ {
@@ -877,7 +878,7 @@ func TestIncrementalBackupChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer testutil.Remove(t, tmpDir)
 
 	// Create page manager
 	dataPath := filepath.Join(tmpDir, "data.oba")
@@ -891,7 +892,7 @@ func TestIncrementalBackupChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create page manager: %v", err)
 	}
-	defer pm.Close()
+	defer testutil.Close(t, pm)
 
 	// Create WAL
 	walPath := filepath.Join(tmpDir, "wal.oba")
@@ -899,7 +900,7 @@ func TestIncrementalBackupChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create WAL: %v", err)
 	}
-	defer wal.Close()
+	defer testutil.Close(t, wal)
 
 	// Create incremental backup manager
 	metadataDir := filepath.Join(tmpDir, "metadata")
