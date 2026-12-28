@@ -10,6 +10,8 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // TestClientCompatibility tests compatibility with various LDAP clients.
@@ -27,7 +29,7 @@ func TestClientCompatibility(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -122,7 +124,7 @@ func testProtocolCompliance(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		// Test LDAP v3 bind
 		bindReq := createBindRequest(1, 3, srv.Config().RootDN, srv.Config().RootPassword)
@@ -146,7 +148,7 @@ func testProtocolCompliance(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		// Test anonymous bind
 		bindReq := createBindRequest(1, 3, "", "")
@@ -170,7 +172,7 @@ func testProtocolCompliance(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		// Send bind with specific message ID
 		bindReq := createBindRequest(42, 3, "", "")
@@ -226,7 +228,7 @@ func testFilterTypes(t *testing.T, srv *TestServer) {
 			if err != nil {
 				t.Fatalf("failed to connect: %v", err)
 			}
-			defer conn.Close()
+			defer testutil.Close(t, conn)
 
 			// Bind first
 			if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -306,7 +308,7 @@ func testSubstringFilters(t *testing.T, srv *TestServer) {
 			if err != nil {
 				t.Fatalf("failed to connect: %v", err)
 			}
-			defer conn.Close()
+			defer testutil.Close(t, conn)
 
 			// Bind first
 			if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -376,7 +378,7 @@ func createSubstringSearchRequest(messageID int, baseDN string, scope ldap.Searc
 	}
 
 	// Write substring filter
-	subEncoder := ber.NewBEREncoder(128)
+	subEncoder := bertest.NewEncoder(128)
 	subEncoder.WriteOctetString([]byte(attr))
 
 	// substrings SEQUENCE
@@ -392,7 +394,9 @@ func createSubstringSearchRequest(messageID int, baseDN string, scope ldap.Searc
 	}
 	subEncoder.EndSequence(subSeqPos)
 
-	encoder.WriteTaggedValue(ldap.FilterTagSubstrings, true, subEncoder.Bytes())
+	if err := encoder.WriteTaggedValue(ldap.FilterTagSubstrings, true, subEncoder.Bytes()); err != nil {
+		return nil
+	}
 
 	// Write attributes (SEQUENCE OF AttributeDescription)
 	attrPos := encoder.BeginSequence()
@@ -421,7 +425,7 @@ func testSearchScopes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -451,7 +455,7 @@ func testSearchScopes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -482,7 +486,7 @@ func testSearchScopes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -516,7 +520,7 @@ func testErrorCodes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		bindReq := createBindRequest(1, 3, srv.Config().RootDN, "wrongpassword")
 		if err := sendMessage(conn, bindReq); err != nil {
@@ -539,7 +543,7 @@ func testErrorCodes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -567,7 +571,7 @@ func testErrorCodes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -601,7 +605,7 @@ func testErrorCodes(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		// Try LDAP v2 bind
 		bindReq := createBindRequest(1, 2, "", "")
@@ -628,7 +632,7 @@ func testAttributeHandling(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -678,7 +682,7 @@ func testAttributeHandling(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -723,7 +727,7 @@ func testDNHandling(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -764,7 +768,7 @@ func testDNHandling(t *testing.T, srv *TestServer) {
 		if err != nil {
 			t.Fatalf("failed to connect: %v", err)
 		}
-		defer conn.Close()
+		defer testutil.Close(t, conn)
 
 		if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 			t.Fatalf("bind failed: %v", err)
@@ -808,7 +812,7 @@ func testConcurrentOperations(t *testing.T, srv *TestServer) {
 					doneChan <- true
 					return
 				}
-				defer conn.Close()
+				defer testutil.Close(t, conn)
 
 				if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 					errChan <- err
@@ -867,7 +871,7 @@ func testConcurrentOperations(t *testing.T, srv *TestServer) {
 					doneChan <- true
 					return
 				}
-				defer conn.Close()
+				defer testutil.Close(t, conn)
 
 				if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
 					errChan <- err

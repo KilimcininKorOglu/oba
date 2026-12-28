@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestIntegrationBind tests bind operations end-to-end.
@@ -25,7 +26,7 @@ func TestIntegrationBind(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -57,7 +58,7 @@ func testAnonymousBind(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// Send anonymous bind request
 	bindReq := createBindRequest(1, 3, "", "")
@@ -88,7 +89,7 @@ func testSimpleBindSuccess(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	cfg := srv.Config()
 
@@ -116,7 +117,7 @@ func testSimpleBindWrongPassword(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	cfg := srv.Config()
 
@@ -144,7 +145,7 @@ func testSimpleBindInvalidDN(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// Send simple bind request with non-existent DN
 	bindReq := createBindRequest(1, 3, "cn=nonexistent,dc=test,dc=com", "password")
@@ -170,7 +171,7 @@ func testBindVersionCheck(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// Send bind request with LDAP v2
 	bindReq := createBindRequest(1, 2, "", "")
@@ -252,7 +253,9 @@ func sendMessage(conn net.Conn, msg *ldap.LDAPMessage) error {
 // readMessage reads an LDAP message from the connection.
 func readMessage(conn net.Conn) (*ldap.LDAPMessage, error) {
 	// Set read deadline
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return nil, err
+	}
 
 	// Read the tag byte
 	tagBuf := make([]byte, 1)

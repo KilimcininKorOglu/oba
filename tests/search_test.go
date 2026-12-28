@@ -9,6 +9,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestIntegrationSearch tests search operations end-to-end.
@@ -26,7 +27,7 @@ func TestIntegrationSearch(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -94,7 +95,7 @@ func testSearchBaseScope(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -132,7 +133,7 @@ func testSearchOneLevelScope(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -167,7 +168,7 @@ func testSearchSubtreeScope(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -202,7 +203,7 @@ func testSearchWithFilter(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -237,7 +238,7 @@ func testSearchNonexistentBase(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -268,7 +269,7 @@ func testSearchAttributeSelection(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {

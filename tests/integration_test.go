@@ -50,18 +50,16 @@ func DefaultTestConfig() *TestConfig {
 
 // TestServer wraps the LDAP server for integration testing.
 type TestServer struct {
-	config     *TestConfig
-	listener   net.Listener
-	tlsConfig  *tls.Config
-	handler    *server.Handler
-	backend    *backend.ObaBackend
-	engine     storage.StorageEngine
-	dataDir    string
-	running    bool
-	mu         sync.Mutex
-	wg         sync.WaitGroup
-	done       chan struct{}
-	ldapServer *server.LDAPServer
+	config   *TestConfig
+	listener net.Listener
+	handler  *server.Handler
+	backend  *backend.ObaBackend
+	engine   storage.StorageEngine
+	dataDir  string
+	running  bool
+	mu       sync.Mutex
+	wg       sync.WaitGroup
+	done     chan struct{}
 }
 
 // NewTestServer creates a new test server with the given configuration.
@@ -79,8 +77,7 @@ func NewTestServer(cfg *TestConfig) (*TestServer, error) {
 	// Create storage engine
 	eng, err := engine.Open(dataDir, storage.DefaultEngineOptions())
 	if err != nil {
-		os.RemoveAll(dataDir)
-		return nil, err
+		return nil, errors.Join(err, os.RemoveAll(dataDir))
 	}
 
 	// Create backend
@@ -174,25 +171,13 @@ func (s *TestServer) Stop() error {
 	s.running = false
 	close(s.done)
 
-	if s.listener != nil {
-		s.listener.Close()
-	}
+	listenerErr := s.listener.Close()
 	s.mu.Unlock()
 
 	// Wait for all connections to finish
 	s.wg.Wait()
 
-	// Close storage engine
-	if s.engine != nil {
-		s.engine.Close()
-	}
-
-	// Clean up data directory
-	if s.dataDir != "" {
-		os.RemoveAll(s.dataDir)
-	}
-
-	return nil
+	return errors.Join(listenerErr, s.engine.Close(), os.RemoveAll(s.dataDir))
 }
 
 // Address returns the server's listening address.
@@ -234,13 +219,13 @@ func (s *TestServer) acceptLoop() {
 // handleConnection handles a single client connection.
 func (s *TestServer) handleConnection(conn net.Conn) {
 	defer s.wg.Done()
-	defer conn.Close()
 
 	serverRef := &server.Server{
 		Handler: s.handler,
 		Logger:  logging.NewNop(),
 	}
 
+	// Handle closes conn.
 	ldapConn := server.NewConnection(conn, serverRef)
 	ldapConn.Handle()
 }
@@ -271,8 +256,8 @@ func (w *searchBackendWrapper) GetEntry(dn string) (*storage.Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer w.engine.Rollback(txn)
-	return w.engine.Get(txn, dn)
+	entry, err := w.engine.Get(txn, dn)
+	return entry, errors.Join(err, w.engine.Rollback(txn))
 }
 
 func (w *searchBackendWrapper) SearchByDN(baseDN string, scope storage.Scope) storage.Iterator {
@@ -323,9 +308,10 @@ func createAddHandler(be *backend.ObaBackend) server.AddHandler {
 		err := be.AddWithBindDN(entry, conn.BindDN())
 		if err != nil {
 			resultCode := ldap.ResultOperationsError
-			if err == backend.ErrEntryExists {
+			switch err {
+			case backend.ErrEntryExists:
 				resultCode = ldap.ResultEntryAlreadyExists
-			} else if err == backend.ErrInvalidEntry {
+			case backend.ErrInvalidEntry:
 				resultCode = ldap.ResultInvalidDNSyntax
 			}
 			return &server.OperationResult{

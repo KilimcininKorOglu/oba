@@ -9,6 +9,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestIntegrationModify tests add, modify, and delete operations end-to-end.
@@ -26,7 +27,7 @@ func TestIntegrationModify(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -78,7 +79,7 @@ func testAddEntry(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -116,7 +117,7 @@ func testAddDuplicateEntry(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -163,7 +164,7 @@ func testModifyEntryAddAttribute(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -198,7 +199,7 @@ func testModifyEntryReplaceAttribute(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -233,7 +234,7 @@ func testModifyEntryDeleteAttribute(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -268,7 +269,7 @@ func testModifyNonexistentEntry(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -314,7 +315,7 @@ func testDeleteEntry(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
@@ -345,7 +346,7 @@ func testDeleteNonexistentEntry(t *testing.T, srv *TestServer) {
 	if err != nil {
 		t.Fatalf("failed to connect: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// First bind
 	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/server"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestIntegrationTLS tests TLS connection functionality.
@@ -97,13 +98,11 @@ func (s *TLSTestServer) StopTLS() error {
 	s.tlsRunning = false
 	close(s.tlsDone)
 
-	if s.tlsListener != nil {
-		s.tlsListener.Close()
-	}
+	err := s.tlsListener.Close()
 	s.tlsMu.Unlock()
 
 	s.tlsWg.Wait()
-	return nil
+	return err
 }
 
 // TLSAddress returns the TLS listener address.
@@ -142,24 +141,14 @@ func (s *TLSTestServer) acceptTLSLoop() {
 // handleTLSConnection handles a single TLS client connection.
 func (s *TLSTestServer) handleTLSConnection(conn net.Conn) {
 	defer s.tlsWg.Done()
-	defer conn.Close()
-
-	// Perform TLS handshake
-	tlsConn, ok := conn.(*tls.Conn)
-	if !ok {
-		return
-	}
-
-	if err := tlsConn.Handshake(); err != nil {
-		return
-	}
 
 	serverRef := &server.Server{
 		Handler: s.handler,
 		Logger:  logging.NewNop(),
 	}
 
-	ldapConn := server.NewConnection(tlsConn, serverRef)
+	// Handle performs the TLS handshake with the first read and closes conn.
+	ldapConn := server.NewConnection(conn, serverRef)
 	ldapConn.SetTLS(true)
 	ldapConn.Handle()
 }
@@ -174,12 +163,12 @@ func testLDAPSConnection(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	if err := srv.StartTLS(); err != nil {
 		t.Fatalf("failed to start TLS listener: %v", err)
 	}
-	defer srv.StopTLS()
+	defer testutil.Run(t, srv.StopTLS)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -193,7 +182,7 @@ func testLDAPSConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect with TLS: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	// Verify TLS connection state
 	state := conn.ConnectionState()
@@ -216,12 +205,12 @@ func testLDAPSBind(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	if err := srv.StartTLS(); err != nil {
 		t.Fatalf("failed to start TLS listener: %v", err)
 	}
-	defer srv.StopTLS()
+	defer testutil.Run(t, srv.StopTLS)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -235,7 +224,7 @@ func testLDAPSBind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect with TLS: %v", err)
 	}
-	defer conn.Close()
+	defer testutil.Close(t, conn)
 
 	cfg := srv.Config()
 
@@ -267,12 +256,12 @@ func testTLSVersionNegotiation(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	if err := srv.StartTLS(); err != nil {
 		t.Fatalf("failed to start TLS listener: %v", err)
 	}
-	defer srv.StopTLS()
+	defer testutil.Run(t, srv.StopTLS)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -299,7 +288,7 @@ func testTLSVersionNegotiation(t *testing.T) {
 			conn, err := tls.Dial("tcp", srv.TLSAddress(), tlsConfig)
 			if tt.shouldFail {
 				if err == nil {
-					conn.Close()
+					testutil.Close(t, conn)
 					t.Error("expected connection to fail")
 				}
 				return
@@ -308,7 +297,7 @@ func testTLSVersionNegotiation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to connect: %v", err)
 			}
-			defer conn.Close()
+			defer testutil.Close(t, conn)
 
 			state := conn.ConnectionState()
 			if state.Version < tt.minVersion || state.Version > tt.maxVersion {
@@ -333,7 +322,7 @@ func TestIntegrationConcurrent(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
@@ -370,14 +359,14 @@ func testConcurrentBinds(t *testing.T, srv *TestServer) {
 				// Perform bind
 				bindReq := createBindRequest(1, 3, srv.Config().RootDN, srv.Config().RootPassword)
 				if err := sendMessage(conn, bindReq); err != nil {
-					conn.Close()
+					testutil.Close(t, conn)
 					errors <- err
 					continue
 				}
 
 				resp, err := readMessage(conn)
 				if err != nil {
-					conn.Close()
+					testutil.Close(t, conn)
 					errors <- err
 					continue
 				}
@@ -387,7 +376,7 @@ func testConcurrentBinds(t *testing.T, srv *TestServer) {
 					errors <- &ldapError{code: resultCode, message: "bind failed"}
 				}
 
-				conn.Close()
+				testutil.Close(t, conn)
 			}
 		}()
 	}
@@ -433,7 +422,7 @@ func testConcurrentConnections(t *testing.T, srv *TestServer) {
 		wg.Add(1)
 		go func(c net.Conn, idx int) {
 			defer wg.Done()
-			defer c.Close()
+			defer testutil.Close(t, c)
 
 			// Perform anonymous bind
 			bindReq := createBindRequest(1, 3, "", "")

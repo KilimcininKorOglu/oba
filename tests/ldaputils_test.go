@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestLdapUtils tests compatibility with ldap-utils command-line tools.
@@ -32,7 +33,7 @@ func TestLdapUtils(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("failed to start test server: %v", err)
 	}
-	defer srv.Stop()
+	defer testutil.Run(t, srv.Stop)
 
 	// Wait for server to start
 	time.Sleep(100 * time.Millisecond)
