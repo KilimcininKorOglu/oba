@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // MockStateMachine implements StateMachine for testing.
@@ -101,7 +103,9 @@ func NewTestCluster(size int) *TestCluster {
 
 func (c *TestCluster) Start() {
 	for _, node := range c.nodes {
-		node.Start()
+		if err := node.Start(); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -189,8 +193,8 @@ func TestSingleNodeLeaderElection(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
-	node.Start()
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
+	testutil.NoError(t, node.Start())
 	defer node.Stop()
 
 	// Single node should become leader quickly
@@ -264,8 +268,8 @@ func TestProposeNotLeader(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
-	node.Start()
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
+	testutil.NoError(t, node.Start())
 	defer node.Stop()
 
 	// Node is follower, propose should fail
@@ -291,8 +295,8 @@ func TestProposeReturnsApplyError(t *testing.T) {
 	applyErr := errors.New("hard apply failure")
 	sm.SetApplyError(applyErr)
 
-	node, _ := NewNode(cfg, sm, transport)
-	node.Start()
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
+	testutil.NoError(t, node.Start())
 	defer node.Stop()
 
 	time.Sleep(200 * time.Millisecond)
@@ -334,7 +338,7 @@ func TestHandleRequestVote(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
 
 	// Request vote with higher term
 	args := &RequestVoteArgs{
@@ -345,7 +349,7 @@ func TestHandleRequestVote(t *testing.T) {
 	}
 
 	respData := node.handleRequestVote(args.Serialize())
-	reply, _ := DeserializeRequestVoteReply(respData)
+	reply := testutil.Must(DeserializeRequestVoteReply(respData))(t)
 
 	if !reply.VoteGranted {
 		t.Errorf("Vote should be granted")
@@ -367,7 +371,7 @@ func TestHandleRequestVoteLowerTerm(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
 	if err := node.state.SetCurrentTerm(10); err != nil {
 		t.Fatalf("SetCurrentTerm: %v", err)
 	}
@@ -379,7 +383,7 @@ func TestHandleRequestVoteLowerTerm(t *testing.T) {
 	}
 
 	respData := node.handleRequestVote(args.Serialize())
-	reply, _ := DeserializeRequestVoteReply(respData)
+	reply := testutil.Must(DeserializeRequestVoteReply(respData))(t)
 
 	if reply.VoteGranted {
 		t.Errorf("Vote should not be granted for lower term")
@@ -398,7 +402,7 @@ func TestHandleAppendEntries(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
 
 	// Heartbeat from leader
 	args := &AppendEntriesArgs{
@@ -433,7 +437,7 @@ func TestHandleAppendEntriesWithEntries(t *testing.T) {
 	transport := network.NewTransport(1, "localhost:4445")
 	sm := NewMockStateMachine()
 
-	node, _ := NewNode(cfg, sm, transport)
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
 
 	// AppendEntries with entries
 	args := &AppendEntriesArgs{
@@ -501,8 +505,8 @@ func TestApplyLoopFatalStopsNode(t *testing.T) {
 	sm := NewMockStateMachine()
 	sm.SetApplyError(errors.New("fatal state machine error"))
 
-	node, _ := NewNode(cfg, sm, transport)
-	node.Start()
+	node := testutil.Must(NewNode(cfg, sm, transport))(t)
+	testutil.NoError(t, node.Start())
 
 	time.Sleep(200 * time.Millisecond)
 	if !node.IsLeader() {

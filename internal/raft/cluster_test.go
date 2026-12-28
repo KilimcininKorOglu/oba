@@ -6,6 +6,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestClusterBackendCreation(t *testing.T) {
@@ -120,7 +121,7 @@ func TestClusterBackendNotLeader(t *testing.T) {
 	}
 	defer cb.Stop()
 
-	cb.Start()
+	testutil.NoError(t, cb.Start())
 
 	// Node is follower, Put should fail
 	entry := &storage.Entry{DN: "cn=test"}
@@ -247,7 +248,7 @@ func TestClusterBackendDelete(t *testing.T) {
 	}
 	defer cb.Stop()
 
-	cb.Start()
+	testutil.NoError(t, cb.Start())
 	time.Sleep(200 * time.Millisecond) // Wait for leader
 
 	if !cb.IsLeader() {

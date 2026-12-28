@@ -2,8 +2,9 @@ package raft
 
 import (
 	"bytes"
-	"os"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestLogEntrySerialization(t *testing.T) {
@@ -610,12 +611,7 @@ func TestLogBasicOperations(t *testing.T) {
 }
 
 func TestRaftLogPersistence(t *testing.T) {
-	// Create temp directory
-	tmpDir, err := os.MkdirTemp("", "raft-log-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	// Create log with persistence
 	log1, err := NewRaftLogWithDir(tmpDir)
@@ -624,19 +620,18 @@ func TestRaftLogPersistence(t *testing.T) {
 	}
 
 	// Add some entries
-	log1.Append(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand, Command: []byte("cmd1")})
-	log1.Append(&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand, Command: []byte("cmd2")})
-	log1.Append(&LogEntry{Index: 3, Term: 2, Type: LogEntryCommand, Command: []byte("cmd3")})
+	testutil.NoError(t, log1.Append(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand, Command: []byte("cmd1")}))
+	testutil.NoError(t, log1.Append(&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand, Command: []byte("cmd2")}))
+	testutil.NoError(t, log1.Append(&LogEntry{Index: 3, Term: 2, Type: LogEntryCommand, Command: []byte("cmd3")}))
 
-	// Close the log
-	log1.Close()
+	testutil.NoError(t, log1.Close())
 
 	// Reopen the log
 	log2, err := NewRaftLogWithDir(tmpDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer log2.Close()
+	defer testutil.Close(t, log2)
 
 	// Verify entries were loaded
 	if log2.LastIndex() != 3 {

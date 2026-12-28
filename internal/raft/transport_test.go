@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestTCPTransportSendReceive(t *testing.T) {
@@ -14,8 +16,8 @@ func TestTCPTransportSendReceive(t *testing.T) {
 	transport1 := NewTCPTransport("127.0.0.1:14445", peers1)
 	transport2 := NewTCPTransport("127.0.0.1:14446", peers2)
 
-	defer transport1.Close()
-	defer transport2.Close()
+	defer testutil.Close(t, transport1)
+	defer testutil.Close(t, transport2)
 
 	// Start listening on transport2
 	received := make(chan []byte, 1)
@@ -59,8 +61,8 @@ func TestTCPTransportConnectionReuse(t *testing.T) {
 	transport1 := NewTCPTransport("127.0.0.1:14447", peers1)
 	transport2 := NewTCPTransport("127.0.0.1:14448", peers2)
 
-	defer transport1.Close()
-	defer transport2.Close()
+	defer testutil.Close(t, transport1)
+	defer testutil.Close(t, transport2)
 
 	callCount := 0
 	var mu sync.Mutex
@@ -124,7 +126,7 @@ func TestTCPTransportConnectFailed(t *testing.T) {
 	peers := map[uint64]string{2: "127.0.0.1:19999"}
 	transport := NewTCPTransport("127.0.0.1:14450", peers)
 	transport.SetTimeout(100 * time.Millisecond)
-	defer transport.Close()
+	defer testutil.Close(t, transport)
 
 	_, err := transport.Send(2, RPCRequestVote, []byte("test"))
 	if err == nil {
@@ -134,7 +136,7 @@ func TestTCPTransportConnectFailed(t *testing.T) {
 
 func TestTCPTransportUnknownPeer(t *testing.T) {
 	transport := NewTCPTransport("127.0.0.1:14451", nil)
-	defer transport.Close()
+	defer testutil.Close(t, transport)
 
 	_, err := transport.Send(999, RPCRequestVote, []byte("test"))
 	if err != ErrConnectFailed {
@@ -144,7 +146,7 @@ func TestTCPTransportUnknownPeer(t *testing.T) {
 
 func TestTCPTransportAddRemovePeer(t *testing.T) {
 	transport := NewTCPTransport("127.0.0.1:14452", nil)
-	defer transport.Close()
+	defer testutil.Close(t, transport)
 
 	// Initially no peers
 	_, err := transport.Send(2, RPCRequestVote, []byte("test"))
@@ -174,10 +176,10 @@ func TestInMemoryTransport(t *testing.T) {
 	transport2 := network.NewTransport(2, "node2:4445")
 
 	received := make(chan []byte, 1)
-	transport2.Listen(func(msgType uint8, data []byte) []byte {
+	testutil.NoError(t, transport2.Listen(func(msgType uint8, data []byte) []byte {
 		received <- data
 		return []byte("pong")
-	})
+	}))
 
 	resp, err := transport1.Send(2, RPCRequestVote, []byte("ping"))
 	if err != nil {
@@ -204,12 +206,11 @@ func TestInMemoryTransportClose(t *testing.T) {
 	transport1 := network.NewTransport(1, "node1:4445")
 	transport2 := network.NewTransport(2, "node2:4445")
 
-	transport2.Listen(func(msgType uint8, data []byte) []byte {
+	testutil.NoError(t, transport2.Listen(func(msgType uint8, data []byte) []byte {
 		return []byte("ok")
-	})
+	}))
 
-	// Close transport2
-	transport2.Close()
+	testutil.NoError(t, transport2.Close())
 
 	// Send should fail
 	_, err := transport1.Send(2, RPCRequestVote, []byte("test"))

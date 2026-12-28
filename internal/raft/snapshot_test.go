@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 func TestSnapshotStore(t *testing.T) {
@@ -70,7 +72,7 @@ func TestSnapshotStoreMeta(t *testing.T) {
 		LastIncludedTerm:  3,
 		Data:              []byte("data"),
 	}
-	store.Save(snap)
+	testutil.NoError(t, store.Save(snap))
 
 	// Check meta
 	meta, err = store.GetMeta()
@@ -97,7 +99,7 @@ func TestSnapshotStoreDelete(t *testing.T) {
 		LastIncludedTerm:  5,
 		Data:              []byte("data"),
 	}
-	store.Save(snap)
+	testutil.NoError(t, store.Save(snap))
 
 	// File should exist
 	filename := filepath.Join(dir, "snapshot-100-5.snap")

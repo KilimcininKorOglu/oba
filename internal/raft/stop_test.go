@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,7 +61,10 @@ func TestStopWaitsForRunningApply(t *testing.T) {
 	}
 	// The caller gets the result or the stop error, but it never hangs.
 	select {
-	case <-proposed:
+	case err := <-proposed:
+		if err != nil && !errors.Is(err, ErrNodeStopped) {
+			t.Errorf("Propose: %v", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Error("the proposal got no answer")
 	}
