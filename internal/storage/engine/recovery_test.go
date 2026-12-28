@@ -255,8 +255,13 @@ func TestFailedCommitIsRolledBack(t *testing.T) {
 	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
 	putAll(t, db, want)
 
+	// Each entry fits one WAL record, but the commit writes both in one.
 	err := storage.Update(db, func(tx any) error {
-		return db.Put(tx, newPhotoEntry(testDN, make([]byte, storage.MaxWALDataSize+1)))
+		photo := make([]byte, storage.MaxWALDataSize/2)
+		return errors.Join(
+			db.Put(tx, newPhotoEntry(testDN, photo)),
+			db.Put(tx, newPhotoEntry("uid=other,dc=example,dc=com", photo)),
+		)
 	})
 	if !errors.Is(err, storage.ErrWALDataTooLarge) {
 		t.Fatalf("Update = %v, want ErrWALDataTooLarge", err)
@@ -436,42 +441,27 @@ func TestWrongKeyKeepsDatabase(t *testing.T) {
 	checkContent(t, openTestDB(t, dir, opts), want)
 }
 
-// makeLegacy turns the closed database in dir into one of a version without
-// images: a WAL without entries, and the entries in the cache files.
-func makeLegacy(t *testing.T, dir string, entries map[string][]byte) {
+// legacyDatabase returns a copy of testdata/legacy and its photos by DN. A
+// version without WAL images wrote that database. The photo of user0 does not
+// fit one page, so that entry is only in the cache files.
+func legacyDatabase(t *testing.T) (string, map[string][]byte) {
 	t.Helper()
-	db := openTestDB(t, dir, storage.DefaultEngineOptions())
-	putAll(t, db, entries)
-
-	walPath := filepath.Join(t.TempDir(), WALFileName)
-	wal, err := storage.OpenWAL(walPath)
-	if err != nil {
-		t.Fatalf("OpenWAL: %v", err)
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "legacy"))); err != nil {
+		t.Fatalf("copy the legacy database: %v", err)
 	}
-	for _, recordType := range []storage.WALType{storage.WALBegin, storage.WALCommit} {
-		if _, err := wal.Append(storage.NewWALRecord(0, 1, recordType)); err != nil {
-			t.Fatalf("Append: %v", err)
-		}
+	photos := manyEntries(10)
+	for dn := range photos {
+		photos[dn] = make([]byte, 10)
 	}
-	lsn := wal.CurrentLSN()
-	cacheDir := filepath.Join(dir, CacheDir)
-	err = errors.Join(
-		wal.Close(),
-		db.radixTree.SaveCache(filepath.Join(cacheDir, RadixCacheFileName), lsn),
-		db.versionStore.SaveCache(filepath.Join(cacheDir, EntryCacheFileName), lsn),
-		db.Close(),
-		os.Rename(walPath, filepath.Join(dir, WALFileName)),
-	)
-	if err != nil {
-		t.Fatalf("make legacy database: %v", err)
-	}
+	photos[legacyLargeDN] = make([]byte, 20_000)
+	return dir, photos
 }
 
+const legacyLargeDN = "uid=user0,ou=people,dc=example,dc=com"
+
 func TestLegacyDatabaseIsUpgraded(t *testing.T) {
-	want := manyEntries(200)
-	want[testDN] = testPhoto(20_000, 'a')
-	dir := t.TempDir()
-	makeLegacy(t, dir, want)
+	dir, want := legacyDatabase(t)
 
 	db := openTestDB(t, dir, storage.DefaultEngineOptions())
 	checkContent(t, db, want)
@@ -485,12 +475,11 @@ func TestLegacyDatabaseIsUpgraded(t *testing.T) {
 
 // Without its caches, an old database has the entries that fit one page.
 func TestLegacyDatabaseWithoutCacheIsUpgraded(t *testing.T) {
-	want := manyEntries(5)
-	dir := t.TempDir()
-	makeLegacy(t, dir, want)
+	dir, want := legacyDatabase(t)
 	if err := os.RemoveAll(filepath.Join(dir, CacheDir)); err != nil {
 		t.Fatalf("remove cache: %v", err)
 	}
+	delete(want, legacyLargeDN)
 	checkContent(t, openTestDB(t, dir, storage.DefaultEngineOptions()), want)
 }
 

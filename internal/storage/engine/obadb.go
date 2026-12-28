@@ -2,7 +2,6 @@
 package engine
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -906,122 +905,6 @@ func isUsersSubtreeDN(dn string) bool {
 // normalizeDN normalizes a DN for consistent storage and lookup.
 func normalizeDN(dn string) string {
 	return strings.TrimSpace(strings.ToLower(dn))
-}
-
-// serializeEntry serializes an entry to bytes.
-func serializeEntry(entry *storage.Entry) ([]byte, error) {
-	if entry == nil {
-		return nil, ErrInvalidEntry
-	}
-
-	size := 4 + len(entry.DN) + 4
-	for name, values := range entry.Attributes {
-		size += 2 + len(name) + 4
-		for _, v := range values {
-			size += 4 + len(v)
-		}
-	}
-
-	buf := make([]byte, size)
-	offset := 0
-
-	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(entry.DN)))
-	offset += 4
-	copy(buf[offset:], entry.DN)
-	offset += len(entry.DN)
-
-	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(entry.Attributes)))
-	offset += 4
-
-	for name, values := range entry.Attributes {
-		binary.LittleEndian.PutUint16(buf[offset:], uint16(len(name)))
-		offset += 2
-		copy(buf[offset:], name)
-		offset += len(name)
-
-		binary.LittleEndian.PutUint32(buf[offset:], uint32(len(values)))
-		offset += 4
-
-		for _, v := range values {
-			binary.LittleEndian.PutUint32(buf[offset:], uint32(len(v)))
-			offset += 4
-			copy(buf[offset:], v)
-			offset += len(v)
-		}
-	}
-
-	return buf, nil
-}
-
-// deserializeEntry deserializes an entry from bytes.
-func deserializeEntry(dn string, data []byte) (*storage.Entry, error) {
-	if len(data) < 8 {
-		return nil, ErrInvalidEntry
-	}
-
-	entry := &storage.Entry{
-		DN:         dn,
-		Attributes: make(map[string][][]byte),
-	}
-
-	offset := 0
-	dnLen := binary.LittleEndian.Uint32(data[offset:])
-	offset += 4 + int(dnLen)
-
-	if offset+4 > len(data) {
-		return entry, nil
-	}
-
-	attrCount := binary.LittleEndian.Uint32(data[offset:])
-	offset += 4
-
-	for i := uint32(0); i < attrCount && offset < len(data); i++ {
-		if offset+2 > len(data) {
-			break
-		}
-
-		nameLen := binary.LittleEndian.Uint16(data[offset:])
-		offset += 2
-
-		if offset+int(nameLen) > len(data) {
-			break
-		}
-
-		name := string(data[offset : offset+int(nameLen)])
-		offset += int(nameLen)
-
-		if offset+4 > len(data) {
-			break
-		}
-
-		valueCount := binary.LittleEndian.Uint32(data[offset:])
-		offset += 4
-
-		values := make([][]byte, 0, valueCount)
-
-		for j := uint32(0); j < valueCount && offset < len(data); j++ {
-			if offset+4 > len(data) {
-				break
-			}
-
-			valueLen := binary.LittleEndian.Uint32(data[offset:])
-			offset += 4
-
-			if offset+int(valueLen) > len(data) {
-				break
-			}
-
-			value := make([]byte, valueLen)
-			copy(value, data[offset:offset+int(valueLen)])
-			offset += int(valueLen)
-
-			values = append(values, value)
-		}
-
-		entry.Attributes[name] = values
-	}
-
-	return entry, nil
 }
 
 // errorIterator is an iterator that returns an error.

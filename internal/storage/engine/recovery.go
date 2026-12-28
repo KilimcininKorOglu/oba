@@ -80,7 +80,7 @@ func readChange(buf []byte) (mvcc.EntryState, []byte, error) {
 // readBytes reads a length and that many bytes.
 func readBytes(buf []byte) (data, rest []byte, err error) {
 	length, n := binary.Uvarint(buf)
-	if n <= 0 || length > uint64(len(buf)-n) {
+	if n <= 0 || length > uint64(len(buf)-n) { // #nosec G115 -- Uvarint reads at most len(buf) bytes
 		return nil, nil, errInvalidChange
 	}
 	buf = buf[n:]
