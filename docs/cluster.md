@@ -92,6 +92,8 @@ curl http://node1.example.com:8080/api/v1/cluster/ready
 
 Send traffic to every server that answers `GET /api/v1/cluster/ready` with 200. A server answers 503 while it has no contact with the majority or does not have the present data. `docker-cluster/haproxy.cfg` is a complete example.
 
+LDAP clients keep connections open and idle, and a persistent search waits for the next change. Give the load balancer a long idle timeout for LDAP and TCP keep-alive probes on both sides. The example uses 24 hours.
+
 ## Members
 
 Send these requests as the administrator to any member. They need a token:
