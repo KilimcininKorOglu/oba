@@ -100,17 +100,6 @@ func (h *history) current() membersAt {
 	return h.members[len(h.members)-1]
 }
 
-// membersOf returns the members that counted at index.
-func (h *history) membersOf(index uint64) Members {
-	members := h.members[0].members
-	for _, change := range h.members[1:] {
-		if change.index <= index {
-			members = change.members
-		}
-	}
-	return members
-}
-
 // between returns the entries after one index up to another one, with at most
 // maxBytes of data but at least one entry.
 func (h *history) between(after, upTo uint64, maxBytes int) []Entry {

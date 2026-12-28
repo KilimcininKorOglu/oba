@@ -27,9 +27,11 @@ type simNode struct {
 	id   uint64
 	core *Core // nil while the node is down
 
-	// disk is what survives a crash. A node writes its data without a sync, so
-	// diskData can be older than data.
-	disk     Stored
+	// file is the log file, in the real format, and diskData the data. Both
+	// survive a crash. A node writes its data without a sync, so diskData can be
+	// older than data.
+	file     []byte
+	salt     logSalt
 	diskData simData
 	data     simData
 
@@ -93,25 +95,35 @@ func (s *sim) failf(format string, args ...any) {
 
 func (s *sim) addNode(id uint64, start simData) {
 	n := &simNode{id: id, diskData: start.clone()}
-	n.disk = Stored{HardState: HardState{Term: start.applied.Term}, Base: start.applied, Members: start.members}
+	s.replaceLog(n, &Stored{HardState: HardState{Term: start.applied.Term}, Base: start.applied, Members: start.members})
 	s.nodes[id] = n
 	s.start(n)
+}
+
+func (s *sim) replaceLog(n *simNode, stored *Stored) {
+	var err error
+	if n.file, n.salt, err = newLogFile(stored); err != nil {
+		s.failf("write the log of node %d: %v", n.id, err)
+	}
 }
 
 // start starts a node from its disk.
 func (s *sim) start(n *simNode) {
 	n.data = n.diskData.clone()
-	stored := n.disk
+	stored, _, torn, err := readLogFile(n.file)
+	if err != nil {
+		s.failf("read the log of node %d: %v", n.id, err)
+	}
 	stored.Applied, stored.AppliedMembers = n.data.applied, n.data.members
 	core, err := NewCore(Options{
 		ID: n.id, ElectionTicks: 10, HeartbeatTicks: 2, MaxMessageBytes: 40, MaxInFlight: 4, Rand: s.rand,
-	}, &stored)
+	}, stored)
 	if err != nil {
 		s.failf("start node %d: %v", n.id, err)
 	}
 	n.core = core
-	if base := core.log.base; base != n.disk.Base {
-		n.disk.Base, n.disk.Members, n.disk.Entries = base, core.log.members[0].members, nil
+	if torn || core.log.base != stored.Base {
+		s.replaceLog(n, core.Disk())
 	}
 }
 
@@ -142,11 +154,7 @@ func (s *sim) work(n *simNode) {
 				return m.Kind == MsgAppend
 			})
 		}
-		if s.maybeCrash(n) {
-			return
-		}
-		n.store(&work)
-		if s.maybeCrash(n) {
+		if !s.store(n, &work) || s.maybeCrash(n) {
 			return
 		}
 		for _, m := range work.Messages {
@@ -159,14 +167,23 @@ func (s *sim) work(n *simNode) {
 	}
 }
 
-func (n *simNode) store(work *Work) {
-	if work.HardState != nil {
-		n.disk.HardState = *work.HardState
+// store writes the work to the log. In a crash only a part of the record gets to
+// the disk, and store returns false.
+func (s *sim) store(n *simNode, work *Work) bool {
+	if work.HardState == nil && len(work.Entries) == 0 {
+		return true
 	}
-	if len(work.Entries) > 0 {
-		keep := work.Entries[0].Index - n.disk.Base.Index - 1
-		n.disk.Entries = append(slices.Clone(n.disk.Entries[:keep]), work.Entries...)
+	record, err := n.salt.record(len(n.file), logChange(work))
+	if err != nil {
+		s.failf("write the log of node %d: %v", n.id, err)
 	}
+	if s.maybeCrash(n) {
+		clear(record[s.rand.IntN(len(record)+1):])
+		n.file = append(n.file, record[:s.rand.IntN(len(record)+1)]...)
+		return false
+	}
+	n.file = append(n.file, record...)
+	return true
 }
 
 func (s *sim) noteLeader(n *simNode) {
@@ -207,8 +224,8 @@ func (s *sim) apply(n *simNode) {
 		n.diskData = n.data.clone()
 	}
 	if s.rand.IntN(20) == 0 {
-		n.disk.Base, n.disk.Members = n.core.Compact(n.diskData.applied.Index)
-		n.disk.Entries = slices.DeleteFunc(slices.Clone(n.disk.Entries), func(e Entry) bool { return e.Index <= n.disk.Base.Index })
+		n.core.Compact(n.diskData.applied.Index)
+		s.replaceLog(n, n.core.Disk())
 	}
 }
 
@@ -265,7 +282,9 @@ func (s *sim) install(n *simNode, data simData) {
 	}
 	// The term of the message must be on the disk before the data of that term.
 	work := n.core.Take()
-	n.store(&work)
+	if !s.store(n, &work) {
+		return
+	}
 	n.core.Stored()
 
 	n.data, n.diskData = data.clone(), data.clone()
@@ -273,8 +292,8 @@ func (s *sim) install(n *simNode, data simData) {
 		s.crash(n)
 		return
 	}
-	n.disk.Base, n.disk.Members, n.disk.Entries = data.applied, data.members, nil
 	n.core.Restore(data.applied, data.members)
+	s.replaceLog(n, n.core.Disk())
 }
 
 func (s *sim) tick() {

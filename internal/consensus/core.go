@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 )
 
@@ -166,7 +167,7 @@ func (c *Core) Status() Status {
 // Take returns the work that came up since the last call.
 func (c *Core) Take() Work {
 	work := Work{
-		Entries:  c.log.between(c.handed, c.log.last().Index, int(^uint(0)>>1)),
+		Entries:  c.log.between(c.handed, c.log.last().Index, math.MaxInt),
 		Messages: c.messages,
 	}
 	if c.hardChanged {
@@ -200,18 +201,19 @@ func (c *Core) Committed(applied uint64, maxBytes int) []Entry {
 	return c.log.between(applied, min(c.commit, c.stored), maxBytes)
 }
 
-// Compact forgets the entries up to index. Their effect must be on the disk. It
-// returns the new start of the log.
-func (c *Core) Compact(index uint64) (Position, Members) {
+// Compact forgets the entries up to index. Their effect must be on the disk.
+func (c *Core) Compact(index uint64) {
 	c.log.compact(min(index, c.commit, c.stored))
-	return c.log.base, c.log.members[0].members
 }
 
-// PositionOf returns the position of an entry in the log and the members that
-// counted there.
-func (c *Core) PositionOf(index uint64) (Position, Members, bool) {
-	term, known := c.log.term(index)
-	return Position{Index: index, Term: term}, c.log.membersOf(index), known
+// Disk returns what the disk of the node must hold after the last Take.
+func (c *Core) Disk() *Stored {
+	return &Stored{
+		HardState: c.hard,
+		Base:      c.log.base,
+		Members:   c.log.members[0].members,
+		Entries:   c.log.between(c.log.base.Index, c.handed, math.MaxInt),
+	}
 }
 
 // NeedsData tells if the node must take the data that another node has at the

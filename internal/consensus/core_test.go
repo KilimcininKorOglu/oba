@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -45,9 +46,11 @@ func TestLeaderWithoutMajorityStepsDown(t *testing.T) {
 	s.run(60)
 
 	testutil.Equal(t, "role of the separated leader", old.core.role == Leader, false)
+	last := old.core.log.last()
 	if _, err := old.core.Propose([]byte("lost")); !errors.Is(err, ErrNotLeader) {
 		t.Errorf("Propose on the separated leader = %v, want ErrNotLeader", err)
 	}
+	testutil.Equal(t, "last entry after the refusal", old.core.log.last(), last)
 	if leader := s.leader(); leader == nil || leader.id == old.id {
 		t.Fatal("the majority has no new leader")
 	}
@@ -88,9 +91,11 @@ func TestTransferMovesLeadership(t *testing.T) {
 	leader := s.leader()
 	next := leader.id%3 + 1
 	testutil.NoError(t, leader.core.Transfer(next))
+	last := leader.core.log.last()
 	if _, err := leader.core.Propose([]byte("x")); !errors.Is(err, ErrTransferring) {
 		t.Errorf("Propose during a transfer = %v, want ErrTransferring", err)
 	}
+	testutil.Equal(t, "last entry after the refusal", leader.core.log.last(), last)
 	s.work(leader)
 	s.deliverAll()
 	testutil.Equal(t, "leader", s.leader().id, next)
@@ -104,9 +109,10 @@ func TestMembersJoinAndLeave(t *testing.T) {
 		leader := s.leader()
 		testutil.NoError(t, s.addMember(leader))
 		id := s.nextID
-		if _, err := leader.core.Promote(id); err == nil {
-			t.Error("a member without the data got a vote")
+		if _, err := leader.core.Promote(id); !errors.Is(err, ErrNotCaughtUp) {
+			t.Errorf("Promote of a member without the data = %v, want ErrNotCaughtUp", err)
 		}
+		testutil.Equal(t, "vote of the new member", leader.core.log.current().members.isVoter(id), false)
 		s.work(leader)
 		s.run(10)
 		_, err := leader.core.Promote(id)
@@ -215,6 +221,72 @@ func TestFollowerAppliesOnlyFromDisk(t *testing.T) {
 	testutil.Equal(t, "entries to apply before the sync", len(follower.core.Committed(last.Index, 100)), 0)
 	follower.core.Stored()
 	testutil.Equal(t, "entries to apply after the sync", len(follower.core.Committed(last.Index, 100)), 1)
+}
+
+// newCore returns node 1 of three with the entries 2 and 3 of term 2, which it
+// does not know to be committed.
+func newCore(t *testing.T, learner bool) *Core {
+	t.Helper()
+	members := Members{{ID: 1, Addr: "a", Learner: learner}, {ID: 2, Addr: "b"}, {ID: 3, Addr: "c"}}
+	core, err := NewCore(
+		Options{ID: 1, ElectionTicks: 10, HeartbeatTicks: 2, MaxMessageBytes: 100, MaxInFlight: 4, Rand: rand.New(rand.NewPCG(1, 1))},
+		&Stored{
+			HardState: HardState{Term: 2}, Base: Position{Index: 1, Term: 1}, Members: members,
+			Entries: []Entry{entry(2, 2, "a"), entry(3, 2, "b")}, Applied: Position{Index: 1, Term: 1}, AppliedMembers: members,
+		})
+	testutil.NoError(t, err)
+	return core
+}
+
+// An entry of an earlier term can still be replaced by a later leader, although
+// a majority has it. It counts only together with an entry of the present term.
+func TestEntryOfEarlierTermNeedsNewEntry(t *testing.T) {
+	core := newCore(t, false)
+	for core.role == Follower {
+		core.Tick()
+	}
+	core.Step(Message{Kind: MsgPreVoteReply, From: 2, Term: 3})
+	core.Take()
+	core.Stored()
+	core.Step(Message{Kind: MsgVoteReply, From: 2, Term: 3})
+	testutil.Equal(t, "leader", core.role == Leader, true)
+	core.Take()
+	core.Stored()
+
+	core.Step(Message{Kind: MsgAppendReply, From: 2, Term: 3, Prev: Position{Index: 3, Term: 2}})
+	testutil.Equal(t, "commit with the old entries on two nodes", core.commit, 1)
+	core.Step(Message{Kind: MsgAppendReply, From: 2, Term: 3, Prev: Position{Index: 4, Term: 3}})
+	testutil.Equal(t, "commit with the new entry on two nodes", core.commit, 4)
+}
+
+// A node can have confirmed entries after the position of the data that it gets.
+// If it dropped them, a confirmed write could be lost.
+func TestDataDoesNotReplaceConfirmedEntries(t *testing.T) {
+	core := newCore(t, false)
+	testutil.Equal(t, "data at an entry of the log", core.NeedsData(Position{Index: 2, Term: 2}), false)
+	testutil.Equal(t, "last entry", core.log.last(), Position{Index: 3, Term: 2})
+	testutil.Equal(t, "commit", core.commit, 2)
+	testutil.Equal(t, "data of another history", core.NeedsData(Position{Index: 3, Term: 1}), true)
+	testutil.Equal(t, "data after the log", core.NeedsData(Position{Index: 9, Term: 2}), true)
+}
+
+// A member can have a vote and not know it yet. When the leader is gone, the
+// candidate can need the answer of this member.
+func TestMemberWithoutVoteAnswersCandidate(t *testing.T) {
+	core := newCore(t, true)
+	core.Step(Message{Kind: MsgHeartbeat, From: 2, Term: 2})
+	core.Take()
+	for range 2 * core.options.ElectionTicks {
+		core.Tick()
+	}
+	for range 2 * core.options.ElectionTicks {
+		core.Tick()
+		core.Step(Message{Kind: MsgPreVote, From: 3, Term: 3, Prev: Position{Index: 3, Term: 2}})
+		messages := core.Take().Messages
+		if len(messages) != 1 || messages[0].Kind != MsgPreVoteReply || messages[0].Reject {
+			t.Fatalf("answers to a candidate = %+v, want one vote", messages)
+		}
+	}
 }
 
 // Data that is older than the log cannot be brought up to date from it.
