@@ -203,17 +203,29 @@ func (h *Handlers) HandleSaveConfig(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleValidateConfig(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	var req config.ConfigJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if h.configManager == nil {
+		writeError(w, http.StatusServiceUnavailable, "config_not_configured", "config manager not configured")
+		return
+	}
+
+	// A value that the request leaves out keeps its present value.
+	req := h.configManager.ToJSON()
+	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
 
-	// For validation, we just check if the structure is valid
-	// Full validation would require converting JSON back to Config
+	if errs := h.configManager.ValidateJSON(req); len(errs) > 0 {
+		messages := make([]string, len(errs))
+		for i, err := range errs {
+			messages[i] = err.Error()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "errors": messages})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"valid":   true,
-		"message": "config structure is valid",
+		"message": "config is valid",
 	})
 }
 

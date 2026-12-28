@@ -1925,14 +1925,23 @@ Response:
 POST /api/v1/config/validate
 ```
 
-Request: Full config JSON structure
+Request: The JSON structure of `GET /api/v1/config`. A setting that the request leaves out keeps its present value. The request changes nothing.
 
-Response:
+Response (valid):
 
 ```json
 {
   "valid": true,
-  "message": "config structure is valid"
+  "message": "config is valid"
+}
+```
+
+Response (invalid):
+
+```json
+{
+  "valid": false,
+  "errors": ["rest.rateLimit: must be non-negative"]
 }
 ```
 
