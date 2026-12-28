@@ -281,6 +281,24 @@ attributeTypes: ( 2.5.4.3 NAME 'cn' DESC 'Common name'
 	}
 }
 
+// TestLoadSchemaFromLDIFWithFoldedComment uses a comment that continues on the
+// next line, which RFC 2849 allows.
+func TestLoadSchemaFromLDIFWithFoldedComment(t *testing.T) {
+	ldif := `dn: cn=schema
+# The name of
+ a person
+attributeTypes: ( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )
+`
+
+	s, err := LoadSchemaFromLDIF(strings.NewReader(ldif))
+	if err != nil {
+		t.Fatalf("LoadSchemaFromLDIF failed: %v", err)
+	}
+	if s.GetAttributeType("cn") == nil {
+		t.Error("cn attribute type not found")
+	}
+}
+
 func TestLoadDefaultSchema(t *testing.T) {
 	s := LoadDefaultSchema()
 

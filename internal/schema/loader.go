@@ -48,17 +48,15 @@ func LoadSchemaFromLDIF(r io.Reader) (*Schema, error) {
 	var currentValue strings.Builder
 
 	processValue := func() error {
-		if currentAttr == "" {
-			return nil
-		}
-
-		value := strings.TrimSpace(currentValue.String())
-		if value == "" {
+		attr, value := currentAttr, strings.TrimSpace(currentValue.String())
+		currentAttr = ""
+		currentValue.Reset()
+		if attr == "" || value == "" {
 			return nil
 		}
 
 		var err error
-		switch strings.ToLower(currentAttr) {
+		switch strings.ToLower(attr) {
 		case "attributetypes":
 			var at *AttributeType
 			at, err = parseAttributeType(value)
@@ -85,8 +83,6 @@ func LoadSchemaFromLDIF(r io.Reader) (*Schema, error) {
 			}
 		}
 
-		currentAttr = ""
-		currentValue.Reset()
 		return err
 	}
 
