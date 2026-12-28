@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/password"
@@ -581,9 +582,11 @@ func (w *filterMatcherWrapper) Match(entry *storage.Entry) bool {
 	return w.evaluator.Evaluate(w.filter, filterEntry)
 }
 
-// normalizeDN normalizes a DN for consistent storage and lookup.
+// normalizeDN returns the one spelling of a DN that names an entry in the
+// storage, the access rules, the lockouts and the root account: lowercase and
+// without spaces around the parts.
 func normalizeDN(dn string) string {
-	return strings.TrimSpace(strings.ToLower(dn))
+	return acl.NewMatcher().NormalizeDN(dn)
 }
 
 // wrapStorageError wraps a storage error with a backend error.
