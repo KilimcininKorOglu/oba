@@ -2,7 +2,7 @@
 // attribute types, syntaxes, and matching rules.
 package schema
 
-import "slices"
+import "strings"
 
 // Schema represents the complete LDAP schema containing all definitions
 // for object classes, attribute types, syntaxes, and matching rules.
@@ -43,34 +43,26 @@ func NewMatchingRule(oid, name string) *MatchingRule {
 	}
 }
 
-// GetObjectClass retrieves an object class by name or OID.
-// Returns nil if not found.
+// GetObjectClass retrieves an object class by OID or by one of its names, in any
+// case. Returns nil if not found.
 func (s *Schema) GetObjectClass(nameOrOID string) *ObjectClass {
-	if oc, ok := s.ObjectClasses[nameOrOID]; ok {
-		return oc
-	}
-	// Search by alias
-	for _, oc := range s.ObjectClasses {
-		if slices.Contains(oc.Names, nameOrOID) {
-			return oc
-		}
-	}
-	return nil
+	return s.ObjectClasses[strings.ToLower(nameOrOID)]
 }
 
-// GetAttributeType retrieves an attribute type by name or OID.
-// Returns nil if not found.
+// GetAttributeType retrieves an attribute type by OID or by one of its names, in
+// any case. Returns nil if not found.
 func (s *Schema) GetAttributeType(nameOrOID string) *AttributeType {
-	if at, ok := s.AttributeTypes[nameOrOID]; ok {
-		return at
-	}
-	// Search by alias
-	for _, at := range s.AttributeTypes {
-		if slices.Contains(at.Names, nameOrOID) {
-			return at
+	return s.AttributeTypes[strings.ToLower(nameOrOID)]
+}
+
+// register stores a definition under its OID and its names. RFC 4512, 1.4: the
+// case of a name does not count.
+func register[T any](definitions map[string]T, definition T, oid, name string, aliases []string) {
+	for _, key := range append([]string{oid, name}, aliases...) {
+		if key != "" {
+			definitions[strings.ToLower(key)] = definition
 		}
 	}
-	return nil
 }
 
 // GetSyntax retrieves a syntax by OID.
@@ -79,41 +71,20 @@ func (s *Schema) GetSyntax(oid string) *Syntax {
 	return s.Syntaxes[oid]
 }
 
-// GetMatchingRule retrieves a matching rule by name or OID.
-// Returns nil if not found.
+// GetMatchingRule retrieves a matching rule by OID or by one of its names, in any
+// case. Returns nil if not found.
 func (s *Schema) GetMatchingRule(nameOrOID string) *MatchingRule {
-	if mr, ok := s.MatchingRules[nameOrOID]; ok {
-		return mr
-	}
-	// Search by alias
-	for _, mr := range s.MatchingRules {
-		if slices.Contains(mr.Names, nameOrOID) {
-			return mr
-		}
-	}
-	return nil
+	return s.MatchingRules[strings.ToLower(nameOrOID)]
 }
 
 // AddObjectClass adds an object class to the schema.
-// It registers the object class by both OID and primary name.
 func (s *Schema) AddObjectClass(oc *ObjectClass) {
-	if oc.OID != "" {
-		s.ObjectClasses[oc.OID] = oc
-	}
-	if oc.Name != "" {
-		s.ObjectClasses[oc.Name] = oc
-	}
+	register(s.ObjectClasses, oc, oc.OID, oc.Name, oc.Names)
 }
 
 // AddAttributeType adds an attribute type to the schema.
-// It registers the attribute type by both OID and primary name.
 func (s *Schema) AddAttributeType(at *AttributeType) {
-	if at.OID != "" {
-		s.AttributeTypes[at.OID] = at
-	}
-	if at.Name != "" {
-		s.AttributeTypes[at.Name] = at
-	}
+	register(s.AttributeTypes, at, at.OID, at.Name, at.Names)
 }
 
 // AddSyntax adds a syntax to the schema by its OID.
@@ -124,12 +95,6 @@ func (s *Schema) AddSyntax(syn *Syntax) {
 }
 
 // AddMatchingRule adds a matching rule to the schema.
-// It registers the matching rule by both OID and primary name.
 func (s *Schema) AddMatchingRule(mr *MatchingRule) {
-	if mr.OID != "" {
-		s.MatchingRules[mr.OID] = mr
-	}
-	if mr.Name != "" {
-		s.MatchingRules[mr.Name] = mr
-	}
+	register(s.MatchingRules, mr, mr.OID, mr.Name, mr.Names)
 }
