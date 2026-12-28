@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,7 +21,7 @@ type ClusterBackend struct {
 	stateMachine *ObaDBStateMachine
 	node         *Node
 	config       *config.ClusterConfig
-	transport    Transport
+	transport    *TCPTransport
 	snapStore    *SnapshotStore
 	logger       Logger
 
@@ -78,22 +79,12 @@ func NewClusterBackend(cfg *ClusterBackendConfig) (*ClusterBackend, error) {
 		peers[i] = &Peer{ID: p.ID, Addr: p.Addr}
 	}
 
-	electionTimeout := cc.ElectionTimeout
-	if electionTimeout == 0 {
-		electionTimeout = 150 * time.Millisecond
-	}
-
-	heartbeatTimeout := cc.HeartbeatTimeout
-	if heartbeatTimeout == 0 {
-		heartbeatTimeout = 50 * time.Millisecond
-	}
-
 	nodeCfg := &NodeConfig{
 		ID:               cc.NodeID,
 		Addr:             cc.RaftAddr,
 		Peers:            peers,
-		ElectionTimeout:  electionTimeout,
-		HeartbeatTimeout: heartbeatTimeout,
+		ElectionTimeout:  cmp.Or(cc.ElectionTimeout, 150*time.Millisecond),
+		HeartbeatTimeout: cmp.Or(cc.HeartbeatTimeout, 50*time.Millisecond),
 		DataDir:          cc.DataDir,
 	}
 
@@ -123,6 +114,7 @@ func (cb *ClusterBackend) SetLogger(logger Logger) {
 	defer cb.mu.Unlock()
 	cb.logger = logger
 	cb.node.SetLogger(logger)
+	cb.transport.SetLogger(logger)
 }
 
 // SetLogEngine sets the log database engine for multi-database replication.
@@ -166,7 +158,6 @@ func (cb *ClusterBackend) Start() error {
 // Stop stops the cluster backend and Raft node.
 func (cb *ClusterBackend) Stop() {
 	cb.node.Stop()
-	cb.transport.Close()
 }
 
 // IsLeader returns true if this node is the cluster leader.
@@ -226,7 +217,10 @@ func (cb *ClusterBackend) Put(entry *storage.Entry) error {
 		return err
 	}
 
-	cmd := CreatePutCommand(entry)
+	cmd, err := CreatePutCommand(entry)
+	if err != nil {
+		return err
+	}
 	return cb.node.Propose(cmd)
 }
 
@@ -248,7 +242,10 @@ func (cb *ClusterBackend) ModifyDN(oldDN string, newEntry *storage.Entry) error 
 		return ErrNotLeader
 	}
 
-	cmd := CreateModifyDNCommand(oldDN, newEntry)
+	cmd, err := CreateModifyDNCommand(oldDN, newEntry)
+	if err != nil {
+		return err
+	}
 	return cb.node.Propose(cmd)
 }
 
@@ -259,7 +256,10 @@ func (cb *ClusterBackend) PutLog(entry *storage.Entry) error {
 		return ErrNotLeader
 	}
 
-	cmd := CreatePutCommandForDB(entry, DBLog)
+	cmd, err := CreatePutCommandForDB(entry, DBLog)
+	if err != nil {
+		return err
+	}
 	return cb.node.Propose(cmd)
 }
 
@@ -277,13 +277,16 @@ func (cb *ClusterBackend) DeleteLog(dn string) error {
 // Get retrieves an entry from local storage.
 // Reads are served locally for performance.
 func (cb *ClusterBackend) Get(dn string) (*storage.Entry, error) {
-	tx, err := cb.engine.Begin()
+	var entry *storage.Entry
+	err := storage.View(cb.engine, func(tx any) error {
+		var err error
+		entry, err = cb.engine.Get(tx, dn)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer cb.engine.Rollback(tx)
-
-	return cb.engine.Get(tx, dn)
+	return entry, nil
 }
 
 // Search searches entries from local storage.
@@ -293,11 +296,7 @@ func (cb *ClusterBackend) Search(baseDN string, scope storage.Scope) storage.Ite
 	if err != nil {
 		return &emptyIterator{err: err}
 	}
-	return &txIterator{
-		inner:  cb.engine.SearchByDN(tx, baseDN, scope),
-		engine: cb.engine,
-		tx:     tx,
-	}
+	return storage.NewTxIterator(cb.engine, tx, cb.engine.SearchByDN(tx, baseDN, scope))
 }
 
 // ClusterStatus returns the current cluster status.
@@ -350,21 +349,6 @@ func (i *emptyIterator) Next() bool            { return false }
 func (i *emptyIterator) Entry() *storage.Entry { return nil }
 func (i *emptyIterator) Error() error          { return i.err }
 func (i *emptyIterator) Close()                {}
-
-// txIterator wraps an iterator and rolls back the transaction on Close.
-type txIterator struct {
-	inner  storage.Iterator
-	engine storage.StorageEngine
-	tx     interface{}
-}
-
-func (it *txIterator) Next() bool            { return it.inner.Next() }
-func (it *txIterator) Entry() *storage.Entry { return it.inner.Entry() }
-func (it *txIterator) Error() error          { return it.inner.Error() }
-func (it *txIterator) Close() {
-	it.inner.Close()
-	it.engine.Rollback(it.tx)
-}
 
 // ProposeConfigChange proposes a config change through Raft consensus.
 // Only the leader can accept config changes.
@@ -471,44 +455,22 @@ func (cb *ClusterBackend) checkUIDUnique(entry *storage.Entry) error {
 		return nil // UID uniqueness is enforced for user entries under ou=users
 	}
 
-	cb.logger.Info("checkUIDUnique: checking", "uid", uidValue, "dn", entry.DN)
-
-	// Search for existing entries with the same uid using the storage engine
-	tx, err := cb.engine.Begin()
-	if err != nil {
-		cb.logger.Error("checkUIDUnique: failed to begin tx", "error", err)
-		return err
-	}
-	defer cb.engine.Rollback(tx)
-
 	// Scan full subtree to include all users.
-	iter := cb.engine.SearchByDN(tx, "", storage.ScopeSubtree)
-	defer iter.Close()
-
-	count := 0
-	for iter.Next() {
-		existing := iter.Entry()
-		if existing == nil {
-			continue
+	duplicateDN := ""
+	err := forEachEntry(cb.engine, func(existing *storage.Entry) {
+		if existing.DN != entry.DN && isUsersSubtreeDN(existing.DN) &&
+			extractCanonicalUID(existing.Attributes) == uidValue {
+			duplicateDN = existing.DN
 		}
-		if existing.DN == entry.DN || !isUsersSubtreeDN(existing.DN) {
-			continue
-		}
-		if extractCanonicalUID(existing.Attributes) == uidValue {
-			count++
-			cb.logger.Info("checkUIDUnique: found entry", "existingDN", existing.DN, "entryDN", entry.DN)
-			cb.logger.Info("checkUIDUnique: duplicate found", "existingDN", existing.DN)
-			return ErrUIDNotUnique
-		}
-	}
-
-	if err := iter.Error(); err != nil {
+	})
+	if err != nil {
 		cb.logger.Error("checkUIDUnique: scan failed", "error", err)
 		return err
 	}
-
-	cb.logger.Info("checkUIDUnique: scan complete", "count", count)
-
+	if duplicateDN != "" {
+		cb.logger.Info("checkUIDUnique: duplicate found", "existingDN", duplicateDN, "entryDN", entry.DN)
+		return ErrUIDNotUnique
+	}
 	return nil
 }
 

@@ -1,7 +1,6 @@
 package raft
 
 import (
-	"net"
 	"sync"
 	"testing"
 	"time"
@@ -157,7 +156,9 @@ func TestTCPTransportAddRemovePeer(t *testing.T) {
 	transport.AddPeer(2, "127.0.0.1:14453")
 
 	// Remove peer
-	transport.RemovePeer(2)
+	if err := transport.RemovePeer(2); err != nil {
+		t.Errorf("RemovePeer failed: %v", err)
+	}
 
 	// Should fail again
 	_, err = transport.Send(2, RPCRequestVote, []byte("test"))
@@ -240,10 +241,4 @@ func TestInMemoryTransportLocalAddr(t *testing.T) {
 	if transport.LocalAddr() != "node1:4445" {
 		t.Errorf("LocalAddr mismatch")
 	}
-}
-
-func getFreePort() int {
-	listener, _ := net.Listen("tcp", "127.0.0.1:0")
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
 }

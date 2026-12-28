@@ -167,6 +167,16 @@ func TestCommandSerializationDelete(t *testing.T) {
 	}
 }
 
+// appendAll appends entries to log and fails the test on an error.
+func appendAll(t *testing.T, log *RaftLog, entries ...*LogEntry) {
+	t.Helper()
+	for _, entry := range entries {
+		if err := log.Append(entry); err != nil {
+			t.Fatalf("append entry %d: %v", entry.Index, err)
+		}
+	}
+}
+
 func TestRaftLog(t *testing.T) {
 	log := NewRaftLog()
 
@@ -179,9 +189,11 @@ func TestRaftLog(t *testing.T) {
 	}
 
 	// Append entries
-	log.Append(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand, Command: []byte("cmd1")})
-	log.Append(&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand, Command: []byte("cmd2")})
-	log.Append(&LogEntry{Index: 3, Term: 2, Type: LogEntryCommand, Command: []byte("cmd3")})
+	appendAll(t, log,
+		&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand, Command: []byte("cmd1")},
+		&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand, Command: []byte("cmd2")},
+		&LogEntry{Index: 3, Term: 2, Type: LogEntryCommand, Command: []byte("cmd3")},
+	)
 
 	if log.Len() != 4 {
 		t.Errorf("Log should have 4 entries, got %d", log.Len())
@@ -234,7 +246,7 @@ func TestRaftLog(t *testing.T) {
 
 func TestRaftLogTruncateEmpty(t *testing.T) {
 	log := NewRaftLog()
-	log.Append(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand})
+	appendAll(t, log, &LogEntry{Index: 1, Term: 1, Type: LogEntryCommand})
 
 	// Truncate beyond length - should be no-op
 	log.TruncateFrom(100)
@@ -591,7 +603,7 @@ func TestLogBasicOperations(t *testing.T) {
 	}
 
 	// Append and verify
-	log.Append(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand})
+	appendAll(t, log, &LogEntry{Index: 1, Term: 1, Type: LogEntryCommand})
 	if log.LastIndex() != 1 {
 		t.Errorf("LastIndex should be 1, got %d", log.LastIndex())
 	}

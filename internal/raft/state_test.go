@@ -142,8 +142,10 @@ func TestNodeStateLeaderInit(t *testing.T) {
 	state := NewNodeState()
 
 	// Add some log entries
-	state.AppendEntry(&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand})
-	state.AppendEntry(&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand})
+	appendAll(t, state.Log(),
+		&LogEntry{Index: 1, Term: 1, Type: LogEntryCommand},
+		&LogEntry{Index: 2, Term: 1, Type: LogEntryCommand},
+	)
 
 	peers := []*Peer{
 		{ID: 2, Addr: "node2:4445"},

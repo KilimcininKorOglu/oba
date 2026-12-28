@@ -2,10 +2,25 @@ package raft
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
 	"time"
+)
+
+const (
+	// messageHeaderSize is [type:1][length:4].
+	messageHeaderSize = 5
+
+	// maxMessageSize limits one RPC message, so that a peer cannot make the
+	// node allocate unlimited memory.
+	maxMessageSize = 64 * 1024 * 1024
+
+	// maxBatchEntries and maxBatchSize limit one AppendEntries message.
+	maxBatchEntries = 1000
+	maxBatchSize    = 16 * 1024 * 1024
 )
 
 // Transport defines the interface for Raft RPC communication.
@@ -35,6 +50,7 @@ type TCPTransport struct {
 	conns    map[uint64]net.Conn    // peerID -> connection
 	connMu   map[uint64]*sync.Mutex // peerID -> connection mutex
 	handler  RPCHandler
+	logger   Logger
 	timeout  time.Duration
 	closed   bool
 	mu       sync.RWMutex
@@ -43,17 +59,21 @@ type TCPTransport struct {
 
 // NewTCPTransport creates a new TCP transport.
 func NewTCPTransport(addr string, peers map[uint64]string) *TCPTransport {
-	connMu := make(map[uint64]*sync.Mutex)
-	for peerID := range peers {
-		connMu[peerID] = &sync.Mutex{}
-	}
 	return &TCPTransport{
 		addr:    addr,
 		peers:   peers,
 		conns:   make(map[uint64]net.Conn),
-		connMu:  connMu,
+		connMu:  make(map[uint64]*sync.Mutex),
+		logger:  &defaultLogger{},
 		timeout: 5 * time.Second,
 	}
+}
+
+// SetLogger sets the logger. Call it before Listen.
+func (t *TCPTransport) SetLogger(logger Logger) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.logger = logger
 }
 
 // SetTimeout sets the connection timeout.
@@ -63,90 +83,119 @@ func (t *TCPTransport) SetTimeout(d time.Duration) {
 	t.timeout = d
 }
 
+// getTimeout returns the connection timeout.
+func (t *TCPTransport) getTimeout() time.Duration {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.timeout
+}
+
 // LocalAddr returns the local address.
 func (t *TCPTransport) LocalAddr() string {
 	return t.addr
 }
 
-// Send sends an RPC message to a peer and waits for response.
-// Message format: [type:1][length:4][data:N]
-func (t *TCPTransport) Send(peerID uint64, msgType uint8, data []byte) ([]byte, error) {
-	// Get or create per-peer mutex
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		return nil, ErrTransportClosed
+// writeMessage writes a message as [type:1][length:4][data:N].
+func writeMessage(w io.Writer, msgType uint8, data []byte) error {
+	if len(data) > maxMessageSize {
+		return fmt.Errorf("%w: message of %d bytes, limit %d", ErrFieldTooLarge, len(data), maxMessageSize)
 	}
+	message := make([]byte, 0, messageHeaderSize+len(data))
+	message = append(message, msgType)
+	message = binary.LittleEndian.AppendUint32(message, uint32(len(data)))
+	_, err := w.Write(append(message, data...))
+	return err
+}
+
+// readMessage reads a message that writeMessage wrote.
+func readMessage(r io.Reader) (uint8, []byte, error) {
+	header := make([]byte, messageHeaderSize)
+	if _, err := io.ReadFull(r, header); err != nil {
+		return 0, nil, err
+	}
+	length := binary.LittleEndian.Uint32(header[1:])
+	if length > maxMessageSize {
+		return 0, nil, fmt.Errorf("%w: message of %d bytes, limit %d", ErrFieldTooLarge, length, maxMessageSize)
+	}
+	data := make([]byte, length)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return 0, nil, err
+	}
+	return header[0], data, nil
+}
+
+// Send sends an RPC message to a peer and waits for response.
+func (t *TCPTransport) Send(peerID uint64, msgType uint8, data []byte) ([]byte, error) {
+	// Serialize access to this peer's connection
+	peerMu := t.peerMutex(peerID)
+	peerMu.Lock()
+	defer peerMu.Unlock()
+
+	conn, err := t.connect(peerID)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := exchange(conn, t.getTimeout(), msgType, data)
+	if err != nil {
+		return nil, errors.Join(err, t.removeConn(peerID))
+	}
+	return resp, nil
+}
+
+// exchange sends one message on conn and returns the response.
+func exchange(conn net.Conn, timeout time.Duration, msgType uint8, data []byte) ([]byte, error) {
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	if err := writeMessage(conn, msgType, data); err != nil {
+		return nil, err
+	}
+	_, resp, err := readMessage(conn)
+	return resp, err
+}
+
+// peerMutex returns the mutex that guards the connection to a peer.
+func (t *TCPTransport) peerMutex(peerID uint64) *sync.Mutex {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	peerMu, ok := t.connMu[peerID]
 	if !ok {
 		peerMu = &sync.Mutex{}
 		t.connMu[peerID] = peerMu
 	}
-	t.mu.Unlock()
+	return peerMu
+}
 
-	// Lock per-peer mutex to serialize access to this peer's connection
-	peerMu.Lock()
-	defer peerMu.Unlock()
+// connect returns the open connection to a peer or dials a new one. The caller
+// holds the mutex of the peer. The dial runs without t.mu, because an
+// unreachable peer would otherwise block the heartbeats to all others.
+func (t *TCPTransport) connect(peerID uint64) (net.Conn, error) {
+	t.mu.RLock()
+	conn, addr, closed := t.conns[peerID], t.peers[peerID], t.closed
+	t.mu.RUnlock()
 
-	// Get or create connection
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
+	switch {
+	case closed:
 		return nil, ErrTransportClosed
+	case conn != nil:
+		return conn, nil
+	case addr == "":
+		return nil, ErrConnectFailed
 	}
-	conn, ok := t.conns[peerID]
-	if !ok || conn == nil {
-		addr, exists := t.peers[peerID]
-		if !exists {
-			t.mu.Unlock()
-			return nil, ErrConnectFailed
-		}
 
-		var err error
-		conn, err = net.DialTimeout("tcp", addr, t.timeout)
-		if err != nil {
-			t.mu.Unlock()
-			return nil, err
-		}
-		t.conns[peerID] = conn
-	}
-	t.mu.Unlock()
-
-	// Set deadline for this operation
-	conn.SetDeadline(time.Now().Add(t.timeout))
-
-	// Write message: [type:1][length:4][data:N]
-	header := make([]byte, 5)
-	header[0] = msgType
-	binary.LittleEndian.PutUint32(header[1:5], uint32(len(data)))
-
-	if _, err := conn.Write(header); err != nil {
-		t.removeConn(peerID)
-		return nil, err
-	}
-	if _, err := conn.Write(data); err != nil {
-		t.removeConn(peerID)
+	conn, err := net.DialTimeout("tcp", addr, t.getTimeout())
+	if err != nil {
 		return nil, err
 	}
 
-	// Read response header
-	respHeader := make([]byte, 5)
-	if _, err := io.ReadFull(conn, respHeader); err != nil {
-		t.removeConn(peerID)
-		return nil, err
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, errors.Join(ErrTransportClosed, conn.Close())
 	}
-
-	// Read response data
-	respLen := binary.LittleEndian.Uint32(respHeader[1:5])
-	respData := make([]byte, respLen)
-	if respLen > 0 {
-		if _, err := io.ReadFull(conn, respData); err != nil {
-			t.removeConn(peerID)
-			return nil, err
-		}
-	}
-
-	return respData, nil
+	t.conns[peerID] = conn
+	return conn, nil
 }
 
 // Listen starts accepting connections and handling RPCs.
@@ -168,103 +217,85 @@ func (t *TCPTransport) Listen(handler RPCHandler) error {
 func (t *TCPTransport) acceptLoop() {
 	defer t.wg.Done()
 
-	backoff := 100 * time.Millisecond
-	maxBackoff := 5 * time.Second
+	const minBackoff, maxBackoff = 100 * time.Millisecond, 5 * time.Second
+	backoff := minBackoff
 
 	for {
 		conn, err := t.listener.Accept()
 		if err != nil {
-			t.mu.RLock()
-			closed := t.closed
-			t.mu.RUnlock()
-			if closed {
+			if t.isClosed() {
 				return
 			}
+			t.logger.Warn("raft accept failed", "error", err)
 			time.Sleep(backoff)
-			if backoff < maxBackoff {
-				backoff *= 2
-				if backoff > maxBackoff {
-					backoff = maxBackoff
-				}
-			}
+			backoff = min(backoff*2, maxBackoff)
 			continue
 		}
 
-		backoff = 100 * time.Millisecond
+		backoff = minBackoff
 
 		t.wg.Add(1)
 		go t.handleConn(conn)
 	}
 }
 
+func (t *TCPTransport) isClosed() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.closed
+}
+
+// handleConn answers the messages of one peer until the connection ends.
 func (t *TCPTransport) handleConn(conn net.Conn) {
 	defer t.wg.Done()
-	defer conn.Close()
 
-	for {
-		t.mu.RLock()
-		closed := t.closed
-		t.mu.RUnlock()
-		if closed {
-			return
-		}
-
-		// Set read deadline
-		conn.SetReadDeadline(time.Now().Add(t.timeout * 2))
-
-		// Read message header
-		header := make([]byte, 5)
-		if _, err := io.ReadFull(conn, header); err != nil {
-			return
-		}
-
-		msgType := header[0]
-		dataLen := binary.LittleEndian.Uint32(header[1:5])
-
-		// Sanity check: prevent allocation of unreasonably large buffers
-		if dataLen > 64*1024*1024 { // 64MB max
-			return
-		}
-
-		// Read message data
-		data := make([]byte, dataLen)
-		if dataLen > 0 {
-			if _, err := io.ReadFull(conn, data); err != nil {
-				return
-			}
-		}
-
-		// Handle the message
-		var resp []byte
-		if t.handler != nil {
-			resp = t.handler(msgType, data)
-		}
-
-		// Write response
-		respHeader := make([]byte, 5)
-		respHeader[0] = msgType
-		binary.LittleEndian.PutUint32(respHeader[1:5], uint32(len(resp)))
-
-		conn.SetWriteDeadline(time.Now().Add(t.timeout))
-		if _, err := conn.Write(respHeader); err != nil {
-			return
-		}
-		if len(resp) > 0 {
-			if _, err := conn.Write(resp); err != nil {
-				return
-			}
-		}
+	var err error
+	for err == nil && !t.isClosed() {
+		err = t.answer(conn)
+	}
+	// io.EOF is a peer that closed its connection between two messages.
+	if err := errors.Join(err, conn.Close()); err != nil && !errors.Is(err, io.EOF) {
+		t.logger.Debug("raft connection ended", "peer", conn.RemoteAddr().String(), "error", err)
 	}
 }
 
-func (t *TCPTransport) removeConn(peerID uint64) {
+// answer reads one message, runs the handler and writes the response.
+func (t *TCPTransport) answer(conn net.Conn) error {
+	timeout := t.getTimeout()
+	if err := conn.SetReadDeadline(time.Now().Add(timeout * 2)); err != nil {
+		return err
+	}
+	msgType, data, err := readMessage(conn)
+	if err != nil {
+		return err
+	}
+
+	var resp []byte
+	if t.handler != nil {
+		resp = t.handler(msgType, data)
+	}
+
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	return writeMessage(conn, msgType, resp)
+}
+
+// removeConn closes and forgets the connection to a peer.
+func (t *TCPTransport) removeConn(peerID uint64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.dropConn(peerID)
+}
 
-	if conn, ok := t.conns[peerID]; ok {
-		conn.Close()
-		delete(t.conns, peerID)
+// dropConn is removeConn for a caller that holds t.mu.
+func (t *TCPTransport) dropConn(peerID uint64) error {
+	conn, ok := t.conns[peerID]
+	if !ok {
+		return nil
 	}
+	delete(t.conns, peerID)
+	return conn.Close()
 }
 
 // Close shuts down the transport.
@@ -275,25 +306,20 @@ func (t *TCPTransport) Close() error {
 		return nil
 	}
 	t.closed = true
-	t.mu.Unlock()
 
-	// Close listener
+	var errs []error
 	if t.listener != nil {
-		t.listener.Close()
+		errs = append(errs, t.listener.Close())
 	}
-
-	// Close all peer connections
-	t.mu.Lock()
-	for _, conn := range t.conns {
-		conn.Close()
+	for peerID := range t.conns {
+		errs = append(errs, t.dropConn(peerID))
 	}
-	t.conns = make(map[uint64]net.Conn)
 	t.mu.Unlock()
 
 	// Wait for goroutines
 	t.wg.Wait()
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // AddPeer adds a new peer to the transport.
@@ -307,15 +333,12 @@ func (t *TCPTransport) AddPeer(peerID uint64, addr string) {
 }
 
 // RemovePeer removes a peer from the transport.
-func (t *TCPTransport) RemovePeer(peerID uint64) {
+func (t *TCPTransport) RemovePeer(peerID uint64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	delete(t.peers, peerID)
-	if conn, ok := t.conns[peerID]; ok {
-		conn.Close()
-		delete(t.conns, peerID)
-	}
+	return t.dropConn(peerID)
 }
 
 // InMemoryTransport implements Transport for testing.

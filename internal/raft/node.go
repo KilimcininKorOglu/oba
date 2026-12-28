@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"fmt"
 	"math/rand"
 	"sync"
 	"sync/atomic"
@@ -53,8 +54,7 @@ type Node struct {
 	logger       Logger
 
 	// Channels
-	applyCh   chan *LogEntry // Committed entries to apply
-	proposeCh chan *proposeRequest
+	proposeCh     chan *proposeRequest
 	stopCh        chan struct{}
 	applyNotifyCh chan struct{}
 
@@ -75,7 +75,6 @@ type Node struct {
 type proposeRequest struct {
 	cmd    *Command
 	result chan error
-	index  uint64 // Log index of the proposed command
 }
 
 // NewNode creates a new Raft node.
@@ -105,7 +104,6 @@ func NewNode(cfg *NodeConfig, sm StateMachine, transport Transport) (*Node, erro
 		transport:        transport,
 		stateMachine:     sm,
 		logger:           &defaultLogger{},
-		applyCh:          make(chan *LogEntry, 256),
 		proposeCh:        make(chan *proposeRequest, 256),
 		stopCh:           make(chan struct{}),
 		applyNotifyCh:    make(chan struct{}, 1),
@@ -192,7 +190,12 @@ func (n *Node) Stop() {
 	}
 
 	close(n.stopCh)
-	n.transport.Close()
+	if n.transport == nil {
+		return
+	}
+	if err := n.transport.Close(); err != nil {
+		n.logger.Warn("raft transport not closed cleanly", "error", err)
+	}
 }
 
 // Propose proposes a new command to be replicated.
@@ -251,6 +254,9 @@ func (n *Node) runFollower() {
 		case <-n.electionTimer.C:
 			n.startElection()
 			return
+		case req := <-n.proposeCh:
+			// The node lost the leadership after Propose checked it.
+			req.result <- ErrNotLeader
 		}
 	}
 }
@@ -280,6 +286,8 @@ func (n *Node) runCandidate() {
 		case <-n.electionTimer.C:
 			n.startElection()
 			return
+		case req := <-n.proposeCh:
+			req.result <- ErrNotLeader
 		case granted := <-voteCh:
 			if n.State() != StateCandidate {
 				return // State changed
@@ -375,9 +383,7 @@ func (n *Node) runLeader() {
 				req.result <- ErrNotLeader
 				continue
 			}
-			// Append command and track for commit notification
-			index := n.appendCommandAndTrack(req)
-			req.index = index
+			n.appendProposal(req)
 		}
 	}
 	// No longer leader - cancel pending proposals
@@ -401,7 +407,13 @@ func (n *Node) becomeLeader() {
 		Term:  n.state.CurrentTerm(),
 		Type:  LogEntryNoop,
 	}
-	n.state.AppendEntry(entry)
+	if err := n.state.AppendEntry(entry); err != nil {
+		// A leader that cannot write its log cannot commit anything.
+		n.logger.Error("leadership given up", "term", entry.Term, "error", err)
+		n.state.SetLeaderID(0)
+		n.stepDown(entry.Term)
+		n.resetElectionTimer()
+	}
 }
 
 func (n *Node) resetElectionTimer() {
@@ -530,55 +542,73 @@ func (n *Node) handleAppendEntries(data []byte) []byte {
 	n.resetElectionTimer()
 	n.state.SetLeaderID(args.LeaderID)
 
-	// Check log consistency
-	log := n.state.Log()
-	if args.PrevLogIndex > 0 {
-		if args.PrevLogIndex > log.LastIndex() {
-			reply.ConflictIndex = log.LastIndex() + 1
-			return reply.Serialize()
-		}
-		if log.TermAt(args.PrevLogIndex) != args.PrevLogTerm {
-			reply.ConflictTerm = log.TermAt(args.PrevLogIndex)
-			// Find first index of conflict term
-			for i := args.PrevLogIndex; i > 0; i-- {
-				if log.TermAt(i) != reply.ConflictTerm {
-					reply.ConflictIndex = i + 1
-					break
-				}
-				if i == 1 {
-					reply.ConflictIndex = 1
-				}
-			}
-			return reply.Serialize()
-		}
+	if !n.checkPrevEntry(args, reply) {
+		return reply.Serialize()
+	}
+	if err := n.appendEntries(args); err != nil {
+		// Without Success the leader sends the entries again.
+		n.logger.Error("entries not accepted", "leader", args.LeaderID, "error", err)
+		return reply.Serialize()
 	}
 
-	// Append new entries
-	for i, entry := range args.Entries {
-		idx := args.PrevLogIndex + uint64(i) + 1
-		if idx <= log.LastIndex() {
-			if log.TermAt(idx) != entry.Term {
-				// Conflict - truncate log
-				log.TruncateFrom(idx)
-				n.state.AppendEntry(entry)
-			}
-		} else {
-			n.state.AppendEntry(entry)
-		}
-	}
-
-	// Update commit index
-	if args.LeaderCommit > n.state.CommitIndex() {
-		newCommit := args.LeaderCommit
-		if log.LastIndex() < newCommit {
-			newCommit = log.LastIndex()
-		}
+	// Only the entries up to the last one of this message are known to match
+	// the leader's log. Entries after it can be left from an older term.
+	lastMatched := args.PrevLogIndex + uint64(len(args.Entries))
+	if newCommit := min(args.LeaderCommit, lastMatched); newCommit > n.state.CommitIndex() {
 		n.state.SetCommitIndex(newCommit)
 		n.notifyApply()
 	}
 
 	reply.Success = true
 	return reply.Serialize()
+}
+
+// checkPrevEntry reports whether the log holds the entry before the new ones.
+// If not, it sets the conflict fields of reply.
+func (n *Node) checkPrevEntry(args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+	log := n.state.Log()
+	if args.PrevLogIndex == 0 {
+		return true
+	}
+	if args.PrevLogIndex > log.LastIndex() {
+		reply.ConflictIndex = log.LastIndex() + 1
+		return false
+	}
+	term := log.TermAt(args.PrevLogIndex)
+	if term == args.PrevLogTerm {
+		return true
+	}
+
+	// Report the first index of the conflicting term
+	first := args.PrevLogIndex
+	for first > 1 && log.TermAt(first-1) == term {
+		first--
+	}
+	reply.ConflictTerm = term
+	reply.ConflictIndex = first
+	return false
+}
+
+// appendEntries adds the entries of the leader to the log. It stops at the
+// first entry that could not be written.
+func (n *Node) appendEntries(args *AppendEntriesArgs) error {
+	log := n.state.Log()
+	for i, entry := range args.Entries {
+		index := args.PrevLogIndex + uint64(i) + 1
+		if entry.Index != index {
+			return fmt.Errorf("%w: got entry %d, want %d", ErrLogCorrupted, entry.Index, index)
+		}
+		if index <= log.LastIndex() {
+			if log.TermAt(index) == entry.Term {
+				continue
+			}
+			log.TruncateFrom(index)
+		}
+		if err := n.state.AppendEntry(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (n *Node) handleInstallSnapshot(data []byte) []byte {
@@ -645,15 +675,6 @@ func (n *Node) sendAppendEntries(peerID uint64, args *AppendEntriesArgs) (*Appen
 	return DeserializeAppendEntriesReply(resp)
 }
 
-func (n *Node) sendInstallSnapshot(peerID uint64, args *InstallSnapshotArgs) (*InstallSnapshotReply, error) {
-	data := args.Serialize()
-	resp, err := n.transport.Send(peerID, RPCInstallSnapshot, data)
-	if err != nil {
-		return nil, err
-	}
-	return DeserializeInstallSnapshotReply(resp)
-}
-
 // broadcastAppendEntries sends AppendEntries to all peers.
 func (n *Node) broadcastAppendEntries() {
 	for peerID := range n.peers {
@@ -671,7 +692,7 @@ func (n *Node) replicateTo(peerID uint64) {
 	prevLogTerm := n.state.Log().TermAt(prevLogIndex)
 
 	// Get entries to send
-	entries := n.state.Log().GetFrom(nextIndex)
+	entries := n.state.Log().batchFrom(nextIndex)
 
 	args := &AppendEntriesArgs{
 		Term:         n.Term(),
@@ -748,62 +769,15 @@ func (n *Node) updateCommitIndex() {
 	}
 }
 
-// sendSnapshotTo sends a snapshot to a follower that is too far behind.
-func (n *Node) sendSnapshotTo(peerID uint64) {
-	if n.stateMachine == nil {
-		n.logger.Error("cannot send snapshot: state machine is nil")
-		return
-	}
-
-	// Create snapshot
-	snapshotData, err := n.stateMachine.Snapshot()
+// appendProposal appends the command of req to the log and replicates it. The
+// result of req follows when the entry is applied, or at once when the command
+// cannot be written to the log.
+func (n *Node) appendProposal(req *proposeRequest) {
+	data, err := req.cmd.Serialize()
 	if err != nil {
-		n.logger.Error("failed to create snapshot", "errorMsg", err.Error())
+		req.result <- err
 		return
 	}
-
-	if len(snapshotData) == 0 {
-		n.logger.Error("snapshot data is empty")
-		return
-	}
-
-	// Use commitIndex as LastIncludedIndex since snapshot represents committed state
-	commitIndex := n.state.CommitIndex()
-	log := n.state.Log()
-	args := &InstallSnapshotArgs{
-		Term:              n.Term(),
-		LeaderID:          n.id,
-		LastIncludedIndex: commitIndex,
-		LastIncludedTerm:  log.TermAt(commitIndex),
-		Data:              snapshotData,
-	}
-
-	n.logger.Info("sending snapshot to follower", "peer", peerID, "size", len(snapshotData))
-
-	reply, err := n.sendInstallSnapshot(peerID, args)
-	if err != nil {
-		n.logger.Error("failed to send snapshot", "peer", peerID, "error", err)
-		return
-	}
-
-	if reply.Term > n.Term() {
-		n.stepDown(reply.Term)
-		return
-	}
-
-	// Update nextIndex and matchIndex after successful snapshot
-	n.state.SetNextIndex(peerID, args.LastIncludedIndex+1)
-	n.state.SetMatchIndex(peerID, args.LastIncludedIndex)
-	n.logger.Info("snapshot sent successfully", "peer", peerID)
-}
-
-// appendCommand appends a new command to the log.
-func (n *Node) appendCommand(cmd *Command) {
-	if n.State() != StateLeader {
-		return
-	}
-
-	data, _ := cmd.Serialize()
 	entry := &LogEntry{
 		Index:   n.state.Log().LastIndex() + 1,
 		Term:    n.Term(),
@@ -811,43 +785,23 @@ func (n *Node) appendCommand(cmd *Command) {
 		Command: data,
 	}
 
-	n.state.AppendEntry(entry)
-
-	// Update commit index (for single node, commits immediately)
-	n.updateCommitIndex()
-
-	// Replicate to peers
-	n.broadcastAppendEntries()
-}
-
-// appendCommandAndTrack appends a command and tracks it for apply notification.
-func (n *Node) appendCommandAndTrack(req *proposeRequest) uint64 {
-	if n.State() != StateLeader {
-		return 0
-	}
-
-	data, _ := req.cmd.Serialize()
-	entry := &LogEntry{
-		Index:   n.state.Log().LastIndex() + 1,
-		Term:    n.Term(),
-		Type:    LogEntryCommand,
-		Command: data,
-	}
-
-	n.state.AppendEntry(entry)
-
-	// Track this proposal for apply notification.
+	// Track the proposal first: a heartbeat can replicate the entry, and the
+	// apply loop can apply it, as soon as it is in the log.
 	n.pendingMu.Lock()
 	n.pendingProposals[entry.Index] = req
 	n.pendingMu.Unlock()
 
+	if err := n.state.AppendEntry(entry); err != nil {
+		n.logger.Error("proposal rejected", "index", entry.Index, "error", err)
+		n.notifyProposalApplied(entry.Index, err)
+		return
+	}
+
 	// Update commit index (for single node, commits immediately)
 	n.updateCommitIndex()
 
 	// Replicate to peers
 	n.broadcastAppendEntries()
-
-	return entry.Index
 }
 
 // notifyProposalApplied resolves a pending proposal with apply result.
@@ -874,7 +828,7 @@ func (n *Node) cancelPendingProposals(err error) {
 	}
 }
 
-// applyLoop applies committed entries to the state machine.
+// notifyApply wakes the apply loop.
 func (n *Node) notifyApply() {
 	select {
 	case n.applyNotifyCh <- struct{}{}:
@@ -882,78 +836,15 @@ func (n *Node) notifyApply() {
 	}
 }
 
+// applyLoop applies committed entries to the state machine. A fatal apply error
+// stops the node.
 func (n *Node) applyLoop() {
 	n.logger.Info("applyLoop started")
 	for {
-		select {
-		case <-n.stopCh:
+		if !n.applyCommitted() {
+			go n.Stop()
 			return
-		default:
 		}
-
-		commitIndex := n.state.CommitIndex()
-		lastApplied := n.state.LastApplied()
-
-		pending := lastApplied < commitIndex
-		if pending {
-			n.logger.Info("applyLoop: replaying", "commitIndex", commitIndex, "lastApplied", lastApplied)
-		}
-
-		for lastApplied < commitIndex {
-			lastApplied++
-			entry, err := n.state.Log().Get(lastApplied)
-			if err != nil {
-				n.logger.Error("applyLoop: failed to get entry", "index", lastApplied, "error", err.Error())
-				break
-			}
-
-			var applyErr error
-			result := ApplyResultApplied
-			if entry.Type == LogEntryCommand && n.stateMachine != nil {
-				cmd, err := DeserializeCommand(entry.Command)
-				if err != nil {
-					applyErr = err
-					result = ApplyResultFatal
-				} else {
-					applyErr = n.stateMachine.Apply(cmd)
-					result = ApplyResultFromError(applyErr)
-				}
-			}
-
-			switch result {
-			case ApplyResultApplied:
-				n.state.SetLastApplied(lastApplied)
-				n.notifyProposalApplied(lastApplied, nil)
-				continue
-			case ApplyResultIdempotent:
-				n.logger.Info("applyLoop: idempotent apply", "index", lastApplied)
-				n.state.SetLastApplied(lastApplied)
-				n.notifyProposalApplied(lastApplied, nil)
-				continue
-			case ApplyResultRejectConflict:
-				if applyErr != nil {
-					n.logger.Warn("applyLoop: rejected command", "index", lastApplied, "error", applyErr.Error())
-				}
-				n.state.SetLastApplied(lastApplied)
-				n.notifyProposalApplied(lastApplied, proposalErrorForApplyResult(result, applyErr))
-				continue
-			case ApplyResultFatal:
-				if applyErr != nil {
-					n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", lastApplied, "error", applyErr.Error())
-				} else {
-					n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", lastApplied)
-				}
-				n.notifyProposalApplied(lastApplied, applyErr)
-				n.persistLastApplied()
-				go n.Stop()
-				return
-			}
-		}
-
-		if pending {
-			n.persistLastApplied()
-		}
-
 		select {
 		case <-n.applyNotifyCh:
 		case <-n.stopCh:
@@ -962,11 +853,59 @@ func (n *Node) applyLoop() {
 	}
 }
 
-func proposalErrorForApplyResult(result ApplyResult, err error) error {
-	if result == ApplyResultRejectConflict {
+// applyCommitted applies the entries that are committed but not applied. It
+// returns false after a fatal error.
+func (n *Node) applyCommitted() bool {
+	commitIndex := n.state.CommitIndex()
+	lastApplied := n.state.LastApplied()
+	if lastApplied >= commitIndex {
+		return true
+	}
+	n.logger.Info("applyLoop: replaying", "commitIndex", commitIndex, "lastApplied", lastApplied)
+	defer n.persistLastApplied()
+
+	for index := lastApplied + 1; index <= commitIndex; index++ {
+		entry, err := n.state.Log().Get(index)
+		if err != nil {
+			n.logger.Error("applyLoop: failed to get entry", "index", index, "error", err)
+			return true
+		}
+		if !n.applyEntry(index, entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// applyEntry applies one entry and resolves its proposal. It returns false
+// after a fatal error.
+func (n *Node) applyEntry(index uint64, entry *LogEntry) bool {
+	err := n.applyCommand(entry)
+	switch ApplyResultFromError(err) {
+	case ApplyResultFatal:
+		n.logger.Error("applyLoop: fatal apply failure, stopping node", "index", index, "error", err)
+		n.notifyProposalApplied(index, err)
+		return false
+	case ApplyResultRejectConflict:
+		n.logger.Warn("applyLoop: rejected command", "index", index, "error", err)
+	case ApplyResultIdempotent:
+		n.logger.Info("applyLoop: idempotent apply", "index", index)
+		err = nil
+	}
+	n.state.SetLastApplied(index)
+	n.notifyProposalApplied(index, err)
+	return true
+}
+
+func (n *Node) applyCommand(entry *LogEntry) error {
+	if entry.Type != LogEntryCommand || n.stateMachine == nil {
+		return nil
+	}
+	cmd, err := DeserializeCommand(entry.Command)
+	if err != nil {
 		return err
 	}
-	return nil
+	return n.stateMachine.Apply(cmd)
 }
 
 // GetPeers returns the list of peers.

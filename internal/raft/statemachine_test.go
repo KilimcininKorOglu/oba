@@ -57,6 +57,16 @@ func TestClassifyDeleteApplyError(t *testing.T) {
 	}
 }
 
+// encodeEntry serializes an entry that fits the format.
+func encodeEntry(t *testing.T, entry *storage.Entry) []byte {
+	t.Helper()
+	data, err := serializeEntry(entry)
+	if err != nil {
+		t.Fatalf("serializeEntry failed: %v", err)
+	}
+	return data
+}
+
 func TestSerializeDeserializeEntry(t *testing.T) {
 	entry := storage.NewEntry("cn=test,dc=example,dc=com")
 	entry.SetStringAttribute("cn", "test")
@@ -64,7 +74,7 @@ func TestSerializeDeserializeEntry(t *testing.T) {
 	entry.SetAttribute("mail", [][]byte{[]byte("test@example.com")})
 
 	// Serialize
-	data := serializeEntry(entry)
+	data := encodeEntry(t, entry)
 
 	// Deserialize
 	restored, err := deserializeEntry(data)
@@ -104,7 +114,7 @@ func TestSerializeDeserializeEntry(t *testing.T) {
 func TestSerializeDeserializeEmptyEntry(t *testing.T) {
 	entry := storage.NewEntry("dc=example,dc=com")
 
-	data := serializeEntry(entry)
+	data := encodeEntry(t, entry)
 	restored, err := deserializeEntry(data)
 	if err != nil {
 		t.Fatalf("deserializeEntry failed: %v", err)
@@ -141,7 +151,10 @@ func TestCreatePutCommand(t *testing.T) {
 	entry := storage.NewEntry("cn=user,dc=example,dc=com")
 	entry.SetStringAttribute("cn", "user")
 
-	cmd := CreatePutCommand(entry)
+	cmd, err := CreatePutCommand(entry)
+	if err != nil {
+		t.Fatalf("CreatePutCommand failed: %v", err)
+	}
 
 	if cmd.Type != CmdPut {
 		t.Errorf("Type should be CmdPut")
@@ -178,7 +191,10 @@ func TestCreateModifyDNCommand(t *testing.T) {
 	newEntry := storage.NewEntry("cn=newname,dc=example,dc=com")
 	newEntry.SetStringAttribute("cn", "newname")
 
-	cmd := CreateModifyDNCommand("cn=oldname,dc=example,dc=com", newEntry)
+	cmd, err := CreateModifyDNCommand("cn=oldname,dc=example,dc=com", newEntry)
+	if err != nil {
+		t.Fatalf("CreateModifyDNCommand failed: %v", err)
+	}
 
 	if cmd.Type != CmdModifyDN {
 		t.Errorf("Type should be CmdModifyDN")
@@ -331,7 +347,10 @@ func TestObaDBStateMachineApply(t *testing.T) {
 	entry := storage.NewEntry("cn=test,dc=example,dc=com")
 	entry.SetStringAttribute("cn", "test")
 
-	cmd := CreatePutCommand(entry)
+	cmd, err := CreatePutCommand(entry)
+	if err != nil {
+		t.Fatalf("CreatePutCommand failed: %v", err)
+	}
 	if err := sm.Apply(cmd); err != nil {
 		t.Fatalf("Apply Put failed: %v", err)
 	}
@@ -425,7 +444,10 @@ func TestObaDBStateMachineRestore(t *testing.T) {
 	engine1.entries[entry2.DN] = entry2
 
 	// Create snapshot
-	data, _ := sm1.Snapshot()
+	data, err := sm1.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot failed: %v", err)
+	}
 
 	// Restore to new engine
 	engine2 := NewMockStorageEngine()
@@ -455,37 +477,32 @@ func TestObaDBStateMachineRestoreEmpty(t *testing.T) {
 	}
 }
 
-// TestRestoreOldFormatSnapshot verifies that old-format snapshots (where the first byte
-// happens to be > currentSnapshotVersion) fall back to version-1 parsing without panic.
+// TestRestoreOldFormatSnapshot verifies that a version-1 snapshot, which has no
+// version byte and starts with the length of the main database, is restored.
 func TestRestoreOldFormatSnapshot(t *testing.T) {
 	entry := storage.NewEntry("dc=example,dc=com")
 	entry.SetStringAttribute("dc", "example")
+	entryData := encodeEntry(t, entry)
 
-	entryData := serializeEntry(entry)
+	// Engine-level data: [count:4][entryLen:4][entryData]
+	engineData := binary.LittleEndian.AppendUint32(nil, 1)
+	engineData = binary.LittleEndian.AppendUint32(engineData, uint32(len(entryData)))
+	engineData = append(engineData, entryData...)
 
-	// Build engine-level data: [count:4][entryLen:4][entryData]
-	var engineBuf bytes.Buffer
-	binary.Write(&engineBuf, binary.LittleEndian, uint32(1))
-	binary.Write(&engineBuf, binary.LittleEndian, uint32(len(entryData)))
-	engineBuf.Write(entryData)
-	engineData := engineBuf.Bytes()
-
-	// Build a fake snapshot that starts with a byte > currentSnapshotVersion (simulating old format).
-	// First byte 0x2C (44) will be read as version=44 > 2, triggering fallback to version 1.
-	// In version 1 path, reader is reset to start, so first uint32 is read as mainLen.
-	var snapshot bytes.Buffer
-	binary.Write(&snapshot, binary.LittleEndian, uint32(len(engineData))) // mainLen (first byte = part of uint32)
-	snapshot.Write(engineData)
+	snapshot := binary.LittleEndian.AppendUint32(nil, uint32(len(engineData)))
+	snapshot = append(snapshot, engineData...)
 
 	eng := NewMockStorageEngine()
-	sm := NewObaDBStateMachine(eng)
-
-	// Must not panic or enter version-2 path with garbage data
-	_ = sm.Restore(snapshot.Bytes())
+	if err := NewObaDBStateMachine(eng).Restore(snapshot); err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+	if !eng.HasEntry(entry.DN) {
+		t.Error("Entry should be restored")
+	}
 }
 
-// TestRestoreInvalidVersionFallback verifies that a snapshot with version byte > currentSnapshotVersion
-// falls back to version 1 parsing.
+// TestRestoreInvalidVersionFallback verifies that a snapshot with an unknown version byte is
+// refused and leaves the database as it was.
 func TestRestoreInvalidVersionFallback(t *testing.T) {
 	// Create a valid version-2 snapshot from a real state machine
 	eng1 := NewMockStorageEngine()
@@ -505,12 +522,16 @@ func TestRestoreInvalidVersionFallback(t *testing.T) {
 		data[0] = 255 // Invalid version
 	}
 
-	// Restore should fall back to version 1 parsing
 	eng2 := NewMockStorageEngine()
+	eng2.entries["dc=kept"] = storage.NewEntry("dc=kept")
 	sm2 := NewObaDBStateMachine(eng2)
 
-	// This should not panic. It may fail (wrong format) but should not corrupt.
-	_ = sm2.Restore(data)
+	if err := sm2.Restore(data); err == nil {
+		t.Error("Restore should refuse the snapshot")
+	}
+	if len(eng2.entries) != 1 || !eng2.HasEntry("dc=kept") {
+		t.Errorf("entries = %v, want only dc=kept", eng2.entries)
+	}
 }
 
 // TestSnapshotVersionConstant verifies the snapshot version constant matches expected value.

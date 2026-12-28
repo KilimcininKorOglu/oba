@@ -1,10 +1,6 @@
 package raft
 
-import (
-	"bytes"
-	"encoding/binary"
-	"io"
-)
+import "encoding/binary"
 
 // RPC message types.
 const (
@@ -86,26 +82,23 @@ type AppendEntriesArgs struct {
 
 // Serialize encodes AppendEntriesArgs to bytes.
 func (a *AppendEntriesArgs) Serialize() []byte {
-	var buf bytes.Buffer
-
 	// Fixed fields
-	header := make([]byte, 48)
-	binary.LittleEndian.PutUint64(header[0:8], a.Term)
-	binary.LittleEndian.PutUint64(header[8:16], a.LeaderID)
-	binary.LittleEndian.PutUint64(header[16:24], a.PrevLogIndex)
-	binary.LittleEndian.PutUint64(header[24:32], a.PrevLogTerm)
-	binary.LittleEndian.PutUint64(header[32:40], uint64(len(a.Entries)))
-	binary.LittleEndian.PutUint64(header[40:48], a.LeaderCommit)
-	buf.Write(header)
+	buf := make([]byte, 48)
+	binary.LittleEndian.PutUint64(buf[0:8], a.Term)
+	binary.LittleEndian.PutUint64(buf[8:16], a.LeaderID)
+	binary.LittleEndian.PutUint64(buf[16:24], a.PrevLogIndex)
+	binary.LittleEndian.PutUint64(buf[24:32], a.PrevLogTerm)
+	binary.LittleEndian.PutUint64(buf[32:40], uint64(len(a.Entries)))
+	binary.LittleEndian.PutUint64(buf[40:48], a.LeaderCommit)
 
 	// Entries
 	for _, entry := range a.Entries {
-		entryData := entry.Serialize()
-		binary.Write(&buf, binary.LittleEndian, uint32(len(entryData)))
-		buf.Write(entryData)
+		data := entry.Serialize()
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(data))) // #nosec G115 -- RaftLog.Append refuses entries above maxLogEntrySize
+		buf = append(buf, data...)
 	}
 
-	return buf.Bytes()
+	return buf
 }
 
 // DeserializeAppendEntriesArgs decodes AppendEntriesArgs from bytes.
@@ -131,19 +124,9 @@ func DeserializeAppendEntriesArgs(data []byte) (*AppendEntriesArgs, error) {
 
 	args.Entries = make([]*LogEntry, 0, numEntries)
 
-	reader := bytes.NewReader(data[48:])
-	for i := uint64(0); i < numEntries; i++ {
-		var entryLen uint32
-		if err := binary.Read(reader, binary.LittleEndian, &entryLen); err != nil {
-			return nil, ErrLogCorrupted
-		}
-
-		entryData := make([]byte, entryLen)
-		if _, err := io.ReadFull(reader, entryData); err != nil {
-			return nil, ErrLogCorrupted
-		}
-
-		entry, err := DeserializeLogEntry(entryData)
+	d := decoder{data: data[48:]}
+	for range numEntries {
+		entry, err := DeserializeLogEntry(d.take(int(d.uint32())))
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +187,7 @@ func (s *InstallSnapshotArgs) Serialize() []byte {
 	binary.LittleEndian.PutUint64(buf[8:16], s.LeaderID)
 	binary.LittleEndian.PutUint64(buf[16:24], s.LastIncludedIndex)
 	binary.LittleEndian.PutUint64(buf[24:32], s.LastIncludedTerm)
-	binary.LittleEndian.PutUint32(buf[32:36], uint32(len(s.Data)))
+	binary.LittleEndian.PutUint32(buf[32:36], uint32(len(s.Data))) // #nosec G115 -- the transport refuses messages above maxMessageSize
 	copy(buf[36:], s.Data)
 
 	return buf

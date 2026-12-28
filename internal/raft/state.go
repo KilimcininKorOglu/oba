@@ -479,11 +479,9 @@ func (s *NodeState) BecomeLeader(nodeID uint64) {
 	s.leaderID = nodeID
 }
 
-// AppendEntry appends an entry to the log.
-// AppendEntry appends an entry to the log.
-func (s *NodeState) AppendEntry(entry *LogEntry) {
-	// Append to log first (RaftLog has its own lock)
-	s.log.Append(entry)
+// AppendEntry appends an entry to the log. RaftLog has its own lock.
+func (s *NodeState) AppendEntry(entry *LogEntry) error {
+	return s.log.Append(entry)
 }
 
 // GetMatchIndexes returns a copy of all match indexes.

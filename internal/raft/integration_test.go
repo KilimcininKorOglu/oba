@@ -261,7 +261,10 @@ func TestStateMachineIntegration(t *testing.T) {
 	}
 	entry.Attributes["cn"] = [][]byte{[]byte("test")}
 
-	cmd := CreatePutCommand(entry)
+	cmd, err := CreatePutCommand(entry)
+	if err != nil {
+		t.Fatalf("CreatePutCommand failed: %v", err)
+	}
 	if err := sm.Apply(cmd); err != nil {
 		t.Fatalf("Apply failed: %v", err)
 	}
@@ -340,7 +343,7 @@ func TestLogOperations(t *testing.T) {
 
 	// Append entries
 	for i := uint64(1); i <= 10; i++ {
-		log.Append(&LogEntry{
+		appendAll(t, log, &LogEntry{
 			Index:   i,
 			Term:    (i-1)/3 + 1, // Terms: 1,1,1,2,2,2,3,3,3,4
 			Type:    LogEntryCommand,

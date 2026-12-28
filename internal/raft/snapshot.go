@@ -1,11 +1,11 @@
 package raft
 
 import (
-	"encoding/binary"
 	"errors"
-	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
@@ -57,57 +57,19 @@ func (s *SnapshotStore) Save(snap *Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// The metadata file holds only the header: [index:8][term:8][dataLen:8].
+	// It is written last, because it makes the snapshot the latest one.
+	var e encoder
+	e.uint64(snap.LastIncludedIndex)
+	e.uint64(snap.LastIncludedTerm)
+	e.uint64(uint64(len(snap.Data)))
+	header := e.buf
+
 	filename := s.snapshotFilename(snap.LastIncludedIndex, snap.LastIncludedTerm)
-
-	// Write snapshot data
-	f, err := fsutil.Create(filename)
-	if err != nil {
+	if err := fsutil.WriteFile(filename, slices.Concat(header, snap.Data)); err != nil {
 		return err
 	}
-	defer f.Close()
-
-	// Write header: [index:8][term:8][dataLen:8]
-	header := make([]byte, 24)
-	binary.LittleEndian.PutUint64(header[0:8], snap.LastIncludedIndex)
-	binary.LittleEndian.PutUint64(header[8:16], snap.LastIncludedTerm)
-	binary.LittleEndian.PutUint64(header[16:24], uint64(len(snap.Data)))
-
-	if _, err := f.Write(header); err != nil {
-		return err
-	}
-	if _, err := f.Write(snap.Data); err != nil {
-		return err
-	}
-
-	// Sync to disk
-	if err := f.Sync(); err != nil {
-		return err
-	}
-
-	// Update metadata file
-	return s.saveMeta(&SnapshotMeta{
-		LastIncludedIndex: snap.LastIncludedIndex,
-		LastIncludedTerm:  snap.LastIncludedTerm,
-		Size:              int64(len(snap.Data)),
-	})
-}
-
-func (s *SnapshotStore) saveMeta(meta *SnapshotMeta) error {
-	f, err := fsutil.Create(s.metaFilename())
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	data := make([]byte, 24)
-	binary.LittleEndian.PutUint64(data[0:8], meta.LastIncludedIndex)
-	binary.LittleEndian.PutUint64(data[8:16], meta.LastIncludedTerm)
-	binary.LittleEndian.PutUint64(data[16:24], uint64(meta.Size))
-
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	return f.Sync()
+	return fsutil.WriteFile(s.metaFilename(), header)
 }
 
 // Load loads the latest snapshot from disk.
@@ -128,51 +90,49 @@ func (s *SnapshotStore) Load() (*Snapshot, error) {
 }
 
 func (s *SnapshotStore) loadMeta() (*SnapshotMeta, error) {
-	f, err := os.Open(s.metaFilename())
+	data, err := os.ReadFile(s.metaFilename())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer f.Close()
-
-	data := make([]byte, 24)
-	if _, err := io.ReadFull(f, data); err != nil {
 		return nil, err
 	}
 
-	return &SnapshotMeta{
-		LastIncludedIndex: binary.LittleEndian.Uint64(data[0:8]),
-		LastIncludedTerm:  binary.LittleEndian.Uint64(data[8:16]),
-		Size:              int64(binary.LittleEndian.Uint64(data[16:24])),
-	}, nil
+	d := decoder{data: data}
+	meta := &SnapshotMeta{
+		LastIncludedIndex: d.uint64(),
+		LastIncludedTerm:  d.uint64(),
+	}
+	size := d.uint64()
+	if err := d.err(); err != nil {
+		return nil, err
+	}
+	if size > math.MaxInt64 {
+		return nil, ErrLogCorrupted
+	}
+	meta.Size = int64(size)
+	return meta, nil
 }
 
 func (s *SnapshotStore) loadFromFile(filename string) (*Snapshot, error) {
-	f, err := os.Open(filename) // #nosec G304 -- name is built from numbers in the raft data directory
+	data, err := os.ReadFile(filename) // #nosec G304 -- name is built from numbers in the raft data directory
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 
-	// Read header
-	header := make([]byte, 24)
-	if _, err := io.ReadFull(f, header); err != nil {
-		return nil, err
-	}
-
+	d := decoder{data: data}
 	snap := &Snapshot{
-		LastIncludedIndex: binary.LittleEndian.Uint64(header[0:8]),
-		LastIncludedTerm:  binary.LittleEndian.Uint64(header[8:16]),
+		LastIncludedIndex: d.uint64(),
+		LastIncludedTerm:  d.uint64(),
 	}
-
-	dataLen := binary.LittleEndian.Uint64(header[16:24])
-	snap.Data = make([]byte, dataLen)
-	if _, err := io.ReadFull(f, snap.Data); err != nil {
+	size := d.uint64()
+	if err := d.err(); err != nil {
 		return nil, err
 	}
-
+	if size != uint64(len(d.data)) {
+		return nil, ErrLogCorrupted
+	}
+	snap.Data = d.data
 	return snap, nil
 }
 

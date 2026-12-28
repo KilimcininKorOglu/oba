@@ -16,6 +16,9 @@ var (
 	// ErrLogCorrupted is returned when log data is corrupted.
 	ErrLogCorrupted = errors.New("raft: log corrupted")
 
+	// ErrFieldTooLarge is returned when a value does not fit the replication format.
+	ErrFieldTooLarge = errors.New("raft: value too large to replicate")
+
 	// ErrLogIndexOutOfRange is returned when accessing an invalid log index.
 	ErrLogIndexOutOfRange = errors.New("raft: log index out of range")
 
