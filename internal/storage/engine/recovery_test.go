@@ -441,48 +441,6 @@ func TestWrongKeyKeepsDatabase(t *testing.T) {
 	checkContent(t, openTestDB(t, dir, opts), want)
 }
 
-// legacyDatabase returns a copy of testdata/legacy and its photos by DN. A
-// version without WAL images wrote that database. The photo of user0 does not
-// fit one page, so that entry is only in the cache files.
-func legacyDatabase(t *testing.T) (string, map[string][]byte) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "legacy"))); err != nil {
-		t.Fatalf("copy the legacy database: %v", err)
-	}
-	photos := manyEntries(10)
-	for dn := range photos {
-		photos[dn] = make([]byte, 10)
-	}
-	photos[legacyLargeDN] = make([]byte, 20_000)
-	return dir, photos
-}
-
-const legacyLargeDN = "uid=user0,ou=people,dc=example,dc=com"
-
-func TestLegacyDatabaseIsUpgraded(t *testing.T) {
-	dir, want := legacyDatabase(t)
-
-	db := openTestDB(t, dir, storage.DefaultEngineOptions())
-	checkContent(t, db, want)
-	for _, name := range []string{RadixCacheFileName, EntryCacheFileName} {
-		if _, err := os.Stat(filepath.Join(dir, CacheDir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("stat %s = %v, want no file", name, err)
-		}
-	}
-	checkContent(t, openTestDB(t, crashCopy(t, dir), storage.DefaultEngineOptions()), want)
-}
-
-// Without its caches, an old database has the entries that fit one page.
-func TestLegacyDatabaseWithoutCacheIsUpgraded(t *testing.T) {
-	dir, want := legacyDatabase(t)
-	if err := os.RemoveAll(filepath.Join(dir, CacheDir)); err != nil {
-		t.Fatalf("remove cache: %v", err)
-	}
-	delete(want, legacyLargeDN)
-	checkContent(t, openTestDB(t, dir, storage.DefaultEngineOptions()), want)
-}
-
 // A damaged index file after a crash is rebuilt, because it holds no data of
 // its own.
 func TestDamagedIndexIsRebuiltAfterCrash(t *testing.T) {

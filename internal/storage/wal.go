@@ -57,6 +57,12 @@ type WAL struct {
 	size   int64
 	buffer []byte
 
+	// unsynced is true when a record was written after the last sync.
+	unsynced bool
+
+	// marked is true when the last record is a WALSynced record.
+	marked bool
+
 	// failed is set when the file no longer has a known content.
 	failed error
 
@@ -154,8 +160,9 @@ func (w *WAL) dropTornTail(fileSize int64, cause error) error {
 }
 
 // isTornTail reports whether the bytes from w.size to the end of the file are
-// the rest of one interrupted write. No committed transaction can follow such a
-// write.
+// records that no sync completed. A crash can damage any of them, because the
+// disk does not write them in order. A synced commit or a WALSynced record after
+// the damage proves that the damaged record was on the disk before.
 func (w *WAL) isTornTail(fileSize int64, cause error) (bool, error) {
 	if w.size == 0 {
 		return errors.Is(cause, errWALIncomplete), nil
@@ -172,11 +179,17 @@ func (w *WAL) isTornTail(fileSize int64, cause error) (bool, error) {
 	}
 	for i := 1; i < len(tail); i++ {
 		record, _, err := w.parseRecord(tail[i:])
-		if err == nil && record.Type == WALCommit && len(record.NewData) > 0 {
+		if err == nil && record.followsSync() {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// followsSync tells if all records before this one were on the disk when it was
+// written.
+func (r *WALRecord) followsSync() bool {
+	return r.Type == WALSynced || r.Type == WALCommit && len(r.NewData) > 0
 }
 
 // readRecord reads the record at offset and returns the offset after it. The
@@ -304,6 +317,7 @@ func (w *WAL) append(record *WALRecord) (uint64, error) {
 	w.lsnIndex[record.LSN] = w.size + int64(len(w.buffer))
 	w.buffer = append(w.buffer, frame...)
 	w.currentLSN++
+	w.unsynced, w.marked = true, false
 	return record.LSN, nil
 }
 
@@ -316,7 +330,8 @@ func (w *WAL) AppendSync(record *WALRecord) (uint64, error) {
 	if err := w.writable(); err != nil {
 		return 0, err
 	}
-	if err := w.flushBuffer(); err != nil {
+	// The record tells a reader that all records before it are complete.
+	if err := w.syncEarlier(); err != nil {
 		return 0, err
 	}
 
@@ -367,7 +382,28 @@ func (w *WAL) flushAndSync() error {
 	if err := w.flushBuffer(); err != nil {
 		return err
 	}
-	return w.file.Sync()
+	if err := w.file.Sync(); err != nil {
+		return err
+	}
+	w.unsynced = false
+	return nil
+}
+
+// syncEarlier syncs the records that Append wrote. After a failed sync the log
+// takes no more records: the system can drop the data and report the next sync
+// as a success.
+func (w *WAL) syncEarlier() error {
+	if !w.unsynced {
+		return nil
+	}
+	if err := w.flushBuffer(); err != nil {
+		return err
+	}
+	if err := w.flushAndSync(); err != nil {
+		w.failed = fmt.Errorf("%w: %w", ErrWALFailed, err)
+		return w.failed
+	}
+	return nil
 }
 
 // Sync ensures all WAL records are durably written to disk.
@@ -378,7 +414,32 @@ func (w *WAL) Sync() error {
 	if err := w.writable(); err != nil {
 		return err
 	}
-	return w.flushAndSync()
+	return w.syncEarlier()
+}
+
+// SyncMarked is Sync for lazy commits that somebody relies on from now on. It
+// marks in the log that they are complete, so that later damage to them is not
+// taken for an interrupted write.
+func (w *WAL) SyncMarked() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if err := w.writable(); err != nil {
+		return err
+	}
+	if w.marked || !w.unsynced {
+		return nil
+	}
+	if err := w.syncEarlier(); err != nil {
+		return err
+	}
+	// The mark needs no sync. Without it, a reader treats damage before it as an
+	// interrupted write.
+	if _, err := w.append(NewWALRecord(0, 0, WALSynced)); err != nil {
+		return err
+	}
+	w.marked = true
+	return w.flushBuffer()
 }
 
 // Rewrite atomically replaces the content of the log with the given records.
@@ -499,6 +560,7 @@ func (w *WAL) swap(staged *fsutil.Staged, next *walImage) error {
 	w.size = next.size
 	w.lsnIndex = next.lsnIndex
 	w.currentLSN = next.currentLSN
+	w.unsynced, w.marked = false, false
 	return nil
 }
 

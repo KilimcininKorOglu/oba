@@ -22,12 +22,6 @@ const (
 	DataFileName  = "data.oba"
 	IndexFileName = "index.oba"
 	WALFileName   = "wal.oba"
-
-	// Cache files of old versions. Open reads them once and removes them.
-	CacheDir           = "cache"
-	RadixCacheFileName = "radix.cache"
-	BTreeCacheFileName = "btree.cache"
-	EntryCacheFileName = "entry.cache"
 )
 
 // ObaDB errors.
@@ -55,6 +49,7 @@ type ObaDB struct {
 	indexManager    *index.IndexManager
 	gc              *mvcc.GarbageCollector
 	uids            uidNames
+	values          namedValues
 
 	// Additional components
 	bufferPool        *storage.BufferPool
@@ -321,15 +316,37 @@ func (db *ObaDB) Begin() (any, error) {
 // The changes are durable when it returns. When it fails, the transaction is
 // rolled back.
 func (db *ObaDB) Commit(txnIface any) error {
+	return db.commit(txnIface, (*tx.TxManager).CommitData)
+}
+
+// CommitLazy commits the transaction without a sync. A crash can lose it, but
+// only together with every lazy commit after it, so the database always holds
+// the result of the first commits. Sync makes them durable.
+func (db *ObaDB) CommitLazy(txnIface any) error {
+	return db.commit(txnIface, (*tx.TxManager).CommitLazy)
+}
+
+// Sync makes all committed transactions durable.
+func (db *ObaDB) Sync() error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	txn, err := db.writeTxn(txnIface)
+	if db.closed {
+		return ErrDatabaseClosed
+	}
+	if db.readOnly {
+		return ErrDatabaseReadOnly
+	}
+	return db.wal.SyncMarked()
+}
+
+func (db *ObaDB) commit(txnIface any, write func(*tx.TxManager, *tx.Transaction, []byte) error) error {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+
+	txn, err := db.activeTxn(txnIface)
 	if err != nil {
 		return err
-	}
-	if !txn.IsActive() {
-		return tx.ErrTxNotActive
 	}
 
 	db.commitMu.Lock()
@@ -338,17 +355,33 @@ func (db *ObaDB) Commit(txnIface any) error {
 	changes := db.versionStore.Changes(txn)
 	var data []byte
 	for _, change := range changes {
+		data = appendChange(data, entryChange(change))
+	}
+	for _, change := range db.values.changes(txn.ID) {
 		data = appendChange(data, change)
 	}
-	if err := db.txManager.CommitData(txn, data); err != nil {
+	if err := write(db.txManager, txn, data); err != nil {
 		if undoErr := db.undo(txn, changes); undoErr != nil {
 			return errors.Join(err, undoErr)
 		}
 		return err
 	}
 	db.versionStore.CommitVersion(txn, db.snapshotManager.AdvanceTimestamp())
-	db.dirty = db.dirty || len(changes) > 0
+	db.values.commit(txn.ID)
+	db.dirty = db.dirty || len(data) > 0
 	return nil
+}
+
+// activeTxn is writeTxn for a transaction that has not ended.
+func (db *ObaDB) activeTxn(txnIface any) (*tx.Transaction, error) {
+	txn, err := db.writeTxn(txnIface)
+	if err != nil {
+		return nil, err
+	}
+	if !txn.IsActive() {
+		return nil, tx.ErrTxNotActive
+	}
+	return txn, nil
 }
 
 // writeTxn checks that the database takes writes and returns the transaction.
@@ -683,6 +716,7 @@ func (db *ObaDB) ClearAll() error {
 		return fmt.Errorf("write WAL image: %w", err)
 	}
 	db.dirty = false
+	db.values.clear()
 
 	db.versionStore.Clear()
 	db.uids.dns = nil

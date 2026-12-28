@@ -92,6 +92,16 @@ func (tm *TxManager) Commit(tx *Transaction) error {
 // transaction or none. When CommitData returns an error, the transaction is
 // still active and the WAL does not hold it.
 func (tm *TxManager) CommitData(tx *Transaction, changes []byte) error {
+	return tm.commit(tx, storage.WALCommit, changes, tm.wal.AppendSync)
+}
+
+// CommitLazy is CommitData without the sync. A crash can lose the transaction,
+// but only together with every lazy one after it. WAL.Sync makes it durable.
+func (tm *TxManager) CommitLazy(tx *Transaction, changes []byte) error {
+	return tm.commit(tx, storage.WALCommitLazy, changes, tm.wal.Append)
+}
+
+func (tm *TxManager) commit(tx *Transaction, recordType storage.WALType, changes []byte, write func(*storage.WALRecord) (uint64, error)) error {
 	if err := tm.checkActive(tx); err != nil {
 		return err
 	}
@@ -105,9 +115,9 @@ func (tm *TxManager) CommitData(tx *Transaction, changes []byte) error {
 		return err
 	}
 
-	record := storage.NewWALRecord(0, tx.ID, storage.WALCommit)
+	record := storage.NewWALRecord(0, tx.ID, recordType)
 	record.NewData = changes
-	if _, err := tm.wal.AppendSync(record); err != nil {
+	if _, err := write(record); err != nil {
 		return fmt.Errorf("%w: %w", ErrWALWriteFailed, err)
 	}
 

@@ -38,43 +38,59 @@ const imageBatchSize = 1024 * 1024
 var errInvalidChange = fmt.Errorf("%w: invalid entry change", storage.ErrWALCorrupted)
 
 const (
-	changePut    byte = 0
-	changeDelete byte = 1
+	changePut         byte = 0
+	changeDelete      byte = 1
+	changeSetValue    byte = 2
+	changeDeleteValue byte = 3
 )
 
-// appendChange adds the new state of an entry to the data of a commit record.
-func appendChange(buf []byte, change mvcc.EntryState) []byte {
-	op := changePut
-	if change.Deleted {
-		op = changeDelete
+// walChange is one change in a commit record. For a named value the DN of the
+// state is the name of the value.
+type walChange struct {
+	op    byte
+	state mvcc.EntryState
+}
+
+func entryChange(state mvcc.EntryState) walChange {
+	if state.Deleted {
+		return walChange{op: changeDelete, state: state}
 	}
-	buf = append(buf, op)
-	buf = binary.AppendUvarint(buf, uint64(change.PageID))
-	buf = binary.AppendUvarint(buf, uint64(len(change.DN)))
-	buf = append(buf, change.DN...)
-	buf = binary.AppendUvarint(buf, uint64(len(change.Data)))
-	return append(buf, change.Data...)
+	return walChange{op: changePut, state: state}
+}
+
+// appendChange adds a change to the data of a commit record.
+func appendChange(buf []byte, change walChange) []byte {
+	buf = append(buf, change.op)
+	buf = binary.AppendUvarint(buf, uint64(change.state.PageID))
+	buf = binary.AppendUvarint(buf, uint64(len(change.state.DN)))
+	buf = append(buf, change.state.DN...)
+	buf = binary.AppendUvarint(buf, uint64(len(change.state.Data)))
+	return append(buf, change.state.Data...)
 }
 
 // readChange reads the first change in buf and returns the rest of buf.
-func readChange(buf []byte) (mvcc.EntryState, []byte, error) {
-	if len(buf) == 0 || buf[0] > changeDelete {
-		return mvcc.EntryState{}, nil, errInvalidChange
+func readChange(buf []byte) (walChange, []byte, error) {
+	if len(buf) == 0 || buf[0] > changeDeleteValue {
+		return walChange{}, nil, errInvalidChange
 	}
-	change := mvcc.EntryState{Deleted: buf[0] == changeDelete}
 	pageID, n := binary.Uvarint(buf[1:])
 	if n <= 0 {
-		return mvcc.EntryState{}, nil, errInvalidChange
+		return walChange{}, nil, errInvalidChange
 	}
-	change.PageID = storage.PageID(pageID)
-
-	dn, rest, err := readBytes(buf[1+n:])
+	name, rest, err := readBytes(buf[1+n:])
 	if err != nil {
-		return mvcc.EntryState{}, nil, err
+		return walChange{}, nil, err
 	}
-	change.DN = string(dn)
-	change.Data, rest, err = readBytes(rest)
-	return change, rest, err
+	data, rest, err := readBytes(rest)
+	return walChange{
+		op: buf[0],
+		state: mvcc.EntryState{
+			DN:      string(name),
+			Data:    data,
+			PageID:  storage.PageID(pageID),
+			Deleted: buf[0] == changeDelete,
+		},
+	}, rest, err
 }
 
 // readBytes reads a length and that many bytes.
@@ -92,11 +108,6 @@ func (db *ObaDB) loadEntries() error {
 	if err := db.replayWAL(); err != nil {
 		return err
 	}
-	if !db.hasImage {
-		if err := db.loadLegacyEntries(); err != nil {
-			return err
-		}
-	}
 
 	// Loaded entries carry this commit timestamp. A read without a transaction
 	// sees them only from it on.
@@ -112,7 +123,8 @@ func (db *ObaDB) loadEntries() error {
 	})
 }
 
-// replayWAL loads the entries from the WAL, if it holds an image.
+// replayWAL loads the entries and the named values from the WAL. Only the WAL of
+// a new database is empty.
 func (db *ObaDB) replayWAL() (err error) {
 	wal := db.wal
 	if db.readOnly {
@@ -140,16 +152,17 @@ func (db *ObaDB) replayWAL() (err error) {
 }
 
 func (db *ObaDB) replayRecord(record *storage.WALRecord) error {
+	if !db.hasImage && record.Type != storage.WALImage {
+		return fmt.Errorf("%w: it starts without an image", storage.ErrWALCorrupted)
+	}
 	db.indexesFit = false
 	switch record.Type {
 	case storage.WALImage:
 		db.versionStore.Clear()
+		db.values.clear()
 		db.hasImage = true
 		db.dirty = false
-	case storage.WALCommit:
-		if !db.hasImage {
-			return nil // An old version wrote it, without the changes.
-		}
+	case storage.WALCommit, storage.WALCommitLazy:
 		db.indexesFit = record.TxID == sessionTxID && len(record.NewData) == 0
 		db.dirty = db.dirty || record.TxID != sessionTxID
 		return db.replayChanges(record.NewData)
@@ -163,67 +176,18 @@ func (db *ObaDB) replayChanges(data []byte) error {
 		if err != nil {
 			return err
 		}
-		if change.Deleted {
-			db.versionStore.Forget(change.DN)
-		} else {
-			db.versionStore.LoadCommittedVersion(change.DN, change.Data, change.PageID, 0)
+		state := change.state
+		switch change.op {
+		case changePut:
+			db.versionStore.LoadCommittedVersion(state.DN, state.Data, state.PageID, 0)
+		case changeDelete:
+			db.versionStore.Forget(state.DN)
+		default:
+			db.values.load(change)
 		}
 		data = rest
 	}
 	return nil
-}
-
-// loadLegacyEntries loads the entries of a database from a version without
-// images: from the cache files when they fit the WAL, else from the pages.
-func (db *ObaDB) loadLegacyEntries() error {
-	cacheDir := filepath.Join(db.path, CacheDir)
-	var lsn uint64
-	if db.wal != nil {
-		lsn = db.wal.CurrentLSN()
-	}
-	// Both files are optional. Without a usable one, the tree from the root page
-	// stays in place and the entries come from the pages.
-	if err := db.radixTree.LoadCache(filepath.Join(cacheDir, RadixCacheFileName), lsn); err != nil && db.radixTree.Root() == nil {
-		return err
-	}
-	if err := db.versionStore.LoadCache(filepath.Join(cacheDir, EntryCacheFileName), lsn); err != nil {
-		db.versionStore.Clear()
-	}
-
-	var loadErr error
-	err := db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
-		if pageID == 0 || db.versionStore.HasEntry(dn) {
-			return true
-		}
-		data, err := db.readLegacyEntry(pageID)
-		if errors.Is(err, ErrInvalidEntry) {
-			return true // The old version kept entries over one page only in the cache.
-		}
-		if err != nil {
-			loadErr = fmt.Errorf("load entry %s: %w", dn, err)
-			return false
-		}
-		db.versionStore.LoadCommittedVersion(dn, data, pageID, slotID)
-		return true
-	})
-	return errors.Join(err, loadErr)
-}
-
-// readLegacyEntry reads the entry data from a page.
-func (db *ObaDB) readLegacyEntry(pageID storage.PageID) ([]byte, error) {
-	page, err := db.pageManager.ReadPage(pageID)
-	if err != nil {
-		return nil, err
-	}
-	if len(page.Data) < 4 {
-		return nil, ErrInvalidEntry
-	}
-	length := uint64(binary.LittleEndian.Uint32(page.Data))
-	data := page.Data[4:]
-	if length == 0 || length > uint64(len(data)) {
-		return nil, ErrInvalidEntry
-	}
-	return data[:length], nil
 }
 
 // startSession makes the WAL complete and marks that index.oba can change from
@@ -234,9 +198,6 @@ func (db *ObaDB) startSession() error {
 	}
 	if !db.hasImage {
 		if err := db.writeImage(); err != nil {
-			return err
-		}
-		if err := db.removeLegacyCaches(); err != nil {
 			return err
 		}
 	}
@@ -250,22 +211,10 @@ func (db *ObaDB) endSession() error {
 	return err
 }
 
-// removeLegacyCaches removes the cache files of an old version. The WAL now
-// holds their content, and they would only take space.
-func (db *ObaDB) removeLegacyCaches() error {
-	for _, name := range []string{RadixCacheFileName, BTreeCacheFileName, EntryCacheFileName} {
-		err := os.Remove(filepath.Join(db.path, CacheDir, name))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-// writeImage replaces the WAL with an image of the committed entries. The
-// caller makes sure that no transaction commits meanwhile.
+// writeImage replaces the WAL with an image of the committed entries and named
+// values. The caller makes sure that no transaction commits meanwhile.
 func (db *ObaDB) writeImage() error {
-	if err := db.wal.Rewrite(imageRecords(db.versionStore.CommittedEntries())); err != nil {
+	if err := db.wal.Rewrite(imageRecords(db.committedState())); err != nil {
 		return fmt.Errorf("write WAL image: %w", err)
 	}
 	db.hasImage = true
@@ -273,16 +222,26 @@ func (db *ObaDB) writeImage() error {
 	return nil
 }
 
-func imageRecords(entries []mvcc.EntryState) iter.Seq[*storage.WALRecord] {
+// committedState returns the changes that lead from an empty database to the
+// committed content.
+func (db *ObaDB) committedState() []walChange {
+	var state []walChange
+	for _, entry := range db.versionStore.CommittedEntries() {
+		state = append(state, entryChange(entry))
+	}
+	return append(state, db.values.all()...)
+}
+
+func imageRecords(changes []walChange) iter.Seq[*storage.WALRecord] {
 	return func(yield func(*storage.WALRecord) bool) {
 		if !yield(storage.NewWALRecord(0, sessionTxID, storage.WALImage)) {
 			return
 		}
 		var batch []byte
-		for i, entry := range entries {
-			batch = appendChange(batch, entry)
-			last := i == len(entries)-1
-			if !last && len(batch)+len(entries[i+1].Data) < imageBatchSize {
+		for i, change := range changes {
+			batch = appendChange(batch, change)
+			last := i == len(changes)-1
+			if !last && len(batch)+len(changes[i+1].state.Data) < imageBatchSize {
 				continue
 			}
 			record := storage.NewWALRecord(0, sessionTxID, storage.WALCommit)
@@ -409,6 +368,7 @@ func (db *ObaDB) undo(txn *tx.Transaction, changes []mvcc.EntryState) error {
 			errs = append(errs, fmt.Errorf("undo change of %s: %w", change.DN, err))
 		}
 	}
+	db.values.drop(txn.ID)
 	// The transaction keeps its DNs until the tree and the indexes are back.
 	db.versionStore.RollbackVersion(txn)
 	err := db.txManager.Rollback(txn)

@@ -46,6 +46,11 @@ const (
 	// it hold every live entry and then every later change, so a log with an
 	// image needs no other file to rebuild the entries.
 	WALImage
+	// WALCommitLazy is a commit that nobody relied on when it was written. A
+	// crash can lose it, and every lazy commit after it.
+	WALCommitLazy
+	// WALSynced marks that all records before it reached the disk.
+	WALSynced
 )
 
 // String returns the string representation of a WALType.
@@ -65,6 +70,10 @@ func (t WALType) String() string {
 		return "Compensation"
 	case WALImage:
 		return "Image"
+	case WALCommitLazy:
+		return "CommitLazy"
+	case WALSynced:
+		return "Synced"
 	default:
 		return "Unknown"
 	}
