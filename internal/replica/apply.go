@@ -69,6 +69,15 @@ func setCanonicalDN(entry *storage.Entry) error {
 	return err
 }
 
+func (o Batch) apply(c *change) error {
+	for _, operation := range o {
+		if err := operation.apply(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (o Add) apply(c *change) error {
 	if err := setCanonicalDN(o.Entry); err != nil {
 		return err

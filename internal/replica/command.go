@@ -80,7 +80,45 @@ const (
 	kindMove
 	kindSet
 	kindSetLogin
+	kindBatch
 )
+
+// Batch does several operations in their order, or none of them. It holds no
+// other Batch.
+type Batch []Operation
+
+func (Batch) kind() byte { return kindBatch }
+
+func (o Batch) encode(w *wire.Writer) {
+	w.Count(len(o))
+	for _, operation := range o {
+		w.Byte(operation.kind())
+		operation.encode(w)
+	}
+}
+
+func readBatch(r *wire.Reader) Operation {
+	batch := Batch{}
+	for range r.Count() {
+		read, known := readers[r.Byte()]
+		if !known {
+			return nil
+		}
+		batch = append(batch, read(r))
+	}
+	return batch
+}
+
+// readOperation returns nil for an operation that this version does not know.
+func readOperation(kind byte, r *wire.Reader) Operation {
+	if kind == kindBatch {
+		return readBatch(r)
+	}
+	if read, known := readers[kind]; known {
+		return read(r)
+	}
+	return nil
+}
 
 func (Add) kind() byte      { return kindAdd }
 func (Modify) kind() byte   { return kindModify }
@@ -142,12 +180,11 @@ func (c Command) Encode() []byte {
 func DecodeCommand(data []byte) (Command, error) {
 	r := wire.NewReader(data)
 	kind := r.Byte()
-	read, known := readers[kind]
-	if !known {
+	id := r.Bytes()
+	command := Command{Operation: readOperation(kind, r)}
+	if command.Operation == nil {
 		return Command{}, fmt.Errorf("%w: kind %d", ErrUnknownCommand, kind)
 	}
-	id := r.Bytes()
-	command := Command{Operation: read(r)}
 	if err := r.Done(); err != nil {
 		return Command{}, fmt.Errorf("%w: %w", ErrUnknownCommand, err)
 	}

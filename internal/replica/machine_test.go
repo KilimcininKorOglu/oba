@@ -224,6 +224,18 @@ func TestRefusedCommandsChangeNothing(t *testing.T) {
 }
 
 // A move takes everything below the entry with it, or nothing.
+// A batch sees its own changes, and a refused part takes back all of it.
+func TestBatchIsAllOrNothing(t *testing.T) {
+	s := newServer(t)
+	s.accept(Batch{Add{Entry: newEntry(base), Top: true}, Add{Entry: newEntry(users)}, Add{Entry: user("alice")}})
+	before := s.content()
+	refused := Batch{SetLogin{DN: alice, State: []byte("1")}, Delete{DN: alice}, Add{Entry: newEntry("cn=a," + groups)}}
+	testutil.Equal(t, "answer", s.send(refused), NoParent)
+	if after := s.content(); !maps.Equal(before, after) {
+		t.Errorf("content %v, want %v", after, before)
+	}
+}
+
 func TestMoveOfATree(t *testing.T) {
 	s := newDirectory(t)
 	team, member := "ou=team,"+base, "cn=smith\\, a,ou=team,"+base
