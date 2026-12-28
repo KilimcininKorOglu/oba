@@ -20,9 +20,11 @@ import (
 
 // File names for ObaDB storage.
 const (
-	DataFileName       = "data.oba"
-	IndexFileName      = "index.oba"
-	WALFileName        = "wal.oba"
+	DataFileName  = "data.oba"
+	IndexFileName = "index.oba"
+	WALFileName   = "wal.oba"
+
+	// Cache files of old versions. Open reads them once and removes them.
 	CacheDir           = "cache"
 	RadixCacheFileName = "radix.cache"
 	BTreeCacheFileName = "btree.cache"
@@ -70,9 +72,30 @@ type ObaDB struct {
 	readOnly bool
 	mu       sync.RWMutex
 
-	// Background preload of hot entries
-	preload    sync.WaitGroup
-	preloadErr error
+	// opened is true when Open completed.
+	opened bool
+
+	// commitMu keeps the WAL, the version store and dirty consistent. A commit
+	// and a checkpoint hold it.
+	commitMu sync.Mutex
+
+	// dirty is true when a transaction committed after the WAL image.
+	dirty bool
+
+	// hasImage is true when the WAL holds all entries.
+	hasImage bool
+
+	// indexesFit is true when index.oba matches the WAL at open.
+	indexesFit bool
+
+	// indexPages is the page file of the index manager.
+	indexPages *storage.PageManager
+
+	// Periodic checkpoints
+	workers       sync.WaitGroup
+	stop          chan struct{}
+	stopOnce      sync.Once
+	checkpointErr error // Read it only after workers.Wait
 }
 
 // Open opens or creates an ObaDB database at the given path.
@@ -94,6 +117,7 @@ func Open(path string, opts storage.EngineOptions) (*ObaDB, error) {
 		path:     path,
 		closed:   false,
 		readOnly: opts.ReadOnly,
+		stop:     make(chan struct{}),
 	}
 
 	// Initialize components
@@ -106,38 +130,49 @@ func Open(path string, opts storage.EngineOptions) (*ObaDB, error) {
 
 // initComponents initializes all storage components.
 func (db *ObaDB) initComponents() error {
-	var err error
-
-	// 0. Initialize encryption if configured
-	if err := db.initEncryption(); err != nil {
-		return err
+	for _, step := range []func() error{
+		db.initEncryption,
+		db.openFiles,
+		db.initRadixTree,
+		db.loadEntries,
+		db.openIndexes,
+		db.startSession,
+		db.startWorkers,
+	} {
+		if err := step(); err != nil {
+			return err
+		}
 	}
+	db.opened = true
+	return nil
+}
 
-	// 1. Open page manager for data file
-	dataPath := filepath.Join(db.path, DataFileName)
-	pmOpts := storage.Options{
+// pageOptions returns the options of the page files.
+func (db *ObaDB) pageOptions() storage.Options {
+	return storage.Options{
 		PageSize:     db.options.PageSize,
 		InitialPages: db.options.InitialPages,
 		CreateIfNew:  db.options.CreateIfNotExists,
 		ReadOnly:     db.options.ReadOnly,
 		SyncOnWrite:  db.options.SyncOnWrite,
 	}
+}
 
-	db.pageManager, err = storage.OpenPageManager(dataPath, pmOpts)
+// openFiles opens the data file and the WAL and creates the components that
+// need only them.
+func (db *ObaDB) openFiles() error {
+	var err error
+	db.pageManager, err = storage.OpenPageManager(filepath.Join(db.path, DataFileName), db.pageOptions())
 	if err != nil {
 		return err
 	}
-
-	// 2. Open WAL
-	if !db.options.ReadOnly {
-		walPath := filepath.Join(db.path, WALFileName)
-		db.wal, err = storage.OpenWALWithEncryption(walPath, db.encryptionKey)
+	if !db.readOnly {
+		db.wal, err = storage.OpenWALWithEncryption(filepath.Join(db.path, WALFileName), db.encryptionKey)
 		if err != nil {
 			return err
 		}
 	}
 
-	// 3. Create buffer pool
 	db.bufferPool = storage.NewBufferPool(db.options.BufferPoolSize, db.options.PageSize)
 	db.bufferPool.SetFlushCallback(func(pageID storage.PageID, data []byte) error {
 		page := &storage.Page{
@@ -147,94 +182,45 @@ func (db *ObaDB) initComponents() error {
 		return db.pageManager.WritePage(page)
 	})
 
-	// 4. Create transaction manager
 	if db.wal != nil {
 		db.txManager = tx.NewTxManager(db.wal)
+		db.initCheckpoints()
 	}
-
-	// 5. Create version store
 	db.versionStore = mvcc.NewVersionStore(db.pageManager)
-
-	// 6. Create snapshot manager
 	db.snapshotManager = mvcc.NewSnapshotManager(db.txManager)
+	return nil
+}
 
-	// 7. Initialize or load radix tree
-	if err := db.initRadixTree(); err != nil {
-		return err
-	}
-
-	// 8. Open index manager
-	indexPath := filepath.Join(db.path, IndexFileName)
-	indexPMOpts := storage.Options{
-		PageSize:     db.options.PageSize,
-		InitialPages: db.options.InitialPages,
-		CreateIfNew:  db.options.CreateIfNotExists,
-		ReadOnly:     db.options.ReadOnly,
-		SyncOnWrite:  db.options.SyncOnWrite,
-	}
-
-	indexPM, err := storage.OpenPageManager(indexPath, indexPMOpts)
-	if err != nil {
-		return err
-	}
-
-	db.indexManager, err = index.NewIndexManager(indexPM)
-	if err != nil {
-		return errors.Join(err, indexPM.Close())
-	}
-
-	// 9. Create checkpoint manager
-	if db.wal != nil {
-		db.checkpointManager = storage.NewCheckpointManager(db.wal, db.pageManager)
-		db.checkpointManager.SetBufferPool(db.bufferPool)
-		db.checkpointManager.SetCheckpointInterval(db.options.CheckpointInterval)
-
-		if db.txManager != nil {
-			db.checkpointManager.SetActiveTxCallback(func() []uint64 {
-				activeTxs := db.txManager.GetActiveTransactions()
-				ids := make([]uint64, len(activeTxs))
-				for i, t := range activeTxs {
-					ids[i] = t.ID
-				}
-				return ids
-			})
+func (db *ObaDB) initCheckpoints() {
+	db.checkpointManager = storage.NewCheckpointManager(db.wal, db.pageManager)
+	db.checkpointManager.SetBufferPool(db.bufferPool)
+	db.checkpointManager.SetCheckpointInterval(db.options.CheckpointInterval)
+	db.checkpointManager.SetActiveTxCallback(func() []uint64 {
+		activeTxs := db.txManager.GetActiveTransactions()
+		ids := make([]uint64, len(activeTxs))
+		for i, t := range activeTxs {
+			ids[i] = t.ID
 		}
-	}
+		return ids
+	})
+}
 
-	// 10. Create garbage collector
-	if db.options.GCEnabled && !db.options.ReadOnly {
-		gcConfig := mvcc.GCConfig{
-			Interval: db.options.GCInterval,
-		}
-		db.gc = mvcc.NewGarbageCollectorWithConfig(
-			db.versionStore,
-			db.snapshotManager,
-			db.pageManager,
-			gcConfig,
-		)
-		if err := db.gc.Start(); err != nil {
-			return err
-		}
-	}
-
-	// 11. Set up disk loader for lazy loading
-	db.setupDiskLoader()
-
-	// 12. Try to load entry cache for fast startup
-	entryCachePath := filepath.Join(db.path, CacheDir, EntryCacheFileName)
-	txID := db.getLastTxID()
-
-	if err := db.versionStore.LoadCache(entryCachePath, txID); err == nil {
-		// Cache loaded successfully, skip preload
+// startWorkers starts the garbage collector and the periodic checkpoints.
+func (db *ObaDB) startWorkers() error {
+	if db.readOnly {
 		return nil
 	}
-
-	// 13. Fallback: Preload hot entries in the background. Close waits for it.
-	db.preload.Go(func() {
-		db.preloadErr = db.preloadHotEntries()
-	})
-
-	return nil
+	db.workers.Go(db.runCheckpoints)
+	if !db.options.GCEnabled {
+		return nil
+	}
+	db.gc = mvcc.NewGarbageCollectorWithConfig(
+		db.versionStore,
+		db.snapshotManager,
+		db.pageManager,
+		mvcc.GCConfig{Interval: db.options.GCInterval},
+	)
+	return db.gc.Start()
 }
 
 // initRadixTree initializes or loads the radix tree.
@@ -243,24 +229,9 @@ func (db *ObaDB) initRadixTree() error {
 	header := db.pageManager.Header()
 
 	if header.RootPages.DNIndex != 0 {
-		// Try to load from cache first
-		cachePath := filepath.Join(db.path, CacheDir, RadixCacheFileName)
-		txID := db.getLastTxID()
-
-		// Create tree with root page
 		var err error
 		db.radixTree, err = radix.NewRadixTreeWithRoot(db.pageManager, header.RootPages.DNIndex)
-		if err != nil {
-			return err
-		}
-
-		// Try to load cache (faster startup)
-		if cacheErr := db.radixTree.LoadCache(cachePath, txID); cacheErr == nil {
-			// Cache loaded successfully
-			return nil
-		}
-		// Cache miss or stale - tree already loaded from pages
-		return nil
+		return err
 	}
 
 	// Create new tree
@@ -279,125 +250,11 @@ func (db *ObaDB) initRadixTree() error {
 	return nil
 }
 
-// setupDiskLoader configures the version store to load entries from disk on cache miss.
-func (db *ObaDB) setupDiskLoader() {
-	if db.versionStore == nil || db.radixTree == nil || db.pageManager == nil {
-		return
-	}
-
-	db.versionStore.SetDiskLoader(func(dn string) (*mvcc.Version, storage.PageID, uint16, error) {
-		pageID, slotID, found := db.radixTree.Lookup(dn)
-		if !found || pageID == 0 {
-			return nil, 0, 0, ErrEntryNotFound
-		}
-
-		page, err := db.pageManager.ReadPage(pageID)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-
-		if len(page.Data) < 4 {
-			return nil, 0, 0, ErrInvalidEntry
-		}
-
-		dataLen := int(page.Data[0]) | int(page.Data[1])<<8 | int(page.Data[2])<<16 | int(page.Data[3])<<24
-		if dataLen <= 0 || dataLen+4 > len(page.Data) {
-			return nil, 0, 0, ErrInvalidEntry
-		}
-
-		data := make([]byte, dataLen)
-		copy(data, page.Data[4:4+dataLen])
-
-		version := mvcc.NewCommittedVersion(data, pageID, slotID)
-		return version, pageID, slotID, nil
-	})
-}
-
-// preloadHotEntries preloads frequently accessed entries into the cache at startup.
-func (db *ObaDB) preloadHotEntries() error {
-	if db.radixTree == nil || db.versionStore == nil || db.pageManager == nil {
-		return nil
-	}
-
-	const maxPreload = 1000
-
-	// Collect entries to preload
-	type entryInfo struct {
-		dn     string
-		pageID storage.PageID
-		slotID uint16
-	}
-	entries := make([]entryInfo, 0, maxPreload)
-
-	err := db.radixTree.IterateSubtree("", func(dn string, pageID storage.PageID, slotID uint16) bool {
-		if pageID == 0 || len(entries) >= maxPreload {
-			return len(entries) < maxPreload
-		}
-		entries = append(entries, entryInfo{dn, pageID, slotID})
-		return true
-	})
-	if err != nil {
-		return err
-	}
-
-	if len(entries) == 0 {
-		return nil
-	}
-
-	// Collect unique page IDs
-	pageIDSet := make(map[storage.PageID]bool)
-	for _, e := range entries {
-		pageIDSet[e.pageID] = true
-	}
-
-	pageIDs := make([]storage.PageID, 0, len(pageIDSet))
-	for id := range pageIDSet {
-		pageIDs = append(pageIDs, id)
-	}
-
-	// Batch read all pages
-	pages, err := db.pageManager.ReadPages(pageIDs)
-	if err != nil {
-		return err
-	}
-
-	// Build page map for quick lookup
-	pageMap := make(map[storage.PageID]*storage.Page)
-	for i, id := range pageIDs {
-		if pages[i] != nil {
-			pageMap[id] = pages[i]
-		}
-	}
-
-	// Load entries from cached pages
-	for _, e := range entries {
-		page, ok := pageMap[e.pageID]
-		if !ok || page == nil {
-			continue
-		}
-
-		if len(page.Data) < 4 {
-			continue
-		}
-
-		dataLen := int(page.Data[0]) | int(page.Data[1])<<8 | int(page.Data[2])<<16 | int(page.Data[3])<<24
-		if dataLen <= 0 || dataLen+4 > len(page.Data) {
-			continue
-		}
-
-		data := make([]byte, dataLen)
-		copy(data, page.Data[4:4+dataLen])
-
-		db.versionStore.LoadCommittedVersion(e.dn, data, e.pageID, e.slotID)
-	}
-
-	return nil
-}
-
 // Close closes the database and releases all resources.
 func (db *ObaDB) Close() error {
-	// The preload reads pages, so the page manager must stay open until it ends.
-	db.preload.Wait()
+	// A running checkpoint needs the lock, so it must end first.
+	db.stopOnce.Do(func() { close(db.stop) })
+	db.workers.Wait()
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -405,61 +262,42 @@ func (db *ObaDB) Close() error {
 	if db.closed {
 		return nil
 	}
-
 	db.closed = true
 
+	return errors.Join(db.checkpointErr, db.closeData(), db.closeFiles())
+}
+
+// closeData stops the garbage collector and writes the data that is only in
+// memory. It ends the session only when all of that worked.
+func (db *ObaDB) closeData() error {
 	var errs []error
-	if db.preloadErr != nil {
-		errs = append(errs, fmt.Errorf("preload hot entries: %w", db.preloadErr))
-	}
-
-	// Stop garbage collector
 	if db.gc != nil {
-		if err := db.gc.Close(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, db.gc.Close())
 	}
-
-	// Flush buffer pool
 	if db.bufferPool != nil {
-		if err := db.bufferPool.FlushAll(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, db.bufferPool.FlushAll())
 	}
-
-	// Persist radix tree
-	if db.radixTree != nil {
-		if err := db.radixTree.Persist(); err != nil {
-			errs = append(errs, err)
-		}
+	if db.radixTree != nil && !db.readOnly {
+		errs = append(errs, db.radixTree.Persist())
 	}
-
-	// Save caches before closing
-	if err := db.saveCaches(); err != nil {
-		errs = append(errs, err)
+	errs = append(errs, db.closeIndexes())
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
-
-	// Close index manager
-	if db.indexManager != nil {
-		if err := db.indexManager.Close(); err != nil {
-			errs = append(errs, err)
-		}
+	if db.opened && !db.readOnly {
+		return db.endSession()
 	}
+	return nil
+}
 
-	// Close WAL
+func (db *ObaDB) closeFiles() error {
+	var errs []error
 	if db.wal != nil {
-		if err := db.wal.Close(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, db.wal.Close())
 	}
-
-	// Close page manager
 	if db.pageManager != nil {
-		if err := db.pageManager.Close(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, db.pageManager.Close())
 	}
-
 	return errors.Join(errs...)
 }
 
@@ -480,56 +318,64 @@ func (db *ObaDB) Begin() (interface{}, error) {
 }
 
 // Commit commits the transaction.
-func (db *ObaDB) Commit(txnIface interface{}) error {
+// The changes are durable when it returns. When it fails, the transaction is
+// rolled back.
+func (db *ObaDB) Commit(txnIface any) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
+	txn, err := db.writeTxn(txnIface)
+	if err != nil {
+		return err
+	}
+	if !txn.IsActive() {
+		return tx.ErrTxNotActive
+	}
+
+	db.commitMu.Lock()
+	defer db.commitMu.Unlock()
+
+	changes := db.versionStore.Changes(txn)
+	var data []byte
+	for _, change := range changes {
+		data = appendChange(data, change)
+	}
+	if err := db.txManager.CommitData(txn, data); err != nil {
+		if undoErr := db.undo(txn, changes); undoErr != nil {
+			return errors.Join(err, undoErr)
+		}
+		return err
+	}
+	db.versionStore.CommitVersion(txn, db.snapshotManager.AdvanceTimestamp())
+	db.dirty = db.dirty || len(changes) > 0
+	return nil
+}
+
+// writeTxn checks that the database takes writes and returns the transaction.
+func (db *ObaDB) writeTxn(txnIface any) (*tx.Transaction, error) {
 	if db.closed {
-		return ErrDatabaseClosed
+		return nil, ErrDatabaseClosed
 	}
-
-	if db.txManager == nil {
-		return ErrDatabaseReadOnly
+	if db.readOnly {
+		return nil, ErrDatabaseReadOnly
 	}
-
 	txn, ok := txnIface.(*tx.Transaction)
 	if !ok || txn == nil {
-		return tx.ErrNilTransaction
+		return nil, tx.ErrNilTransaction
 	}
-
-	// Get commit timestamp
-	commitTS := db.snapshotManager.AdvanceTimestamp()
-
-	// Commit versions in version store
-	db.versionStore.CommitVersion(txn, commitTS)
-
-	// Commit transaction
-	return db.txManager.Commit(txn)
+	return txn, nil
 }
 
 // Rollback aborts the transaction.
-func (db *ObaDB) Rollback(txnIface interface{}) error {
+func (db *ObaDB) Rollback(txnIface any) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	if db.closed {
-		return ErrDatabaseClosed
+	txn, err := db.writeTxn(txnIface)
+	if err != nil {
+		return err
 	}
-
-	if db.txManager == nil {
-		return ErrDatabaseReadOnly
-	}
-
-	txn, ok := txnIface.(*tx.Transaction)
-	if !ok || txn == nil {
-		return tx.ErrNilTransaction
-	}
-
-	// Rollback versions in version store
-	db.versionStore.RollbackVersion(txn)
-
-	// Rollback transaction
-	return db.txManager.Rollback(txn)
+	return db.undo(txn, db.versionStore.Changes(txn))
 }
 
 // Get retrieves an entry by its DN.
@@ -588,21 +434,13 @@ func (db *ObaDB) Get(txnIface interface{}, dn string) (*storage.Entry, error) {
 }
 
 // Put stores an entry.
-func (db *ObaDB) Put(txnIface interface{}, entry *storage.Entry) error {
+func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	if db.closed {
-		return ErrDatabaseClosed
-	}
-
-	if db.readOnly {
-		return ErrDatabaseReadOnly
-	}
-
-	txn, ok := txnIface.(*tx.Transaction)
-	if !ok || txn == nil {
-		return tx.ErrNilTransaction
+	txn, err := db.writeTxn(txnIface)
+	if err != nil {
+		return err
 	}
 
 	if entry == nil || entry.DN == "" {
@@ -631,54 +469,54 @@ func (db *ObaDB) Put(txnIface interface{}, entry *storage.Entry) error {
 	}
 
 	// Check if entry exists (for index update)
-	var oldEntry *storage.Entry
-	existingVersion, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID)
-	if err == nil && existingVersion != nil {
-		oldData := existingVersion.GetData()
-		// Decrypt if needed
-		oldData, _ = db.decryptData(oldData)
-		oldEntry, _ = deserializeEntry(dn, oldData)
+	oldEntry, err := db.indexedEntry(txn, dn)
+	if err != nil && !errors.Is(err, ErrEntryNotFound) {
+		return err
 	}
 
 	// Create version in version store and get the storage location
-	pageID, slotID, err := db.versionStore.CreateVersionWithLocation(txn, dn, data)
+	pageID, _, err := db.versionStore.CreateVersionWithLocation(txn, dn, data)
 	if err != nil {
 		return err
 	}
 
-	// Update radix tree if this is a new entry
-	if oldEntry == nil {
-		if err := db.radixTree.Insert(dn, pageID, slotID); err != nil {
-			if err != radix.ErrEntryExists {
-				return err
-			}
-		}
-	}
-
-	// Update indexes with storage location
-	if err := db.updateIndexesWithLocation(oldEntry, entry, pageID, slotID); err != nil {
+	if err := db.setTreeEntry(dn, pageID, true); err != nil {
 		return err
 	}
+	newEntry := &index.Entry{DN: dn, Attributes: entry.Attributes, PageID: pageID}
+	return db.indexManager.UpdateIndexes(oldEntry, newEntry)
+}
 
-	return nil
+// indexedEntry returns the entry as the transaction sees it and as the indexes
+// hold it, or ErrEntryNotFound.
+func (db *ObaDB) indexedEntry(txn *tx.Transaction, dn string) (*index.Entry, error) {
+	version, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID)
+	if err != nil {
+		return nil, entryError(err)
+	}
+	pageID, _ := version.GetLocation()
+	return db.indexEntry(mvcc.EntryState{DN: dn, Data: version.GetData(), PageID: pageID})
+}
+
+// entryError turns the reasons why a version store has no entry into
+// ErrEntryNotFound.
+func entryError(err error) error {
+	for _, missing := range []error{mvcc.ErrVersionNotFound, mvcc.ErrNoVisibleVersion, mvcc.ErrVersionDeleted} {
+		if errors.Is(err, missing) {
+			return ErrEntryNotFound
+		}
+	}
+	return err
 }
 
 // Delete removes an entry.
-func (db *ObaDB) Delete(txnIface interface{}, dn string) error {
+func (db *ObaDB) Delete(txnIface any, dn string) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	if db.closed {
-		return ErrDatabaseClosed
-	}
-
-	if db.readOnly {
-		return ErrDatabaseReadOnly
-	}
-
-	txn, ok := txnIface.(*tx.Transaction)
-	if !ok || txn == nil {
-		return tx.ErrNilTransaction
+	txn, err := db.writeTxn(txnIface)
+	if err != nil {
+		return err
 	}
 
 	if dn == "" {
@@ -688,45 +526,19 @@ func (db *ObaDB) Delete(txnIface interface{}, dn string) error {
 	// Normalize DN
 	dn = normalizeDN(dn)
 
-	// Check if entry exists
-	existingVersion, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID)
+	oldEntry, err := db.indexedEntry(txn, dn)
 	if err != nil {
-		if err == mvcc.ErrVersionNotFound || err == mvcc.ErrNoVisibleVersion {
-			return ErrEntryNotFound
-		}
 		return err
-	}
-
-	// Get old entry for index update
-	var oldEntry *storage.Entry
-	if existingVersion != nil {
-		oldData := existingVersion.GetData()
-		// Decrypt if needed
-		oldData, _ = db.decryptData(oldData)
-		oldEntry, _ = deserializeEntry(dn, oldData)
 	}
 
 	// Delete version in version store
 	if err := db.versionStore.DeleteVersion(txn, dn); err != nil {
 		return err
 	}
-
-	// Remove from radix tree
-	if err := db.radixTree.Delete(dn); err != nil {
-		// Ignore if not found
-		if err != radix.ErrEntryNotFound {
-			return err
-		}
+	if err := db.setTreeEntry(dn, 0, false); err != nil {
+		return err
 	}
-
-	// Update indexes (remove old entry)
-	if oldEntry != nil {
-		if err := db.updateIndexes(oldEntry, nil); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return db.indexManager.UpdateIndexes(oldEntry, nil)
 }
 
 // HasChildren returns true if the entry at the given DN has child entries.
@@ -870,7 +682,7 @@ func (db *ObaDB) DropIndex(attribute string) error {
 	return db.indexManager.DropIndex(attribute)
 }
 
-// ClearAll removes all in-memory entry state (versions, radix and indexes).
+// ClearAll removes all entries from memory, the WAL and the indexes.
 // This is used by cluster replay startup to rebuild deterministic state from Raft log.
 func (db *ObaDB) ClearAll() error {
 	db.mu.Lock()
@@ -883,21 +695,17 @@ func (db *ObaDB) ClearAll() error {
 		return ErrDatabaseReadOnly
 	}
 
-	if db.versionStore != nil {
-		db.versionStore.Clear()
-	}
-	if db.radixTree != nil {
-		if err := db.radixTree.Clear(); err != nil {
-			return err
-		}
-	}
-	if db.indexManager != nil {
-		if err := db.indexManager.ClearAll(); err != nil {
-			return err
-		}
-	}
+	db.commitMu.Lock()
+	defer db.commitMu.Unlock()
 
-	return nil
+	// Without this, a restart would bring the entries back from the WAL.
+	if err := db.wal.Rewrite(imageRecords(nil)); err != nil {
+		return fmt.Errorf("write WAL image: %w", err)
+	}
+	db.dirty = false
+
+	db.versionStore.Clear()
+	return errors.Join(db.radixTree.Clear(), db.indexManager.ClearAll())
 }
 
 // ClearIndexes clears all index data.
@@ -921,7 +729,8 @@ func (db *ObaDB) ClearIndexes() error {
 	return db.indexManager.ClearAll()
 }
 
-// Checkpoint performs a checkpoint operation.
+// Checkpoint replaces the WAL with an image of the live entries when a
+// transaction committed since the last image.
 func (db *ObaDB) Checkpoint() error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -934,9 +743,8 @@ func (db *ObaDB) Checkpoint() error {
 		return ErrDatabaseReadOnly
 	}
 
-	if db.checkpointManager == nil {
-		return nil
-	}
+	db.commitMu.Lock()
+	defer db.commitMu.Unlock()
 
 	// Persist radix tree first
 	if err := db.radixTree.Persist(); err != nil {
@@ -948,41 +756,23 @@ func (db *ObaDB) Checkpoint() error {
 		return err
 	}
 
-	// The caches only make the next start faster, so a failed save does not
-	// stop the checkpoint.
-	return errors.Join(db.saveCaches(), db.checkpointManager.Checkpoint())
+	if db.dirty {
+		if err := db.writeImage(); err != nil {
+			return err
+		}
+	}
+	return db.checkpointManager.Checkpoint()
 }
 
-// Compact compacts the database to reclaim space.
+// Compact compacts the database to reclaim space. The checkpoint replaces the
+// WAL with an image of the live entries.
 func (db *ObaDB) Compact() error {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
-	if db.closed {
-		return ErrDatabaseClosed
-	}
-
-	if db.readOnly {
-		return ErrDatabaseReadOnly
-	}
-
-	// Trigger garbage collection
 	if db.gc != nil {
-		_, err := db.gc.TriggerCollect()
-		if err != nil {
+		if _, err := db.gc.TriggerCollect(); err != nil && !errors.Is(err, mvcc.ErrGCClosed) {
 			return err
 		}
 	}
-
-	// Truncate WAL after checkpoint
-	if db.checkpointManager != nil {
-		if err := db.Checkpoint(); err != nil {
-			return err
-		}
-		return db.checkpointManager.TruncateWAL()
-	}
-
-	return nil
+	return db.Checkpoint()
 }
 
 // Stats returns statistics about the storage engine.
@@ -1034,36 +824,21 @@ func (db *ObaDB) Stats() *storage.EngineStats {
 	return stats
 }
 
-// updateIndexes updates indexes when an entry is modified.
-func (db *ObaDB) updateIndexes(oldEntry, newEntry *storage.Entry) error {
-	return db.updateIndexesWithLocation(oldEntry, newEntry, 0, 0)
-}
-
-// updateIndexesWithLocation updates indexes when an entry is modified, with storage location.
-func (db *ObaDB) updateIndexesWithLocation(oldEntry, newEntry *storage.Entry, pageID storage.PageID, slotID uint16) error {
-	if db.indexManager == nil {
-		return nil
+// indexEntry returns a stored state as the indexes hold it, or nil when the
+// entry is deleted. The indexes find an old reference only with its page.
+func (db *ObaDB) indexEntry(state mvcc.EntryState) (*index.Entry, error) {
+	if state.Deleted {
+		return nil, nil
 	}
-
-	var oldIndexEntry, newIndexEntry *index.Entry
-
-	if oldEntry != nil {
-		oldIndexEntry = &index.Entry{
-			DN:         oldEntry.DN,
-			Attributes: oldEntry.Attributes,
-		}
+	data, err := db.decryptData(state.Data)
+	if err != nil {
+		return nil, err
 	}
-
-	if newEntry != nil {
-		newIndexEntry = &index.Entry{
-			DN:         newEntry.DN,
-			Attributes: newEntry.Attributes,
-			PageID:     pageID,
-			SlotID:     slotID,
-		}
+	entry, err := deserializeEntry(state.DN, data)
+	if err != nil {
+		return nil, err
 	}
-
-	return db.indexManager.UpdateIndexes(oldIndexEntry, newIndexEntry)
+	return &index.Entry{DN: state.DN, Attributes: entry.Attributes, PageID: state.PageID}, nil
 }
 
 // checkUIDUnique checks if the uid attribute value is unique across all entries.
@@ -1355,40 +1130,6 @@ func (it *filterIterator) Next() bool {
 func (it *filterIterator) Entry() *storage.Entry { return it.current }
 func (it *filterIterator) Error() error          { return it.err }
 func (it *filterIterator) Close()                { it.radixIter.Close() }
-
-// getLastTxID returns the last transaction ID for cache validation.
-func (db *ObaDB) getLastTxID() uint64 {
-	if db.wal != nil {
-		return db.wal.CurrentLSN()
-	}
-	return 0
-}
-
-// saveCaches saves the radix tree, index and entry caches for a faster startup.
-// A read-only database does not write to its directory.
-func (db *ObaDB) saveCaches() error {
-	if db.readOnly {
-		return nil
-	}
-
-	cacheDir := filepath.Join(db.path, CacheDir)
-	txID := db.getLastTxID()
-
-	var errs []error
-	if db.radixTree != nil {
-		errs = append(errs, db.radixTree.SaveCache(filepath.Join(cacheDir, RadixCacheFileName), txID))
-	}
-	if db.indexManager != nil {
-		errs = append(errs, db.indexManager.SaveCache(filepath.Join(cacheDir, BTreeCacheFileName), txID))
-	}
-	if db.versionStore != nil {
-		errs = append(errs, db.versionStore.SaveCache(filepath.Join(cacheDir, EntryCacheFileName), txID))
-	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("save caches: %w", err)
-	}
-	return nil
-}
 
 // Ensure ObaDB implements StorageEngine interface.
 var _ storage.StorageEngine = (*ObaDB)(nil)

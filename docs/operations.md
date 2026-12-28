@@ -439,7 +439,7 @@ ls -la /proc/$(pidof oba)/fd | wc -l
 The storage engine performs automatic maintenance, but you can trigger manual operations:
 
 ```bash
-# Checkpoint (flush WAL to data files)
+# Checkpoint (replace the WAL with a compact copy of the entries)
 # This happens automatically based on checkpointInterval
 
 # Compact database (reclaim space)
@@ -594,15 +594,19 @@ storage:
 
 ### Checkpoint Interval
 
-Balance between recovery time and write performance:
+Every commit is on disk in `wal.oba` before the client gets its answer. After a crash or a power failure, the next start reads all committed entries back from that file. A checkpoint replaces `wal.oba` with a compact copy of the current entries, so the file does not grow with every change.
 
 ```yaml
 storage:
   checkpointInterval: 5m  # Default, good for most workloads
 ```
 
-- Shorter intervals: Faster recovery, more I/O overhead
-- Longer intervals: Less I/O overhead, longer recovery time
+- Shorter intervals: Smaller WAL and faster start, more I/O overhead
+- Longer intervals: Less I/O overhead, larger WAL and slower start
+
+A checkpoint writes the whole database once and needs that much free disk space for a moment. It does not run when nothing changed.
+
+If the start fails with `WAL file is corrupted`, check the encryption key first. Oba does not change the file in that case. If the key is correct, the file is damaged: restore the last backup.
 
 ## Log Management
 

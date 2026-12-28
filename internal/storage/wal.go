@@ -2,9 +2,11 @@
 package storage
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
-	"io"
+	"fmt"
+	"iter"
 	"os"
 	"sync"
 
@@ -32,7 +34,12 @@ var (
 	ErrWALInvalidLSN   = errors.New("invalid LSN")
 	ErrWALReadPastEnd  = errors.New("read past end of WAL")
 	ErrWALRecordLength = errors.New("invalid WAL record length")
+	ErrWALReadOnly     = errors.New("WAL is read-only")
+	ErrWALFailed       = errors.New("WAL is unusable after a failed write")
 )
+
+// errWALIncomplete reports a record that ends after the end of the file.
+var errWALIncomplete = fmt.Errorf("%w: incomplete record", ErrWALCorrupted)
 
 // WAL represents the Write-Ahead Log for durability and crash recovery.
 // All modifications are logged to the WAL before being applied to data pages,
@@ -41,10 +48,17 @@ type WAL struct {
 	file       *os.File
 	path       string
 	currentLSN uint64
-	buffer     []byte
-	bufferPos  int
 	mu         sync.Mutex
 	closed     bool
+	readOnly   bool
+
+	// size is the length of the valid records in the file. The records in
+	// buffer follow them.
+	size   int64
+	buffer []byte
+
+	// failed is set when the file no longer has a known content.
+	failed error
 
 	// Index for fast LSN lookup: maps LSN to file offset
 	lsnIndex map[uint64]int64
@@ -64,247 +78,296 @@ func OpenWALWithEncryption(path string, encryptionKey *crypto.EncryptionKey) (*W
 	if err != nil {
 		return nil, err
 	}
+	return newWAL(file, path, encryptionKey, false)
+}
 
+// OpenWALReadOnly opens an existing WAL file for reading. It never changes the
+// file.
+func OpenWALReadOnly(path string, encryptionKey *crypto.EncryptionKey) (*WAL, error) {
+	file, err := os.Open(path) // #nosec G304 -- fixed file name in the operator's data directory
+	if err != nil {
+		return nil, err
+	}
+	return newWAL(file, path, encryptionKey, true)
+}
+
+func newWAL(file *os.File, path string, encryptionKey *crypto.EncryptionKey, readOnly bool) (*WAL, error) {
 	wal := &WAL{
 		file:          file,
 		path:          path,
-		currentLSN:    0,
-		buffer:        make([]byte, WALBufferSize),
-		bufferPos:     0,
-		closed:        false,
-		lsnIndex:      make(map[uint64]int64),
+		readOnly:      readOnly,
 		encryptionKey: encryptionKey,
 	}
-
-	// Recover existing records and rebuild LSN index
 	if err := wal.recover(); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-
 	return wal, nil
 }
 
-// recover reads existing WAL records and rebuilds the LSN index.
+// recover reads the records of the file and rebuilds the LSN index. It drops an
+// incomplete last record, which a crash during a write leaves behind.
 func (w *WAL) recover() error {
-	// Seek to beginning
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-
-	// Get file size
 	info, err := w.file.Stat()
 	if err != nil {
 		return err
 	}
-
 	fileSize := info.Size()
-	if fileSize == 0 {
-		// Empty WAL, start fresh with LSN 1
-		w.currentLSN = 1
+
+	w.size = 0
+	w.buffer = nil
+	w.lsnIndex = make(map[uint64]int64)
+	w.currentLSN = max(w.currentLSN, 1)
+
+	for w.size < fileSize {
+		record, next, err := w.readRecord(w.size, fileSize)
+		if err != nil {
+			return w.dropTornTail(fileSize, err)
+		}
+		w.lsnIndex[record.LSN] = w.size
+		w.currentLSN = max(w.currentLSN, record.LSN+1)
+		w.size = next
+	}
+	return nil
+}
+
+// dropTornTail removes the unreadable end of the file, which starts at w.size.
+// It keeps the file and returns an error when that end is no torn write: a
+// wrong encryption key or damage in the middle must not erase the log.
+func (w *WAL) dropTornTail(fileSize int64, cause error) error {
+	if !errors.Is(cause, ErrWALCorrupted) {
+		return cause
+	}
+	torn, err := w.isTornTail(fileSize, cause)
+	if err != nil {
+		return err
+	}
+	if !torn {
+		return fmt.Errorf("%s: record at offset %d: %w", w.path, w.size, cause)
+	}
+	if w.readOnly {
 		return nil
 	}
-
-	// Read all records to rebuild index
-	var offset int64 = 0
-	var maxLSN uint64 = 0
-
-	for offset < fileSize {
-		// Read record length
-		lengthBuf := make([]byte, WALRecordLengthSize)
-		n, err := w.file.ReadAt(lengthBuf, offset)
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return err
-		}
-		if n < WALRecordLengthSize {
-			// Incomplete length prefix, truncate here
-			break
-		}
-
-		recordLen := binary.LittleEndian.Uint32(lengthBuf)
-		if recordLen == 0 || recordLen > WALMaxRecordSize {
-			// Invalid record length, truncate here
-			break
-		}
-
-		// Read record data
-		recordBuf := make([]byte, recordLen)
-		n, err = w.file.ReadAt(recordBuf, offset+WALRecordLengthSize)
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return err
-		}
-		if n < int(recordLen) {
-			// Incomplete record, truncate here
-			break
-		}
-
-		// Decrypt if encryption is enabled
-		if w.encryptionKey != nil {
-			decrypted, err := w.encryptionKey.Decrypt(recordBuf)
-			if err != nil {
-				// Corrupted or wrong key, truncate here
-				break
-			}
-			recordBuf = decrypted
-		}
-
-		// Deserialize and validate record
-		record := &WALRecord{}
-		if err := record.DeserializeAndValidate(recordBuf); err != nil {
-			// Corrupted record, truncate here
-			break
-		}
-
-		// Add to index
-		w.lsnIndex[record.LSN] = offset
-
-		// Track max LSN
-		if record.LSN > maxLSN {
-			maxLSN = record.LSN
-		}
-
-		// Move to next record
-		offset += WALRecordLengthSize + int64(recordLen)
-	}
-
-	// Set current LSN to max + 1
-	if len(w.lsnIndex) > 0 {
-		w.currentLSN = maxLSN + 1
-	} else {
-		w.currentLSN = 1
-	}
-
-	// Truncate file to valid portion
-	if err := w.file.Truncate(offset); err != nil {
+	if err := w.file.Truncate(w.size); err != nil {
 		return err
 	}
+	return w.file.Sync()
+}
 
-	// Seek to end for appending
-	if _, err := w.file.Seek(0, io.SeekEnd); err != nil {
-		return err
+// isTornTail reports whether the bytes from w.size to the end of the file are
+// the rest of one interrupted write. No committed transaction can follow such a
+// write.
+func (w *WAL) isTornTail(fileSize int64, cause error) (bool, error) {
+	if w.size == 0 {
+		return errors.Is(cause, errWALIncomplete), nil
 	}
+	tail := make([]byte, fileSize-w.size)
+	if _, err := w.file.ReadAt(tail, w.size); err != nil {
+		return false, err
+	}
+	if len(tail) >= WALRecordLengthSize {
+		end := WALRecordLengthSize + int64(binary.LittleEndian.Uint32(tail))
+		if end == int64(len(tail)) {
+			return true, nil // The last record of the file
+		}
+	}
+	for i := 1; i < len(tail); i++ {
+		record, _, err := w.parseRecord(tail[i:])
+		if err == nil && record.Type == WALCommit && len(record.NewData) > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
 
+// readRecord reads the record at offset and returns the offset after it. The
+// records of the file end at limit.
+func (w *WAL) readRecord(offset, limit int64) (*WALRecord, int64, error) {
+	var prefix [WALRecordLengthSize]byte
+	if limit-offset < WALRecordLengthSize {
+		return nil, 0, errWALIncomplete
+	}
+	if _, err := w.file.ReadAt(prefix[:], offset); err != nil {
+		return nil, 0, err
+	}
+	length := int64(binary.LittleEndian.Uint32(prefix[:]))
+	if err := checkRecordLength(length, limit-offset-WALRecordLengthSize); err != nil {
+		return nil, 0, err
+	}
+	body := make([]byte, length)
+	if _, err := w.file.ReadAt(body, offset+WALRecordLengthSize); err != nil {
+		return nil, 0, err
+	}
+	record, err := w.decodeRecord(body)
+	if err != nil {
+		return nil, 0, err
+	}
+	return record, offset + WALRecordLengthSize + length, nil
+}
+
+// parseRecord reads the record at the start of buf and returns its size with
+// the length prefix.
+func (w *WAL) parseRecord(buf []byte) (*WALRecord, int64, error) {
+	if len(buf) < WALRecordLengthSize {
+		return nil, 0, errWALIncomplete
+	}
+	length := int64(binary.LittleEndian.Uint32(buf))
+	if err := checkRecordLength(length, int64(len(buf)-WALRecordLengthSize)); err != nil {
+		return nil, 0, err
+	}
+	end := WALRecordLengthSize + length
+	record, err := w.decodeRecord(buf[WALRecordLengthSize:end])
+	return record, end, err
+}
+
+func checkRecordLength(length, available int64) error {
+	if length < WALRecordHeaderSize || length > WALMaxRecordSize {
+		return fmt.Errorf("%w: %w", ErrWALCorrupted, ErrWALRecordLength)
+	}
+	if length > available {
+		return errWALIncomplete
+	}
 	return nil
+}
+
+// decodeRecord decrypts and checks the body of a record.
+func (w *WAL) decodeRecord(body []byte) (*WALRecord, error) {
+	if w.encryptionKey != nil {
+		plain, err := w.encryptionKey.Decrypt(body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: wrong encryption key or damaged record: %w", ErrWALCorrupted, err)
+		}
+		body = plain
+	}
+	record := &WALRecord{}
+	if err := record.DeserializeAndValidate(body); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrWALCorrupted, err)
+	}
+	return record, nil
+}
+
+// encodeRecord returns the record as it stands in the file, with its length
+// prefix.
+func (w *WAL) encodeRecord(record *WALRecord) ([]byte, error) {
+	body, err := record.Serialize()
+	if err != nil {
+		return nil, err
+	}
+	if w.encryptionKey != nil {
+		if body, err = w.encryptionKey.Encrypt(body); err != nil {
+			return nil, err
+		}
+	}
+	if len(body) > WALMaxRecordSize {
+		return nil, ErrWALDataTooLarge
+	}
+	frame := make([]byte, WALRecordLengthSize, WALRecordLengthSize+len(body))
+	binary.LittleEndian.PutUint32(frame, uint32(len(body))) // #nosec G115 -- at most WALMaxRecordSize
+	return append(frame, body...), nil
+}
+
+// writable returns the reason why the log takes no more records.
+func (w *WAL) writable() error {
+	switch {
+	case w.closed:
+		return ErrWALClosed
+	case w.readOnly:
+		return ErrWALReadOnly
+	default:
+		return w.failed
+	}
 }
 
 // Append writes a WAL record and returns its LSN.
 // The record's LSN field will be set to the assigned LSN.
+// The record is durable after the next Sync.
 func (w *WAL) Append(record *WALRecord) (uint64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed {
-		return 0, ErrWALClosed
+	if err := w.writable(); err != nil {
+		return 0, err
 	}
+	return w.append(record)
+}
 
-	// Assign LSN
+func (w *WAL) append(record *WALRecord) (uint64, error) {
 	record.LSN = w.currentLSN
-
-	// Serialize record
-	recordBuf, err := record.Serialize()
+	frame, err := w.encodeRecord(record)
 	if err != nil {
 		return 0, err
 	}
-
-	// Encrypt if encryption is enabled
-	if w.encryptionKey != nil {
-		recordBuf, err = w.encryptionKey.Encrypt(recordBuf)
-		if err != nil {
-			return 0, err
-		}
-	}
-
-	recordLen := uint32(len(recordBuf))
-	totalSize := WALRecordLengthSize + int(recordLen)
-
-	// Get current file position for index
-	filePos, err := w.file.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return 0, err
-	}
-
-	var indexOffset int64
-
-	if totalSize <= len(w.buffer) {
-		// Record fits in buffer: use buffered write
-		if w.bufferPos+totalSize > len(w.buffer) {
-			if err := w.flushBuffer(); err != nil {
-				return 0, err
-			}
-			filePos, err = w.file.Seek(0, io.SeekCurrent)
-			if err != nil {
-				return 0, err
-			}
-		}
-
-		indexOffset = filePos + int64(w.bufferPos)
-
-		binary.LittleEndian.PutUint32(w.buffer[w.bufferPos:], recordLen)
-		w.bufferPos += WALRecordLengthSize
-
-		copy(w.buffer[w.bufferPos:], recordBuf)
-		w.bufferPos += int(recordLen)
-	} else {
-		// Record larger than buffer: flush existing buffer, then write in chunks
+	if len(w.buffer)+len(frame) > WALBufferSize {
 		if err := w.flushBuffer(); err != nil {
 			return 0, err
 		}
+	}
+	w.lsnIndex[record.LSN] = w.size + int64(len(w.buffer))
+	w.buffer = append(w.buffer, frame...)
+	w.currentLSN++
+	return record.LSN, nil
+}
 
-		filePos, err = w.file.Seek(0, io.SeekCurrent)
-		if err != nil {
-			return 0, err
-		}
-		indexOffset = filePos
+// AppendSync writes a record and returns when it is on disk. When it returns an
+// error, the log does not hold the record.
+func (w *WAL) AppendSync(record *WALRecord) (uint64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 
-		// Write length prefix directly to file
-		lengthBuf := make([]byte, WALRecordLengthSize)
-		binary.LittleEndian.PutUint32(lengthBuf, recordLen)
-		if _, err := w.file.Write(lengthBuf); err != nil {
-			return 0, err
-		}
-
-		// Write record data in buffer-sized chunks
-		remaining := recordBuf
-		for len(remaining) > 0 {
-			chunkSize := len(remaining)
-			if chunkSize > len(w.buffer) {
-				chunkSize = len(w.buffer)
-			}
-			if _, err := w.file.Write(remaining[:chunkSize]); err != nil {
-				return 0, err
-			}
-			remaining = remaining[chunkSize:]
-		}
+	if err := w.writable(); err != nil {
+		return 0, err
+	}
+	if err := w.flushBuffer(); err != nil {
+		return 0, err
 	}
 
-	// Add to index
-	w.lsnIndex[record.LSN] = indexOffset
-
-	// Increment LSN
-	lsn := w.currentLSN
-	w.currentLSN++
-
+	start := w.size
+	lsn, err := w.append(record)
+	if err != nil {
+		return 0, err
+	}
+	if err := w.flushAndSync(); err != nil {
+		return 0, w.dropRecord(lsn, start, err)
+	}
 	return lsn, nil
 }
 
-// flushBuffer writes the buffer contents to the file.
+// dropRecord takes back the last record, which starts at offset. When that
+// fails too, the log takes no more records, because the record can still reach
+// the disk.
+func (w *WAL) dropRecord(lsn uint64, offset int64, cause error) error {
+	delete(w.lsnIndex, lsn)
+	w.buffer = w.buffer[:0]
+	w.size = offset
+	err := w.file.Truncate(offset)
+	if err == nil {
+		err = w.file.Sync()
+	}
+	if err != nil {
+		w.failed = fmt.Errorf("%w: %w", ErrWALFailed, errors.Join(cause, err))
+		return w.failed
+	}
+	return cause
+}
+
+// flushBuffer writes the buffer contents to the file. A failed write is
+// repeated at the same offset by the next flush.
 func (w *WAL) flushBuffer() error {
-	if w.bufferPos == 0 {
+	if len(w.buffer) == 0 {
 		return nil
 	}
-
-	_, err := w.file.Write(w.buffer[:w.bufferPos])
-	if err != nil {
+	if _, err := w.file.WriteAt(w.buffer, w.size); err != nil {
 		return err
 	}
-
-	w.bufferPos = 0
+	w.size += int64(len(w.buffer))
+	w.buffer = w.buffer[:0]
 	return nil
+}
+
+func (w *WAL) flushAndSync() error {
+	if err := w.flushBuffer(); err != nil {
+		return err
+	}
+	return w.file.Sync()
 }
 
 // Sync ensures all WAL records are durably written to disk.
@@ -312,17 +375,31 @@ func (w *WAL) Sync() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed {
-		return ErrWALClosed
-	}
-
-	// Flush buffer first
-	if err := w.flushBuffer(); err != nil {
+	if err := w.writable(); err != nil {
 		return err
 	}
+	return w.flushAndSync()
+}
 
-	// Sync to disk
-	return w.file.Sync()
+// Rewrite atomically replaces the content of the log with the given records.
+// The LSNs continue after the last one of the old content. When it fails, the
+// log keeps the old content.
+func (w *WAL) Rewrite(records iter.Seq[*WALRecord]) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if err := w.writable(); err != nil {
+		return err
+	}
+	return w.replace(func(next *walImage) error {
+		for record := range records {
+			record.LSN = next.currentLSN
+			if err := next.add(w, record); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Truncate removes all WAL records with LSN less than or equal to the given LSN.
@@ -331,162 +408,98 @@ func (w *WAL) Truncate(lsn uint64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed {
-		return ErrWALClosed
-	}
-
-	// Flush buffer first
-	if err := w.flushBuffer(); err != nil {
+	if err := w.writable(); err != nil {
 		return err
 	}
-
-	// Find the offset of the first record after the truncation point
-	var truncateOffset int64 = -1
-	var minLSNAfter uint64 = 0
-
-	for recordLSN, offset := range w.lsnIndex {
-		if recordLSN > lsn {
-			if truncateOffset == -1 || offset < truncateOffset {
-				truncateOffset = offset
-				minLSNAfter = recordLSN
-			}
-		}
-	}
-
-	// If no records after truncation point, truncate entire file
-	if truncateOffset == -1 {
-		// Remove all entries from index
-		w.lsnIndex = make(map[uint64]int64)
-
-		// Truncate file to zero
-		if err := w.file.Truncate(0); err != nil {
-			return err
-		}
-
-		// Seek to beginning
-		if _, err := w.file.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-
-		return nil
-	}
-
-	// Read remaining records
-	remainingData, err := w.readFromOffset(truncateOffset)
-	if err != nil {
-		return err
-	}
-
-	// Truncate file
-	if err := w.file.Truncate(0); err != nil {
-		return err
-	}
-
-	// Seek to beginning
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-
-	// Write remaining data
-	if len(remainingData) > 0 {
-		if _, err := w.file.Write(remainingData); err != nil {
-			return err
-		}
-	}
-
-	// Rebuild index with new offsets
-	newIndex := make(map[uint64]int64)
-	var offset int64 = 0
-
-	for recordLSN := range w.lsnIndex {
-		if recordLSN > lsn {
-			// Calculate new offset based on order
-			newIndex[recordLSN] = offset
-			// We need to recalculate offsets properly
-		}
-	}
-
-	// Re-read to rebuild index properly
-	w.lsnIndex = make(map[uint64]int64)
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-
-	// Rebuild index by reading records
-	info, err := w.file.Stat()
-	if err != nil {
-		return err
-	}
-
-	fileSize := info.Size()
-	offset = 0
-
-	for offset < fileSize {
-		lengthBuf := make([]byte, WALRecordLengthSize)
-		n, err := w.file.ReadAt(lengthBuf, offset)
-		if err != nil || n < WALRecordLengthSize {
-			break
-		}
-
-		recordLen := binary.LittleEndian.Uint32(lengthBuf)
-		if recordLen == 0 || recordLen > WALMaxRecordSize {
-			break
-		}
-
-		recordBuf := make([]byte, recordLen)
-		n, err = w.file.ReadAt(recordBuf, offset+WALRecordLengthSize)
-		if err != nil || n < int(recordLen) {
-			break
-		}
-
-		// Decrypt if encryption is enabled
-		if w.encryptionKey != nil {
-			decrypted, err := w.encryptionKey.Decrypt(recordBuf)
+	return w.replace(func(next *walImage) error {
+		for offset := int64(0); offset < w.size; {
+			record, end, err := w.readRecord(offset, w.size)
 			if err != nil {
-				break
+				return err
 			}
-			recordBuf = decrypted
+			if record.LSN > lsn {
+				if err := next.add(w, record); err != nil {
+					return err
+				}
+			}
+			offset = end
 		}
+		return nil
+	})
+}
 
-		record := &WALRecord{}
-		if err := record.Deserialize(recordBuf); err != nil {
-			break
-		}
+// walImage is the new content of a log while it is written.
+type walImage struct {
+	out        *bufio.Writer
+	size       int64
+	currentLSN uint64
+	lsnIndex   map[uint64]int64
+}
 
-		w.lsnIndex[record.LSN] = offset
-		offset += WALRecordLengthSize + int64(recordLen)
-	}
-
-	// Seek to end
-	if _, err := w.file.Seek(0, io.SeekEnd); err != nil {
+func (n *walImage) add(w *WAL, record *WALRecord) error {
+	frame, err := w.encodeRecord(record)
+	if err != nil {
 		return err
 	}
-
-	// Ensure minLSNAfter is used to avoid unused variable error
-	_ = minLSNAfter
-
+	if _, err := n.out.Write(frame); err != nil {
+		return err
+	}
+	n.lsnIndex[record.LSN] = n.size
+	n.size += int64(len(frame))
+	n.currentLSN = max(n.currentLSN, record.LSN+1)
 	return nil
 }
 
-// readFromOffset reads all data from the given offset to end of file.
-func (w *WAL) readFromOffset(offset int64) ([]byte, error) {
-	info, err := w.file.Stat()
+// replace writes a new content to a temporary file and puts it in place of the
+// log file.
+func (w *WAL) replace(fill func(next *walImage) error) error {
+	if err := w.flushBuffer(); err != nil {
+		return err
+	}
+	staged, err := fsutil.Stage(w.path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	size := info.Size() - offset
-	if size <= 0 {
-		return nil, nil
+	next := &walImage{
+		out:        bufio.NewWriterSize(staged, WALBufferSize),
+		currentLSN: w.currentLSN,
+		lsnIndex:   make(map[uint64]int64),
 	}
-
-	data := make([]byte, size)
-	_, err = w.file.ReadAt(data, offset)
-	if err != nil && err != io.EOF {
-		return nil, err
+	err = fill(next)
+	if err == nil {
+		err = next.out.Flush()
 	}
+	if err != nil {
+		return errors.Join(err, staged.Discard())
+	}
+	return w.swap(staged, next)
+}
 
-	return data, nil
+// swap puts the staged file in place. The log file is closed during the
+// rename, because Windows does not replace an open file.
+func (w *WAL) swap(staged *fsutil.Staged, next *walImage) error {
+	closeErr := w.file.Close()
+	commitErr := fsutil.Commit(staged)
+
+	file, err := fsutil.OpenFile(w.path, os.O_RDWR)
+	if err != nil {
+		w.failed = fmt.Errorf("%w: %w", ErrWALFailed, errors.Join(closeErr, commitErr, err))
+		return w.failed
+	}
+	w.file = file
+
+	if err := errors.Join(closeErr, commitErr); err != nil {
+		// The path can hold the old or the new content now.
+		if readErr := w.recover(); readErr != nil {
+			w.failed = fmt.Errorf("%w: %w", ErrWALFailed, errors.Join(err, readErr))
+			return w.failed
+		}
+		return err
+	}
+	w.size = next.size
+	w.lsnIndex = next.lsnIndex
+	w.currentLSN = next.currentLSN
+	return nil
 }
 
 // Iterator returns a WAL iterator starting from the given LSN. When the
@@ -519,19 +532,12 @@ func (w *WAL) Close() error {
 	if w.closed {
 		return nil
 	}
-
-	// Flush buffer
-	if err := w.flushBuffer(); err != nil {
-		return err
-	}
-
-	// Sync to disk
-	if err := w.file.Sync(); err != nil {
-		return err
-	}
-
 	w.closed = true
-	return w.file.Close()
+
+	if w.readOnly || w.failed != nil {
+		return w.file.Close()
+	}
+	return errors.Join(w.flushAndSync(), w.file.Close())
 }
 
 // WALIterator iterates over WAL records in order.
@@ -554,29 +560,29 @@ func (it *WALIterator) Next() bool {
 	// Find the offset for current LSN
 	offset, exists := it.wal.lsnIndex[it.currentLSN]
 	if !exists {
-		// Try to find next available LSN
-		var nextLSN uint64 = 0
-		var nextOffset int64 = -1
-
-		for lsn, off := range it.wal.lsnIndex {
-			if lsn >= it.currentLSN {
-				if nextLSN == 0 || lsn < nextLSN {
-					nextLSN = lsn
-					nextOffset = off
-				}
-			}
-		}
-
-		if nextLSN == 0 {
+		lsn, found := it.wal.nextLSN(it.currentLSN)
+		if !found {
 			return false
 		}
-
-		it.currentLSN = nextLSN
-		offset = nextOffset
+		it.currentLSN = lsn
+		offset = it.wal.lsnIndex[lsn]
 	}
 
 	it.offset = offset
 	return true
+}
+
+// nextLSN returns the lowest LSN in the log that is not below lsn.
+func (w *WAL) nextLSN(lsn uint64) (uint64, bool) {
+	var next uint64
+	found := false
+	for candidate := range w.lsnIndex {
+		if candidate >= lsn && (!found || candidate < next) {
+			next = candidate
+			found = true
+		}
+	}
+	return next, found
 }
 
 // Record returns the current WAL record.
@@ -588,43 +594,8 @@ func (it *WALIterator) Record() (*WALRecord, error) {
 	it.wal.mu.Lock()
 	defer it.wal.mu.Unlock()
 
-	// Read record length
-	lengthBuf := make([]byte, WALRecordLengthSize)
-	n, err := it.wal.file.ReadAt(lengthBuf, it.offset)
+	record, _, err := it.wal.readRecord(it.offset, it.wal.size)
 	if err != nil {
-		return nil, err
-	}
-	if n < WALRecordLengthSize {
-		return nil, ErrWALRecordLength
-	}
-
-	recordLen := binary.LittleEndian.Uint32(lengthBuf)
-	if recordLen == 0 || recordLen > WALMaxRecordSize {
-		return nil, ErrWALRecordLength
-	}
-
-	// Read record data
-	recordBuf := make([]byte, recordLen)
-	n, err = it.wal.file.ReadAt(recordBuf, it.offset+WALRecordLengthSize)
-	if err != nil {
-		return nil, err
-	}
-	if n < int(recordLen) {
-		return nil, ErrWALRecordLength
-	}
-
-	// Decrypt if encryption is enabled
-	if it.wal.encryptionKey != nil {
-		decrypted, err := it.wal.encryptionKey.Decrypt(recordBuf)
-		if err != nil {
-			return nil, err
-		}
-		recordBuf = decrypted
-	}
-
-	// Deserialize record
-	record := &WALRecord{}
-	if err := record.DeserializeAndValidate(recordBuf); err != nil {
 		return nil, err
 	}
 

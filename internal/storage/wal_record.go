@@ -42,6 +42,10 @@ const (
 	WALCheckpoint
 	// WALCompensation is a Compensation Log Record (CLR) written during undo for idempotency.
 	WALCompensation
+	// WALImage starts a complete copy of the database. The commit records after
+	// it hold every live entry and then every later change, so a log with an
+	// image needs no other file to rebuild the entries.
+	WALImage
 )
 
 // String returns the string representation of a WALType.
@@ -59,6 +63,8 @@ func (t WALType) String() string {
 		return "Checkpoint"
 	case WALCompensation:
 		return "Compensation"
+	case WALImage:
+		return "Image"
 	default:
 		return "Unknown"
 	}

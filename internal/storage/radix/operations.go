@@ -2,9 +2,59 @@ package radix
 
 import (
 	"errors"
+	"fmt"
+	"iter"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
+
+// Location is the storage location of an entry.
+type Location struct {
+	DN     string
+	PageID storage.PageID
+	SlotID uint16
+}
+
+// Load replaces the content of the tree in memory with the given entries. It
+// writes nothing to disk; Persist does that.
+func (t *RadixTree) Load(entries iter.Seq[Location]) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.root = NewRootNode()
+	t.markDirty()
+	for entry := range entries {
+		components, err := ParseDN(entry.DN)
+		if err != nil {
+			return fmt.Errorf("load %q: %w", entry.DN, err)
+		}
+		// Two spellings of a DN lead to one node, as with Insert.
+		if err := t.insertNode(components, entry.PageID, entry.SlotID); err != nil && !errors.Is(err, ErrEntryExists) {
+			return fmt.Errorf("load %q: %w", entry.DN, err)
+		}
+	}
+	return nil
+}
+
+// insertNode adds the entry in memory. The caller holds the lock.
+func (t *RadixTree) insertNode(components []string, pageID storage.PageID, slotID uint16) error {
+	// Traverse to the node, creating intermediate nodes as needed
+	node, _ := t.traverseToNode(components, true)
+	if node == nil {
+		return ErrTreeNotInitialized
+	}
+	if node.HasEntry {
+		return ErrEntryExists
+	}
+	node.SetEntry(pageID, slotID)
+
+	// SetEntry already increments the node's own count, so only the ancestors
+	// are left.
+	if node.Parent != nil {
+		node.Parent.PropagateSubtreeCountChange(1)
+	}
+	return nil
+}
 
 // Insert adds a new DN to the tree with the given page and slot location.
 // If the DN already exists, it returns ErrEntryExists.
@@ -25,25 +75,8 @@ func (t *RadixTree) Insert(dn string, pageID storage.PageID, slotID uint16) erro
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// Traverse to the node, creating intermediate nodes as needed
-	node, _ := t.traverseToNode(components, true)
-	if node == nil {
-		return ErrTreeNotInitialized
-	}
-
-	// Check if entry already exists
-	if node.HasEntry {
-		return ErrEntryExists
-	}
-
-	// Set the entry
-	node.SetEntry(pageID, slotID)
-
-	// Propagate subtree count change up to root
-	// Note: SetEntry already increments the node's own count,
-	// but we need to propagate to ancestors
-	if node.Parent != nil {
-		node.Parent.PropagateSubtreeCountChange(1)
+	if err := t.insertNode(components, pageID, slotID); err != nil {
+		return err
 	}
 
 	// Mark tree as dirty and persist

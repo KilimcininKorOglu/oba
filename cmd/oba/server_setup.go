@@ -110,6 +110,7 @@ func newServerLogger(cfg *config.Config) logging.Logger {
 func (s *LDAPServer) setupStorage() error {
 	opts := storage.DefaultEngineOptions().
 		WithPageSize(s.config.Storage.PageSize).
+		WithCheckpointInterval(s.config.Storage.CheckpointInterval).
 		WithCreateIfNotExists(true).
 		WithSyncOnWrite(true)
 

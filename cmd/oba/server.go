@@ -20,7 +20,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/raft"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
 	"github.com/KilimcininKorOglu/oba/internal/server"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
 // Server errors.
@@ -38,7 +38,7 @@ type LDAPServer struct {
 	logger                  logging.Logger
 	handler                 *server.Handler
 	backend                 *backend.ObaBackend
-	engine                  *engine.ObaDB
+	engine                  storage.StorageEngine
 	clusterBackend          *raft.ClusterBackend
 	listener                net.Listener
 	tlsListener             net.Listener

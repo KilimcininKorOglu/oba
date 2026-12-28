@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // FileMode is the permission of every file Oba creates.
@@ -66,6 +67,15 @@ func WriteFileFunc(path string, write func(f *os.File) error) error {
 		return join(err, s.Discard())
 	}
 	return Commit(s)
+}
+
+// Rename puts the file at oldPath in place of newPath and makes the change
+// durable. Both paths are in the same directory.
+func Rename(oldPath, newPath string) error {
+	if err := os.Rename(oldPath, newPath); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(newPath))
 }
 
 // CloseInto closes c and adds a close error to *err. Defer it in a function

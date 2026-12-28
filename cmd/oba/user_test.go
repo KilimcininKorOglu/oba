@@ -312,7 +312,7 @@ func TestUserAddCmdImpl_Success(t *testing.T) {
 		stdout:         &stdout,
 		stderr:         &stderr,
 		passwordReader: &mockPasswordReader{passwords: []string{}},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 
 	dn := "uid=testuser,ou=users,dc=example,dc=com"
@@ -338,7 +338,7 @@ func TestUserAddCmdImpl_WithPassword(t *testing.T) {
 		stdout:         &stdout,
 		stderr:         &stderr,
 		passwordReader: &mockPasswordReader{passwords: []string{"testpass123", "testpass123"}},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 
 	dn := "uid=testuser,ou=users,dc=example,dc=com"
@@ -360,7 +360,7 @@ func TestUserAddCmdImpl_PasswordMismatch(t *testing.T) {
 		stdout:         &stdout,
 		stderr:         &stderr,
 		passwordReader: &mockPasswordReader{passwords: []string{"password1", "password2"}},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 
 	dn := "uid=testuser,ou=users,dc=example,dc=com"
@@ -392,7 +392,7 @@ func TestUserDeleteCmdImpl_NotFound(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: engine.Open,
+		openDB: openEngine,
 	}
 
 	exitCode := impl.userDeleteCmdImpl([]string{"-dn", "uid=nonexistent,dc=example,dc=com", "-data-dir", tmpDir})
@@ -424,7 +424,7 @@ func TestUserPasswdCmdImpl_PasswordMismatch(t *testing.T) {
 		stdout:         &stdout,
 		stderr:         &stderr,
 		passwordReader: &mockPasswordReader{passwords: []string{"password1", "password2"}},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 
 	exitCode := impl.userPasswdCmdImpl([]string{"-dn", "uid=test,dc=example,dc=com", "-data-dir", tmpDir})
@@ -456,7 +456,7 @@ func TestUserPasswdCmdImpl_NotFound(t *testing.T) {
 		stdout:         &stdout,
 		stderr:         &stderr,
 		passwordReader: &mockPasswordReader{passwords: []string{"newpass", "newpass"}},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 
 	exitCode := impl.userPasswdCmdImpl([]string{"-dn", "uid=nonexistent,dc=example,dc=com", "-data-dir", tmpDir})
@@ -487,7 +487,7 @@ func TestUserLockCmdImpl_NotFound(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: engine.Open,
+		openDB: openEngine,
 	}
 
 	exitCode := impl.userLockCmdImpl([]string{"-dn", "uid=nonexistent,dc=example,dc=com", "-data-dir", tmpDir})
@@ -518,7 +518,7 @@ func TestUserUnlockCmdImpl_NotFound(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: engine.Open,
+		openDB: openEngine,
 	}
 
 	exitCode := impl.userUnlockCmdImpl([]string{"-dn", "uid=nonexistent,dc=example,dc=com", "-data-dir", tmpDir})
@@ -626,7 +626,7 @@ func TestUserCmdImpl_InvalidDataDir(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: engine.Open,
+		openDB: openEngine,
 	}
 
 	// Use a path that doesn't exist and can't be created

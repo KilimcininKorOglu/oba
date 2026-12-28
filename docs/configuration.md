@@ -133,11 +133,11 @@ storage:
 
 Oba creates the following files in the data directory:
 
-| File      | Description                            |
-|-----------|----------------------------------------|
-| data.oba  | Main data file with entries            |
-| index.oba | B+ tree indexes for attribute searches |
-| wal.oba   | Write-ahead log for crash recovery     |
+| File      | Description                                                   |
+|-----------|---------------------------------------------------------------|
+| data.oba  | Page file with the entries that fit one page                  |
+| index.oba | B+ tree indexes for attribute searches, rebuilt after a crash |
+| wal.oba   | All committed entries and changes, the source for every start |
 
 ### Index Configuration
 

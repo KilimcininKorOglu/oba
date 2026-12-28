@@ -64,7 +64,16 @@ type userCmdImpl struct {
 	stderr         io.Writer
 	stdin          io.Reader
 	passwordReader passwordReader
-	openDB         func(path string, opts storage.EngineOptions) (*engine.ObaDB, error)
+	openDB         func(path string, opts storage.EngineOptions) (storage.StorageEngine, error)
+}
+
+// openEngine opens the database in the directory path.
+func openEngine(path string, opts storage.EngineOptions) (storage.StorageEngine, error) {
+	db, err := engine.Open(path, opts)
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
 }
 
 // newUserCmdImpl creates a new userCmdImpl with default dependencies.
@@ -74,7 +83,7 @@ func newUserCmdImpl() *userCmdImpl {
 		stderr:         os.Stderr,
 		stdin:          os.Stdin,
 		passwordReader: &termPasswordReader{stdin: os.Stdin},
-		openDB:         engine.Open,
+		openDB:         openEngine,
 	}
 }
 
@@ -213,7 +222,7 @@ func hashPassword(password string) string {
 
 // withDB opens the database, calls fn and closes the database. Closing writes
 // data to disk, so its error is an error of the command.
-func (u *userCmdImpl) withDB(dataDir string, create bool, fn func(db *engine.ObaDB) error) (err error) {
+func (u *userCmdImpl) withDB(dataDir string, create bool, fn func(db storage.StorageEngine) error) (err error) {
 	opts := storage.DefaultEngineOptions().
 		WithDataDir(dataDir).
 		WithCreateIfNotExists(create)
@@ -229,7 +238,7 @@ func (u *userCmdImpl) withDB(dataDir string, create bool, fn func(db *engine.Oba
 // updateUser changes the entry of a user in one transaction. An error of change
 // leaves the entry as it was.
 func (u *userCmdImpl) updateUser(dataDir, dn string, change func(entry *storage.Entry) error) error {
-	return u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+	return u.withDB(dataDir, false, func(db storage.StorageEngine) error {
 		return storage.Update(db, func(tx any) error {
 			entry, err := db.Get(tx, dn)
 			if errors.Is(err, engine.ErrEntryNotFound) {
@@ -278,7 +287,7 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 
 // addUser stores the entry of a new user.
 func (u *userCmdImpl) addUser(dataDir string, entry *storage.Entry) error {
-	return u.withDB(dataDir, true, func(db *engine.ObaDB) error {
+	return u.withDB(dataDir, true, func(db storage.StorageEngine) error {
 		return storage.Update(db, func(tx any) error {
 			err := db.Put(tx, entry)
 			if errors.Is(err, engine.ErrEntryExists) {
@@ -302,7 +311,7 @@ func (u *userCmdImpl) userDeleteCmdImpl(args []string) int {
 
 // deleteUser removes the entry of a user.
 func (u *userCmdImpl) deleteUser(dataDir, dn string) error {
-	return u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+	return u.withDB(dataDir, false, func(db storage.StorageEngine) error {
 		return storage.Update(db, func(tx any) error {
 			err := db.Delete(tx, dn)
 			if errors.Is(err, engine.ErrEntryNotFound) {
@@ -328,7 +337,7 @@ func (u *userCmdImpl) userListCmdImpl(args []string) int {
 		},
 		run: func(dataDir string) (string, error) {
 			var count int
-			err := u.withDB(dataDir, false, func(db *engine.ObaDB) error {
+			err := u.withDB(dataDir, false, func(db storage.StorageEngine) error {
 				var err error
 				count, err = u.listUsers(db, base)
 				return err
@@ -339,7 +348,7 @@ func (u *userCmdImpl) userListCmdImpl(args []string) int {
 }
 
 // listUsers prints the users under base and returns their number.
-func (u *userCmdImpl) listUsers(db *engine.ObaDB, base string) (int, error) {
+func (u *userCmdImpl) listUsers(db storage.StorageEngine, base string) (int, error) {
 	iter := db.SearchByDN(nil, base, storage.ScopeSubtree)
 	defer iter.Close()
 

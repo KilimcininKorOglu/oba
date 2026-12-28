@@ -3,21 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
-	"path/filepath"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
-	"github.com/KilimcininKorOglu/oba/internal/fsutil"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
-// blockCacheDir puts a file in place of the cache directory, so that closing
-// the database in dir fails.
-func blockCacheDir(t *testing.T, dir string) {
-	t.Helper()
-	if err := fsutil.WriteFile(filepath.Join(dir, engine.CacheDir), nil); err != nil {
-		t.Fatalf("block cache directory: %v", err)
-	}
+var errClose = errors.New("the disk is full")
+
+// failingClose is a database that closes with an error.
+type failingClose struct {
+	storage.StorageEngine
+}
+
+func (db failingClose) Close() error {
+	return errors.Join(errClose, db.StorageEngine.Close())
 }
 
 // newOfflineServer creates a server that opens no port.
@@ -30,12 +32,16 @@ func newOfflineServer(cfg *config.Config, dataDir string) (*LDAPServer, error) {
 
 // A command that could not close the database must not report a success.
 func TestUserCommandReportsFailedClose(t *testing.T) {
-	dir := t.TempDir()
-	blockCacheDir(t, dir)
-
 	var stdout, stderr bytes.Buffer
-	impl := &userCmdImpl{stdout: &stdout, stderr: &stderr, openDB: engine.Open}
-	code := impl.userAddCmdImpl([]string{"-dn", "uid=test,dc=example,dc=com", "-data-dir", dir})
+	impl := &userCmdImpl{
+		stdout: &stdout,
+		stderr: &stderr,
+		openDB: func(path string, opts storage.EngineOptions) (storage.StorageEngine, error) {
+			db, err := openEngine(path, opts)
+			return failingClose{db}, err
+		},
+	}
+	code := impl.userAddCmdImpl([]string{"-dn", "uid=test,dc=example,dc=com", "-data-dir", t.TempDir()})
 
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
@@ -43,14 +49,13 @@ func TestUserCommandReportsFailedClose(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Errorf("stdout = %q, want no success message", stdout.String())
 	}
-	if stderr.Len() == 0 {
-		t.Error("stderr is empty, want the close error")
+	if !strings.Contains(stderr.String(), errClose.Error()) {
+		t.Errorf("stderr = %q, want the close error", stderr.String())
 	}
 }
 
 func TestStopReportsFailedClose(t *testing.T) {
-	dir := t.TempDir()
-	srv, err := newOfflineServer(config.DefaultConfig(), dir)
+	srv, err := newOfflineServer(config.DefaultConfig(), t.TempDir())
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -58,9 +63,9 @@ func TestStopReportsFailedClose(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 
-	blockCacheDir(t, dir)
-	if err := srv.Stop(context.Background()); err == nil {
-		t.Error("Stop() = nil, want the close error of the database")
+	srv.engine = failingClose{srv.engine}
+	if err := srv.Stop(context.Background()); !errors.Is(err, errClose) {
+		t.Errorf("Stop() = %v, want the close error of the database", err)
 	}
 }
 

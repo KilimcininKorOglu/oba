@@ -162,7 +162,8 @@ func (vs *VersionStore) CreateVersionWithLocation(txn *tx.Transaction, dn string
 	// Allocate a page for the new version data
 	pageID, slotID, err := vs.allocateStorage(data)
 	if err != nil {
-		vs.clearActiveWriter(dn, txn.ID)
+		// The DN stays with the transaction, because it can hold an earlier
+		// write to it. The rollback or the commit releases it.
 		return 0, 0, err
 	}
 
@@ -283,19 +284,96 @@ func (vs *VersionStore) CommitVersion(txn *tx.Transaction, commitTS uint64) {
 	vs.mu.RLock()
 	defer vs.mu.RUnlock()
 
-	// Iterate through all versions and commit those belonging to this transaction
-	for dn, version := range vs.versions {
-		current := version
-		for current != nil {
+	for _, dn := range vs.writtenBy(txn.ID) {
+		for current := vs.versions[dn]; current != nil; current = current.GetPrev() {
 			if current.GetTxID() == txn.ID && !current.IsCommitted() {
 				current.Commit(commitTS)
 			}
-			current = current.GetPrev()
 		}
 
 		// Clear the active writer for this DN
 		vs.clearActiveWriter(dn, txn.ID)
 	}
+}
+
+// writtenBy returns the DNs with uncommitted changes of the transaction.
+func (vs *VersionStore) writtenBy(txID uint64) []string {
+	vs.writerMu.RLock()
+	defer vs.writerMu.RUnlock()
+
+	var dns []string
+	for dn, writer := range vs.activeWriters {
+		if writer == txID {
+			dns = append(dns, dn)
+		}
+	}
+	return dns
+}
+
+// EntryState is the content of an entry at one point in time.
+type EntryState struct {
+	DN      string
+	Data    []byte
+	PageID  storage.PageID
+	Deleted bool
+}
+
+func newEntryState(dn string, version *Version) EntryState {
+	pageID, _ := version.GetLocation()
+	return EntryState{
+		DN:      dn,
+		Data:    version.GetData(),
+		PageID:  pageID,
+		Deleted: version.IsDeleted(),
+	}
+}
+
+// Changes returns the state of every entry that the uncommitted transaction
+// wrote.
+func (vs *VersionStore) Changes(txn *tx.Transaction) []EntryState {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+
+	var changes []EntryState
+	for _, dn := range vs.writtenBy(txn.ID) {
+		// A failed write leaves the DN with the transaction but adds no version.
+		version := vs.versions[dn]
+		if version != nil && version.GetTxID() == txn.ID && !version.IsCommitted() {
+			changes = append(changes, newEntryState(dn, version))
+		}
+	}
+	return changes
+}
+
+// CommittedEntry returns the last committed state of an entry. It returns false
+// when no such entry exists.
+func (vs *VersionStore) CommittedEntry(dn string) (EntryState, bool) {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+	return vs.committedEntry(dn)
+}
+
+func (vs *VersionStore) committedEntry(dn string) (EntryState, bool) {
+	for current := vs.versions[dn]; current != nil; current = current.GetPrev() {
+		if current.IsCommitted() {
+			return newEntryState(dn, current), !current.IsDeleted()
+		}
+	}
+	return EntryState{}, false
+}
+
+// CommittedEntries returns the last committed state of all entries.
+func (vs *VersionStore) CommittedEntries() []EntryState {
+	vs.mu.RLock()
+	defer vs.mu.RUnlock()
+
+	entries := make([]EntryState, 0, len(vs.versions))
+	for dn := range vs.versions {
+		if entry, ok := vs.committedEntry(dn); ok {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
 }
 
 // RollbackVersion removes all uncommitted versions created by the given transaction.
@@ -308,10 +386,9 @@ func (vs *VersionStore) RollbackVersion(txn *tx.Transaction) {
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
 
-	// Iterate through all versions and remove uncommitted ones from this transaction
-	for dn, version := range vs.versions {
+	for _, dn := range vs.writtenBy(txn.ID) {
 		// Find the first version not created by this transaction
-		current := version
+		current := vs.versions[dn]
 		for current != nil && current.GetTxID() == txn.ID && !current.IsCommitted() {
 			current = current.GetPrev()
 		}
@@ -319,13 +396,13 @@ func (vs *VersionStore) RollbackVersion(txn *tx.Transaction) {
 		if current == nil {
 			// All versions were from this transaction, remove the entry
 			delete(vs.versions, dn)
-			// Also remove from cache
-			if vs.cache != nil {
-				vs.cache.Delete(dn)
-			}
-		} else if current != version {
-			// Some versions were removed, update the latest
+		} else {
 			vs.versions[dn] = current
+		}
+
+		// The cache can hold an uncommitted version
+		if vs.cache != nil {
+			vs.cache.Delete(dn)
 		}
 
 		// Clear the active writer for this DN
@@ -393,14 +470,25 @@ func (vs *VersionStore) GetLatestVersion(dn string) *Version {
 	return vs.versions[dn]
 }
 
+// LoadedTimestamp is the commit timestamp of the entries that a database holds
+// when it opens.
+const LoadedTimestamp = 1
+
 // LoadCommittedVersion loads a committed version from disk into the version store.
 // This is used during database initialization to restore persisted data.
 func (vs *VersionStore) LoadCommittedVersion(dn string, data []byte, pageID storage.PageID, slotID uint16) {
 	version := NewVersion(0, data, pageID, slotID)
-	version.CommitTS = 1 // Mark as committed with timestamp 1
+	version.CommitTS = LoadedTimestamp
 
 	vs.mu.Lock()
 	vs.versions[dn] = version
+	vs.mu.Unlock()
+}
+
+// Forget removes an entry that a replayed transaction deleted.
+func (vs *VersionStore) Forget(dn string) {
+	vs.mu.Lock()
+	delete(vs.versions, dn)
 	vs.mu.Unlock()
 }
 
@@ -451,6 +539,9 @@ func (vs *VersionStore) Clear() {
 
 	vs.versions = make(map[string]*Version)
 	vs.activeWriters = make(map[string]uint64)
+	if vs.cache != nil {
+		vs.cache.Clear()
+	}
 }
 
 // GarbageCollect removes old versions that are no longer visible to any active snapshot.
