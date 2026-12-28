@@ -191,8 +191,6 @@ func (t *Transport) readMessage(c *conn, from uint64) (consensus.Message, error)
 		return m, err
 	case m.From != from || m.To != t.config.Credentials.Node:
 		return m, fmt.Errorf("peer: server %d sent a message from %d to %d", from, m.From, m.To)
-	case t.config.Membership.Removed(from):
-		return m, fmt.Errorf("peer: server %d was removed from the cluster", from)
 	}
-	return m, nil
+	return m, t.checkMember(from)
 }

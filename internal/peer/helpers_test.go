@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -58,8 +59,9 @@ type got struct {
 // station is a server whose node only notes what it gets.
 type station struct {
 	*Transport
-	id  uint64
-	got chan got
+	id     uint64
+	got    chan got
+	joined []uint64 // The members that had the data
 
 	mu      sync.Mutex
 	dataID  string
@@ -94,11 +96,13 @@ func (s *station) Adopt(id string) error {
 	return nil
 }
 
-func (s *station) Removed(id uint64) bool {
+func (s *station) Removed(id uint64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.removed[id]
+	return s.removed[id], nil
 }
+
+func (s *station) HadData(id uint64) (bool, error) { return slices.Contains(s.joined, id), nil }
 
 func (s *station) remove(id uint64) {
 	s.mu.Lock()

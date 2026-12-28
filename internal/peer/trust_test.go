@@ -43,7 +43,7 @@ func greet(t *testing.T, to *station, config *tls.Config, dataID string) error {
 	if refusal := wire.NewReader(reply).String(); refusal != "" {
 		return errors.New(refusal)
 	}
-	return frames.writeFrame(encodeMessage(heartbeat(2, to.id, 1)))
+	return errors.Join(frames.writeFrame([]byte{1}), frames.writeFrame(encodeMessage(heartbeat(2, to.id, 1))))
 }
 
 // impostor returns an authority with the names of the real one and its own key.
@@ -164,6 +164,21 @@ func TestNewServerTakesTheDataOfItsCluster(t *testing.T) {
 		t.Error("the server mixes with other data")
 	}
 	testutil.Equal(t, "data after the refusal", joining.DataID(), testData)
+}
+
+// A member that lost its data gets no connection in either direction, and it does
+// not take the ID of the data, because it would pass for a good member then.
+func TestMemberThatLostItsDataIsRefused(t *testing.T) {
+	authority := newAuthority(t)
+	first := newStation(t, authority, 1, testData, echo)
+	first.joined = []uint64{2}
+	empty := newStation(t, authority, 2, "", echo)
+	for name, sides := range map[string][2]*station{"it is called": {first, empty}, "it calls": {empty, first}} {
+		if answer, err := ask(sides[0], sides[1], "x"); err == nil {
+			t.Errorf("%s: answer %q", name, answer)
+		}
+		testutil.Equal(t, name+": data of the empty server", empty.DataID(), "")
+	}
 }
 
 func TestCredentialsAreChecked(t *testing.T) {

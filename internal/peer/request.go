@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"time"
 
@@ -91,8 +90,8 @@ func (t *Transport) answer(c *conn, from uint64) error {
 		if err != nil {
 			return nil // The other side closes an idle connection like this.
 		}
-		if t.config.Membership.Removed(from) {
-			return fmt.Errorf("peer: server %d was removed from the cluster", from)
+		if err := t.checkMember(from); err != nil {
+			return err
 		}
 		c.allowSilence(t.silence)
 		var answer []byte

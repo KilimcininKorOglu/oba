@@ -61,7 +61,11 @@ type Membership interface {
 
 	// Removed tells if the server was removed from the cluster. A server that is
 	// unknown is not refused: this one can be behind and not know it yet.
-	Removed(id uint64) bool
+	Removed(id uint64) (bool, error)
+
+	// HadData tells if the server is a member that had the data. When it comes
+	// without data, it forgot what it confirmed, and its vote is worth nothing.
+	HadData(id uint64) (bool, error)
 }
 
 // Config describes a Transport.
@@ -214,7 +218,7 @@ func (t *Transport) welcome(raw net.Conn) (*conn, uint64, purpose, error) {
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	use, err := t.checkHello(from, hello)
+	use, dataID, err := t.checkHello(from, hello)
 	refusal := ""
 	if err != nil {
 		refusal = err.Error()
@@ -222,29 +226,55 @@ func (t *Transport) welcome(raw net.Conn) (*conn, uint64, purpose, error) {
 	var w wire.Writer
 	w.String(refusal)
 	w.String(t.config.Membership.DataID())
-	return c, from, use, errors.Join(err, c.writeFrame(w.Data()))
+	if err := errors.Join(err, c.writeFrame(w.Data())); err != nil {
+		return nil, 0, 0, err
+	}
+	// The other side can refuse this server after the reply. Only its last word
+	// makes its data the data of a new server.
+	if _, err := c.readFrame(); err != nil {
+		return nil, 0, 0, fmt.Errorf("the other server refuses: %w", err)
+	}
+	return c, from, use, t.agree(from, dataID)
 }
 
-func (t *Transport) checkHello(from uint64, hello []byte) (purpose, error) {
+func (t *Transport) checkHello(from uint64, hello []byte) (purpose, string, error) {
 	r := wire.NewReader(hello)
 	version, use, dataID := r.Byte(), purpose(r.Byte()), r.String()
 	switch {
 	case version != protocolVersion:
-		return 0, fmt.Errorf("peer: server %d speaks version %d of the cluster protocol, this server speaks %d", from, version, protocolVersion)
+		return 0, "", fmt.Errorf("peer: server %d speaks version %d of the cluster protocol, this server speaks %d", from, version, protocolVersion)
 	case r.Done() != nil || use < forSigns || use > forRequests:
-		return 0, wire.ErrMalformed
-	case t.config.Membership.Removed(from):
-		return 0, fmt.Errorf("peer: server %d was removed from the cluster", from)
+		return 0, "", wire.ErrMalformed
 	}
-	return use, t.agree(dataID)
+	err := t.checkMember(from)
+	if t.config.Membership.DataID() != "" {
+		err = errors.Join(err, t.agree(from, dataID))
+	}
+	return use, dataID, err
 }
 
-// agree checks that both servers have the same data. A new server has none yet.
-func (t *Transport) agree(dataID string) error {
-	if dataID == "" || dataID == t.config.Membership.DataID() {
+func (t *Transport) checkMember(id uint64) error {
+	removed, err := t.config.Membership.Removed(id)
+	if removed {
+		return fmt.Errorf("peer: server %d was removed from the cluster", id)
+	}
+	return err
+}
+
+// agree checks that this server and the server id have the same data. A new
+// server has none yet.
+func (t *Transport) agree(id uint64, dataID string) error {
+	if dataID == t.config.Membership.DataID() {
 		return nil
 	}
-	return t.config.Membership.Adopt(dataID)
+	if dataID != "" {
+		return t.config.Membership.Adopt(dataID)
+	}
+	had, err := t.config.Membership.HadData(id)
+	if had {
+		return fmt.Errorf("peer: server %d lost its data: remove it from the cluster, empty its data directory and add it again", id)
+	}
+	return err
 }
 
 // open connects to another server.
@@ -258,7 +288,7 @@ func (t *Transport) open(ctx context.Context, to consensus.Member, use purpose) 
 	}
 	c, secure := t.wrap(raw, func(n net.Conn) *tls.Conn { return tls.Client(n, t.config.Credentials.client(to.ID)) })
 	release := c.closeWith(ctx)
-	if err := t.introduce(ctx, c, secure, use); err != nil {
+	if err := t.introduce(ctx, c, secure, to.ID, use); err != nil {
 		c.cut()
 		return nil, err
 	}
@@ -268,7 +298,7 @@ func (t *Transport) open(ctx context.Context, to consensus.Member, use purpose) 
 	return c, nil
 }
 
-func (t *Transport) introduce(ctx context.Context, c *conn, secure *tls.Conn, use purpose) error {
+func (t *Transport) introduce(ctx context.Context, c *conn, secure *tls.Conn, id uint64, use purpose) error {
 	if err := secure.HandshakeContext(ctx); err != nil {
 		return err
 	}
@@ -291,5 +321,8 @@ func (t *Transport) introduce(ctx context.Context, c *conn, secure *tls.Conn, us
 	if refusal != "" {
 		return fmt.Errorf("%w: %s", ErrRefused, refusal)
 	}
-	return t.agree(dataID)
+	if err := t.agree(id, dataID); err != nil {
+		return err
+	}
+	return c.writeFrame([]byte{1})
 }
