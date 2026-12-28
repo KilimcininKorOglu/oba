@@ -1,0 +1,167 @@
+# Cluster Design
+
+This document defines the replication layer of Oba. The code must follow it. `docs/cluster.md` tells an operator how to use the result.
+
+## Promises
+
+| #  | Promise                                                                               | Proof                                                        |
+|----|---------------------------------------------------------------------------------------|--------------------------------------------------------------|
+| P1 | When one of three servers stops, logins and writes continue on the other two          | Kill the leader and a follower under load                    |
+| P2 | A change that got a success answer is never lost                                      | Kill, network cut and torn write, then compare               |
+| P3 | A write works on every server                                                         | Send each kind of write to each server                       |
+| P4 | A single server and a cluster run the same code                                       | The same backend tests run with one and three members        |
+| P5 | Servers identify each other by certificate, and the traffic between them is encrypted | Connect without, with a foreign and with a wrong certificate |
+| P6 | Members join and leave while the system runs                                          | Change the members under load                                |
+| P7 | Server logs are separate from user data                                               | Log lines do not change the replicated log                   |
+
+A majority of the members must run for a write. With two of three servers down, the last one still answers searches and logins, but it refuses writes.
+
+## Structure
+
+```
+LDAP / REST / CLI
+      |
+   backend        checks rights, policy and schema; builds a command
+      |
+   replica        the only writer: forwards to the leader, waits for the result
+      |
+   consensus      orders the commands (Raft); knows nothing about LDAP
+      |
+   state machine  applies one command in one storage transaction
+      |
+   ObaDB
+```
+
+- A single server is a cluster with one member. It opens no cluster port and needs no certificate. No code asks "is this a cluster?" to select a write path.
+- The backend gets a read-only view of the database. Only the state machine holds the engine that can write, so a write cannot go around the log.
+- The consensus package carries commands as bytes. `acl`, `config`, `rest` and `logging` do not import it.
+
+## One Source of Truth
+
+The replicated log gives the order of all changes. The database is the result of the log up to one index, the applied index.
+
+- The state machine stores the applied index in the same storage transaction as the change. After a crash, both are there or both are missing.
+- At start, the node keeps its database and applies only the log entries after the applied index. It never clears the database.
+- The log is synced to disk before a node confirms an entry. The commit of the database needs no sync of its own, because the log can repeat it.
+- The log is shortened only up to an index that the database has synced to disk.
+
+The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the failed logins and the results of recent requests. They change in the same transaction as the entries.
+
+## Commands
+
+A command is one operation: add, modify, delete, move, change settings, change access rules, record a login result, or change members.
+
+**Before the log**, the leader does everything that depends on time, chance or configuration:
+
+- check the rights of the user, the password policy and the schema
+- hash passwords, and find the stored hash that a password delete names
+- create `entryUUID` and the timestamps
+
+**While it applies the command**, each node does the checks that depend only on the stored data:
+
+- the entry exists, or does not exist yet
+- the parent exists
+- an entry to delete has no children
+- the `uid` is free
+- the target of a move is free and is not below the entry itself
+
+Each node gets the same answer, because these checks read no clock, no random value and no local setting. A refused command changes nothing except the applied index.
+
+The leader holds a lock on the entries of a command from the first check until the command is applied. A move holds the lock for the whole tree. A new leader accepts writes only after it applied every entry of the leaders before it. So no change can come between the check and the result.
+
+A move renames the entry and everything below it in one transaction. It works the same with one and with three members.
+
+## Writes on Every Server
+
+1. A server that is not the leader sends the operation and the DN of the user to the leader over the cluster connection.
+2. The leader checks the rights, orders the command and answers with the result and the index.
+3. The first server waits until it applied that index and then answers the client. The client can read its own change on the same server at once.
+
+Each request has an ID. The state machine stores the results of the last 10,000 requests. When the connection or the leader fails, the server sends the request again with the same ID, and a command that was already applied is not applied twice.
+
+When no leader answers within 10 seconds, the client gets `unavailable` (LDAP 52, HTTP 503). The message says that the result is not known if the request was already sent. The server never reports such a write as failed.
+
+## Reads
+
+Each server answers searches and logins from its own database. A server can be behind the leader by the time of one heartbeat.
+
+A server that lost the majority for longer than the election timeout reports "not ready" at `/api/v1/cluster/ready`, so that the load balancer stops using it. It still answers clients that connect to it directly.
+
+## Failed Logins
+
+The counter of failed logins is replicated, so an attacker cannot use each server for a new set of attempts. Only accounts that exist are counted in the log. Attempts on other names are counted in the memory of the server, so that random names cannot fill the log. Without a majority, the server counts in memory.
+
+## Consensus
+
+Raft, with these rules in addition to the basic algorithm:
+
+- **Pre-vote**: a node asks if it could win before it starts a new term. A node that comes back from a network cut does not disturb the leader.
+- **Quorum check**: a leader that hears from no majority for one election timeout steps down. Its waiting writes get "result not known".
+- **One event loop**: one goroutine owns the whole state. Messages, timers and disk results are events. No other goroutine changes the state.
+- **Clock, network and disk are parameters**, so a test can run thousands of failures from one seed and repeat each one.
+- **Batches**: the entries that wait together are synced together.
+
+The term, the vote and the log are in one file format with a checksum for each record. A damaged last record is dropped, because no node confirmed it. Any other damage stops the node with an error.
+
+Default timing: heartbeat 100 ms, election timeout 1 to 2 s.
+
+### Snapshots
+
+After each `snapshotInterval` entries a node syncs its database and shortens the log. The database is the snapshot, so there is no second copy on the disk. A member that is too far behind gets the content of the leader's database in parts. It writes them to a new directory and replaces its database only when all parts arrived.
+
+## Members
+
+- The members are part of the replicated state. `cluster.peers` in the configuration file counts only at the very first start.
+- One change adds or removes one member. The next change starts only after the one before is complete.
+- A new server starts with an empty data directory and `cluster.join: true`. It gets the data first and has no vote until it has caught up.
+- A leader that removes itself first gives the leadership to another member.
+- A removed server is refused by the others and answers no writes.
+- A single server becomes a cluster when a second member is added.
+
+## Certificates
+
+Each cluster has its own certificate authority. The certificate of a server names the cluster ID and the node ID. TLS 1.3 is the only accepted version.
+
+A connection is accepted only when the certificate comes from the authority of the cluster, names this cluster ID, and names a node ID that is a member. A server that calls node 2 also refuses an answer from node 3.
+
+`oba cluster init-ca` and `oba cluster issue-cert` create the files. The key of the authority is not needed on a running server. With more than one member, a server without certificates does not start. No key is stored in the repository: the Docker setup creates its certificates at the first start.
+
+## Settings and Access Rules
+
+The settings that can change at run time and the access rules are part of the replicated state. The files give the first values. After the first change through the API, every restart uses the stored values.
+
+With one member, the server also writes an API change to the file and takes an edit of the file as a change. With more members the files have no effect after the first change, because the files of the servers can differ.
+
+## Server Logs
+
+Each server writes its logs to its own log database, with its own limit and archive. Log lines never enter the replicated log.
+
+The log API asks all members over the cluster connection and merges the answers by time. The answer names the members that did not reply. The logs of a stopped server are visible again when it is back.
+
+## Commands on the Data Directory
+
+- `oba user` writes to a stopped server only when it is the only member. In a larger cluster it refuses and names the API, because a local change would make the servers different.
+- `oba restore` creates the data of a single server with a new cluster ID. The other servers then join with empty directories.
+
+## Tests
+
+**Simulation** of three and five nodes with a seed: lost, late and repeated messages, network cuts, crashes before and after a sync, torn records, slow disks, member changes. After each step:
+
+- a term has at most one leader
+- no confirmed write is missing on a later leader
+- nodes with the same applied index have the same content
+- a request ID has at most one effect
+
+**Real processes**: `kill -9` of the leader and of a follower under load, and a network cut between containers, then a comparison of all confirmed writes on all servers.
+
+## Order of the Work
+
+Each step ends with passing tests and its own commit. The old package stays in use until step 4.
+
+1. Storage: named values in a transaction, commit without sync, sync on request
+2. Consensus package with the simulation
+3. State machine and commands
+4. Backend and server use the new layer, and `internal/raft` is deleted
+5. Certificates, forwarding between servers and member changes
+6. Server logs on each node, with collection in the API and the panel
+7. Docker setup, operator documentation and the tests with real processes
