@@ -489,18 +489,25 @@ func TestRestoredServerIsAlone(t *testing.T) {
 }
 
 // docs/cluster-design.md: after a restore the other servers join with empty
-// directories. They must get the entries of the backup, which no log holds.
+// directories. They must get the entries of the backup, which no log holds, also
+// when their configuration still names the first members.
 func TestServerJoinsRestoredData(t *testing.T) {
+	for name, join := range map[string]bool{"join": true, "peers": false} {
+		t.Run(name, func(t *testing.T) { checkJoinOfRestoredData(t, join) })
+	}
+}
+
+func checkJoinOfRestoredData(t *testing.T, join bool) {
+	t.Helper()
 	dir := t.TempDir()
 	withMembers(t, dir, 1, consensus.Members{{ID: 1, Addr: "one.example.com:4445"}})
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, RestoredFileName), nil, 0o600))
 
 	c := newCluster(t, 0)
-	one := consensus.Member{ID: 1, Addr: freeAddress(t)}
-	c.first = consensus.Members{one, {ID: 2, Addr: freeAddress(t)}} // The configuration still names the old members.
+	one, two := consensus.Member{ID: 1, Addr: freeAddress(t)}, consensus.Member{ID: 2, Addr: freeAddress(t)}
+	c.first = consensus.Members{one, two}
 	first := c.start(one, dir, false)
-	two := consensus.Member{ID: 2, Addr: freeAddress(t)}
-	second := c.start(two, t.TempDir(), true)
+	second := c.start(two, t.TempDir(), join)
 	testutil.NoError(t, first.AddMember(t.Context(), two.ID, two.Addr))
 	c.waitFor("vote of the second server", func() bool { return c.votes(2) })
 	testutil.NoError(t, second.count(t.Context()))
