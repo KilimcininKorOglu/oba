@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -24,8 +25,7 @@ func reloadCmd(args []string) int {
 	}
 
 	if *help || *helpLong {
-		printReloadUsage(os.Stdout)
-		return 0
+		return showHelp(printReloadUsage)
 	}
 
 	// Get component to reload
@@ -70,11 +70,7 @@ func reloadACL(pidFile string) int {
 	}
 
 	// Parse PID
-	pidStr := string(data)
-	// Trim whitespace
-	for len(pidStr) > 0 && (pidStr[len(pidStr)-1] == '\n' || pidStr[len(pidStr)-1] == '\r' || pidStr[len(pidStr)-1] == ' ') {
-		pidStr = pidStr[:len(pidStr)-1]
-	}
+	pidStr := strings.TrimRight(string(data), "\r\n ")
 
 	pid, err := strconv.Atoi(pidStr)
 	if err != nil {
@@ -101,22 +97,24 @@ func reloadACL(pidFile string) int {
 }
 
 // printReloadUsage prints the reload command usage.
-func printReloadUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: oba reload <component> [options]")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Reload server configuration without restart.")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Components:")
-	fmt.Fprintln(w, "  acl         Reload ACL configuration from file")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  -pid-file   Path to PID file (default: /var/run/oba.pid)")
-	fmt.Fprintln(w, "  -h, -help   Show this help message")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Environment Variables:")
-	fmt.Fprintln(w, "  OBA_PID_FILE  Override PID file path")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Examples:")
-	fmt.Fprintln(w, "  oba reload acl")
-	fmt.Fprintln(w, "  oba reload acl -pid-file /tmp/oba.pid")
+func printReloadUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Usage: oba reload <component> [options]
+
+Reload server configuration without restart.
+
+Components:
+  acl         Reload ACL configuration from file
+
+Options:
+  -pid-file   Path to PID file (default: /var/run/oba.pid)
+  -h, -help   Show this help message
+
+Environment Variables:
+  OBA_PID_FILE  Override PID file path
+
+Examples:
+  oba reload acl
+  oba reload acl -pid-file /tmp/oba.pid
+`)
+	return err
 }

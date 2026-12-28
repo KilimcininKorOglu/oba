@@ -1107,24 +1107,6 @@ func calculateNewDN(oldDN, newRDN, newSuperior string) string {
 	return newRDN
 }
 
-func parseRDN(rdn string) (string, string) {
-	parts := strings.SplitN(rdn, "=", 2)
-	if len(parts) == 2 {
-		return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-	}
-	return "", ""
-}
-
-func copyAttributes(attrs map[string][]string) map[string][]string {
-	result := make(map[string][]string)
-	for k, v := range attrs {
-		copied := make([]string, len(v))
-		copy(copied, v)
-		result[k] = copied
-	}
-	return result
-}
-
 // HandleClusterStatus handles GET /api/v1/cluster/status
 func (h *Handlers) HandleClusterStatus(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&h.requestCount, 1)

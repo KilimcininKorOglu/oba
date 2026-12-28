@@ -17,7 +17,7 @@ type ConfigWatcher struct {
 	lastSize     int64
 	lastConfig   *Config
 	onChange     func(oldCfg, newCfg *Config)
-	onError     func(err error)
+	onError      func(err error)
 	stopCh       chan struct{}
 	stoppedCh    chan struct{}
 	mu           sync.Mutex
@@ -77,7 +77,7 @@ func NewConfigWatcher(cfg *WatcherConfig) (*ConfigWatcher, error) {
 		lastSize:     info.Size(),
 		lastConfig:   initialConfig,
 		onChange:     cfg.OnChange,
-		onError:     onError,
+		onError:      onError,
 		stopCh:       make(chan struct{}),
 		stoppedCh:    make(chan struct{}),
 	}, nil

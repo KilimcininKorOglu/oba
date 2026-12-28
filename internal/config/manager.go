@@ -116,7 +116,7 @@ type EncryptionConfigJSON struct {
 
 // RESTConfigJSON represents REST config in JSON.
 type RESTConfigJSON struct {
-	Enabled     bool     `json:"enabled"`
+	Enabled        bool     `json:"enabled"`
 	Address        string   `json:"address"`
 	RateLimit      int      `json:"rateLimit"`
 	TokenTTL       string   `json:"tokenTTL"`
@@ -179,10 +179,10 @@ func (m *ConfigManager) ToJSON() *ConfigJSON {
 			},
 		},
 		REST: RESTConfigJSON{
-			Enabled:     m.config.REST.Enabled,
-			Address:     m.config.REST.Address,
-			RateLimit:   m.config.REST.RateLimit,
-			TokenTTL:    m.config.REST.TokenTTL.String(),
+			Enabled:        m.config.REST.Enabled,
+			Address:        m.config.REST.Address,
+			RateLimit:      m.config.REST.RateLimit,
+			TokenTTL:       m.config.REST.TokenTTL.String(),
 			CORSOrigins:    m.config.REST.CORSOrigins,
 			JWTSecret:      "********",
 			InternalSecret: "********",
@@ -424,61 +424,61 @@ func (m *ConfigManager) configToYAML() string {
 	var sb strings.Builder
 
 	sb.WriteString("server:\n")
-	sb.WriteString(fmt.Sprintf("  address: %q\n", m.config.Server.Address))
+	fmt.Fprintf(&sb, "  address: %q\n", m.config.Server.Address)
 	if m.config.Server.TLSAddress != "" {
-		sb.WriteString(fmt.Sprintf("  tlsAddress: %q\n", m.config.Server.TLSAddress))
+		fmt.Fprintf(&sb, "  tlsAddress: %q\n", m.config.Server.TLSAddress)
 	}
-	sb.WriteString(fmt.Sprintf("  maxConnections: %d\n", m.config.Server.MaxConnections))
-	sb.WriteString(fmt.Sprintf("  readTimeout: %s\n", m.config.Server.ReadTimeout))
-	sb.WriteString(fmt.Sprintf("  writeTimeout: %s\n", m.config.Server.WriteTimeout))
+	fmt.Fprintf(&sb, "  maxConnections: %d\n", m.config.Server.MaxConnections)
+	fmt.Fprintf(&sb, "  readTimeout: %s\n", m.config.Server.ReadTimeout)
+	fmt.Fprintf(&sb, "  writeTimeout: %s\n", m.config.Server.WriteTimeout)
 	if m.config.Server.PIDFile != "" {
-		sb.WriteString(fmt.Sprintf("  pidFile: %q\n", m.config.Server.PIDFile))
+		fmt.Fprintf(&sb, "  pidFile: %q\n", m.config.Server.PIDFile)
 	}
 
 	sb.WriteString("\ndirectory:\n")
-	sb.WriteString(fmt.Sprintf("  baseDN: %q\n", m.config.Directory.BaseDN))
-	sb.WriteString(fmt.Sprintf("  rootDN: %q\n", m.config.Directory.RootDN))
-	sb.WriteString(fmt.Sprintf("  rootPassword: %q\n", m.config.Directory.RootPassword))
+	fmt.Fprintf(&sb, "  baseDN: %q\n", m.config.Directory.BaseDN)
+	fmt.Fprintf(&sb, "  rootDN: %q\n", m.config.Directory.RootDN)
+	fmt.Fprintf(&sb, "  rootPassword: %q\n", m.config.Directory.RootPassword)
 
 	sb.WriteString("\nstorage:\n")
-	sb.WriteString(fmt.Sprintf("  dataDir: %q\n", m.config.Storage.DataDir))
-	sb.WriteString(fmt.Sprintf("  pageSize: %d\n", m.config.Storage.PageSize))
-	sb.WriteString(fmt.Sprintf("  bufferPoolSize: %q\n", m.config.Storage.BufferPoolSize))
-	sb.WriteString(fmt.Sprintf("  checkpointInterval: %s\n", m.config.Storage.CheckpointInterval))
+	fmt.Fprintf(&sb, "  dataDir: %q\n", m.config.Storage.DataDir)
+	fmt.Fprintf(&sb, "  pageSize: %d\n", m.config.Storage.PageSize)
+	fmt.Fprintf(&sb, "  bufferPoolSize: %q\n", m.config.Storage.BufferPoolSize)
+	fmt.Fprintf(&sb, "  checkpointInterval: %s\n", m.config.Storage.CheckpointInterval)
 
 	sb.WriteString("\nsecurity:\n")
 	sb.WriteString("  encryption:\n")
-	sb.WriteString(fmt.Sprintf("    enabled: %t\n", m.config.Security.Encryption.Enabled))
+	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.Encryption.Enabled)
 	if m.config.Security.Encryption.KeyFile != "" {
-		sb.WriteString(fmt.Sprintf("    keyFile: %q\n", m.config.Security.Encryption.KeyFile))
+		fmt.Fprintf(&sb, "    keyFile: %q\n", m.config.Security.Encryption.KeyFile)
 	}
 	sb.WriteString("  rateLimit:\n")
-	sb.WriteString(fmt.Sprintf("    enabled: %t\n", m.config.Security.RateLimit.Enabled))
-	sb.WriteString(fmt.Sprintf("    maxAttempts: %d\n", m.config.Security.RateLimit.MaxAttempts))
-	sb.WriteString(fmt.Sprintf("    lockoutDuration: %s\n", m.config.Security.RateLimit.LockoutDuration))
+	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.RateLimit.Enabled)
+	fmt.Fprintf(&sb, "    maxAttempts: %d\n", m.config.Security.RateLimit.MaxAttempts)
+	fmt.Fprintf(&sb, "    lockoutDuration: %s\n", m.config.Security.RateLimit.LockoutDuration)
 	sb.WriteString("  passwordPolicy:\n")
-	sb.WriteString(fmt.Sprintf("    enabled: %t\n", m.config.Security.PasswordPolicy.Enabled))
-	sb.WriteString(fmt.Sprintf("    minLength: %d\n", m.config.Security.PasswordPolicy.MinLength))
+	fmt.Fprintf(&sb, "    enabled: %t\n", m.config.Security.PasswordPolicy.Enabled)
+	fmt.Fprintf(&sb, "    minLength: %d\n", m.config.Security.PasswordPolicy.MinLength)
 
 	sb.WriteString("\nlogging:\n")
-	sb.WriteString(fmt.Sprintf("  level: %q\n", m.config.Logging.Level))
-	sb.WriteString(fmt.Sprintf("  format: %q\n", m.config.Logging.Format))
-	sb.WriteString(fmt.Sprintf("  output: %q\n", m.config.Logging.Output))
+	fmt.Fprintf(&sb, "  level: %q\n", m.config.Logging.Level)
+	fmt.Fprintf(&sb, "  format: %q\n", m.config.Logging.Format)
+	fmt.Fprintf(&sb, "  output: %q\n", m.config.Logging.Output)
 
 	if m.config.ACLFile != "" {
-		sb.WriteString(fmt.Sprintf("\naclFile: %q\n", m.config.ACLFile))
+		fmt.Fprintf(&sb, "\naclFile: %q\n", m.config.ACLFile)
 	}
 
 	sb.WriteString("\nrest:\n")
-	sb.WriteString(fmt.Sprintf("  enabled: %t\n", m.config.REST.Enabled))
-	sb.WriteString(fmt.Sprintf("  address: %q\n", m.config.REST.Address))
-	sb.WriteString(fmt.Sprintf("  jwtSecret: %q\n", m.config.REST.JWTSecret))
-	sb.WriteString(fmt.Sprintf("  internalSecret: %q\n", m.config.REST.InternalSecret))
-	sb.WriteString(fmt.Sprintf("  tokenTTL: %s\n", m.config.REST.TokenTTL))
-	sb.WriteString(fmt.Sprintf("  rateLimit: %d\n", m.config.REST.RateLimit))
+	fmt.Fprintf(&sb, "  enabled: %t\n", m.config.REST.Enabled)
+	fmt.Fprintf(&sb, "  address: %q\n", m.config.REST.Address)
+	fmt.Fprintf(&sb, "  jwtSecret: %q\n", m.config.REST.JWTSecret)
+	fmt.Fprintf(&sb, "  internalSecret: %q\n", m.config.REST.InternalSecret)
+	fmt.Fprintf(&sb, "  tokenTTL: %s\n", m.config.REST.TokenTTL)
+	fmt.Fprintf(&sb, "  rateLimit: %d\n", m.config.REST.RateLimit)
 	sb.WriteString("  corsOrigins:\n")
 	for _, origin := range m.config.REST.CORSOrigins {
-		sb.WriteString(fmt.Sprintf("    - %q\n", origin))
+		fmt.Fprintf(&sb, "    - %q\n", origin)
 	}
 
 	return sb.String()

@@ -151,14 +151,6 @@ func validateStorageConfig(config *StorageConfig) []error {
 		})
 	}
 
-	// Validate WAL directory path syntax if specified
-	if config.WALDir != "" {
-		// WAL directory can be relative or absolute - will be resolved at runtime
-		if config.WALDir == "" {
-			// Empty is valid - defaults to dataDir
-		}
-	}
-
 	// Validate page size
 	validPageSizes := map[int]bool{4096: true, 8192: true, 16384: true, 32768: true}
 	if config.PageSize != 0 && !validPageSizes[config.PageSize] {
@@ -353,16 +345,9 @@ func validateACLConfig(config *ACLConfig) []error {
 
 // validateAddress validates a network address in host:port format.
 func validateAddress(addr string) error {
-	host, port, err := net.SplitHostPort(addr)
+	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid address format: %v", err)
-	}
-
-	// Validate host if not empty
-	if host != "" && host != "localhost" {
-		if ip := net.ParseIP(host); ip == nil {
-			// Not an IP, could be a hostname - that's okay
-		}
 	}
 
 	// Validate port

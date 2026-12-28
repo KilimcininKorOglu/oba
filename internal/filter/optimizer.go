@@ -171,7 +171,7 @@ func (o *Optimizer) optimizeAnd(filter *Filter) *QueryPlan {
 
 	// Find the child with the lowest cost index
 	var bestPlan *QueryPlan
-	var bestChildIdx int = -1
+	var bestChildIdx = -1
 
 	for i, child := range filter.Children {
 		plan := o.Optimize(child)

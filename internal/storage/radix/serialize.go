@@ -101,7 +101,7 @@ func (s *NodeSerializer) SerializeNode(node *Node, parentIndex uint16) ([]byte, 
 
 	// Get child count from ChildrenByKey if available
 	childCount := len(node.Children)
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		childCount = len(node.ChildrenByKey)
 	}
 
@@ -134,7 +134,7 @@ func (s *NodeSerializer) SerializeNode(node *Node, parentIndex uint16) ([]byte, 
 
 	// Serialize child entries - use ChildrenByKey if available
 	offset := len(node.Key)
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		for _, child := range node.ChildrenByKey {
 			childIndex, ok := s.nodeIndex[child]
 			if !ok {
@@ -221,7 +221,7 @@ func (s *NodeSerializer) SerializeNodes(nodes []*Node, pageID storage.PageID) ([
 		totalHeaderSize += SerializedNodeHeaderSize
 		// Use ChildrenByKey count if available
 		childCount := len(node.Children)
-		if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+		if len(node.ChildrenByKey) > 0 {
 			childCount = len(node.ChildrenByKey)
 		}
 		totalVarDataSize += len(node.Key) + childCount*ChildEntrySize
@@ -395,7 +395,7 @@ func (s *NodeSerializer) DeserializeNodes(buf []byte) ([]*Node, error) {
 // CalculateSerializedSize calculates the size needed to serialize a node.
 func CalculateSerializedSize(node *Node) int {
 	childCount := len(node.Children)
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		childCount = len(node.ChildrenByKey)
 	}
 	return SerializedNodeHeaderSize + len(node.Key) + childCount*ChildEntrySize
@@ -430,7 +430,7 @@ func CollectSubtree(root *Node) []*Node {
 		nodes = append(nodes, node)
 
 		// Use ChildrenByKey if available for complete traversal
-		if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+		if len(node.ChildrenByKey) > 0 {
 			for _, child := range node.ChildrenByKey {
 				queue = append(queue, child)
 			}

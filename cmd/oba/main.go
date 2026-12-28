@@ -15,7 +15,7 @@ func main() {
 // This is separated from main() to facilitate testing.
 func run(args []string) int {
 	if len(args) < 2 {
-		printUsage(os.Stdout)
+		showHelp(printUsage)
 		return 1
 	}
 
@@ -35,8 +35,7 @@ func run(args []string) int {
 	case "version":
 		return versionCmd(args[2:])
 	case "help", "-h", "--help":
-		printUsage(os.Stdout)
-		return 0
+		return showHelp(printUsage)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", args[1])
 		fmt.Fprintln(os.Stderr, "Run 'oba help' for usage.")

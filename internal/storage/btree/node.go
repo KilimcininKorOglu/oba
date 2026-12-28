@@ -183,7 +183,7 @@ func (n *BPlusNode) RemoveKeyAt(index int) ([]byte, *EntryRef, storage.PageID) {
 	n.Keys = append(n.Keys[:index], n.Keys[index+1:]...)
 
 	var value *EntryRef
-	var child storage.PageID = InvalidPageID
+	var child = InvalidPageID
 
 	if n.IsLeaf {
 		if index < len(n.Values) {

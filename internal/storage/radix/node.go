@@ -227,7 +227,7 @@ func (n *Node) FindChildByPrefix(prefix string) (*Node, string) {
 
 // IsLeaf returns true if this node has no children.
 func (n *Node) IsLeaf() bool {
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		return false
 	}
 	return len(n.Children) == 0
@@ -240,7 +240,7 @@ func (n *Node) IsRoot() bool {
 
 // ChildCount returns the number of children.
 func (n *Node) ChildCount() int {
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		return len(n.ChildrenByKey)
 	}
 	return len(n.Children)
@@ -253,7 +253,7 @@ func (n *Node) updateSubtreeCount() {
 		count = 1
 	}
 	// Use ChildrenByKey if available for accurate count
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		for _, child := range n.ChildrenByKey {
 			count += child.SubtreeCount
 		}
@@ -272,7 +272,7 @@ func (n *Node) RecalculateSubtreeCount() uint32 {
 		count = 1
 	}
 	// Use ChildrenByKey if available
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		for _, child := range n.ChildrenByKey {
 			count += child.RecalculateSubtreeCount()
 		}
@@ -301,7 +301,7 @@ func (n *Node) PropagateSubtreeCountChange(delta int32) {
 // GetChildren returns all child nodes as a slice.
 func (n *Node) GetChildren() []*Node {
 	// Use ChildrenByKey if available
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		children := make([]*Node, 0, len(n.ChildrenByKey))
 		for _, child := range n.ChildrenByKey {
 			children = append(children, child)
@@ -318,7 +318,7 @@ func (n *Node) GetChildren() []*Node {
 // GetChildKeys returns all child keys as a slice.
 func (n *Node) GetChildKeys() []string {
 	// Use ChildrenByKey if available
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		keys := make([]string, 0, len(n.ChildrenByKey))
 		for key := range n.ChildrenByKey {
 			keys = append(keys, key)
@@ -358,7 +358,7 @@ func (n *Node) Path() []string {
 // A node can be compressed if it has exactly one child and doesn't have an entry.
 func (n *Node) CanCompress() bool {
 	childCount := len(n.Children)
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		childCount = len(n.ChildrenByKey)
 	}
 	return childCount == 1 && !n.HasEntry && n.Key != ""
@@ -373,7 +373,7 @@ func (n *Node) Compress() *Node {
 
 	// Get the only child
 	var child *Node
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		for _, c := range n.ChildrenByKey {
 			child = c
 			break
@@ -494,7 +494,7 @@ func (n *Node) DeepClone() *Node {
 		SubtreeCount:  n.SubtreeCount,
 	}
 	// Use ChildrenByKey for deep clone if available
-	if n.ChildrenByKey != nil && len(n.ChildrenByKey) > 0 {
+	if len(n.ChildrenByKey) > 0 {
 		for key, child := range n.ChildrenByKey {
 			childClone := child.DeepClone()
 			childClone.Parent = clone

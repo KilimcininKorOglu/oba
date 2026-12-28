@@ -88,8 +88,7 @@ func serveCmd(args []string) int {
 		return 1 // The flag package has printed the error
 	}
 	if opts.help {
-		printServeUsage(os.Stdout)
-		return 0
+		return showHelp(printServeUsage)
 	}
 	if err := serve(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

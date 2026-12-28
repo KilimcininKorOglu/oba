@@ -264,7 +264,7 @@ func (t *RadixTree) collectStats(node *Node, depth int, stats *TreeStats) {
 	}
 
 	// Use ChildrenByKey if available
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		for _, child := range node.ChildrenByKey {
 			t.collectStats(child, depth+1, stats)
 		}

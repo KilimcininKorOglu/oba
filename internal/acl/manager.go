@@ -420,21 +420,21 @@ func (m *Manager) configToYAML() string {
 	var sb strings.Builder
 
 	sb.WriteString("version: 1\n")
-	sb.WriteString(fmt.Sprintf("defaultPolicy: %s\n", m.config.DefaultPolicy))
+	fmt.Fprintf(&sb, "defaultPolicy: %s\n", m.config.DefaultPolicy)
 	sb.WriteString("rules:\n")
 
 	for _, rule := range m.config.Rules {
-		sb.WriteString(fmt.Sprintf("  - target: %q\n", rule.Target))
-		sb.WriteString(fmt.Sprintf("    subject: %q\n", rule.Subject))
-		sb.WriteString(fmt.Sprintf("    scope: %s\n", rule.Scope.String()))
+		fmt.Fprintf(&sb, "  - target: %q\n", rule.Target)
+		fmt.Fprintf(&sb, "    subject: %q\n", rule.Subject)
+		fmt.Fprintf(&sb, "    scope: %s\n", rule.Scope.String())
 		sb.WriteString("    rights:\n")
 		for _, r := range rightsToStrings(rule.Rights) {
-			sb.WriteString(fmt.Sprintf("      - %s\n", r))
+			fmt.Fprintf(&sb, "      - %s\n", r)
 		}
 		if len(rule.Attributes) > 0 {
 			sb.WriteString("    attributes:\n")
 			for _, a := range rule.Attributes {
-				sb.WriteString(fmt.Sprintf("      - %q\n", a))
+				fmt.Fprintf(&sb, "      - %q\n", a)
 			}
 		}
 		if rule.Deny {

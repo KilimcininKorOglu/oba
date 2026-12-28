@@ -253,7 +253,7 @@ func (sm *SnapshotManager) GetOldestActiveSnapshot() uint64 {
 		return 0
 	}
 
-	var oldest uint64 = ^uint64(0) // Max uint64
+	var oldest = ^uint64(0) // Max uint64
 	for ts, snapshot := range sm.snapshots {
 		if !snapshot.IsReleased() && ts < oldest {
 			oldest = ts
@@ -346,7 +346,7 @@ func (sm *SnapshotManager) Stats() SnapshotManagerStats {
 		TotalSnapshots:   len(sm.snapshots),
 	}
 
-	var oldest uint64 = ^uint64(0)
+	var oldest = ^uint64(0)
 	for ts, snapshot := range sm.snapshots {
 		if snapshot.IsReleased() {
 			stats.ReleasedSnapshots++

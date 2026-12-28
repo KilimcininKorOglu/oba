@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"errors"
 	"syscall"
 	"unsafe"
 )
@@ -66,13 +67,18 @@ func (m *MmapManager) mapFile() error {
 		0,
 		uintptr(m.size),
 	)
+	// The view keeps the mapping object open, so the handle is not needed
+	// any more.
+	closeErr := syscall.CloseHandle(syscall.Handle(mapHandle))
 	if addr == 0 {
-		syscall.CloseHandle(syscall.Handle(mapHandle))
-		return err
+		return errors.Join(err, closeErr)
 	}
-
-	// Store the mapping handle for later cleanup
-	m.mapHandle = mapHandle
+	if closeErr != nil {
+		if ret, _, unmapErr := procUnmapViewOfFile.Call(addr); ret == 0 {
+			return errors.Join(closeErr, unmapErr)
+		}
+		return closeErr
+	}
 
 	// Create slice from mapped memory
 	m.data = unsafe.Slice((*byte)(unsafe.Pointer(addr)), m.size)
@@ -91,12 +97,6 @@ func (m *MmapManager) unmapFile() error {
 	ret, _, err := procUnmapViewOfFile.Call(addr)
 	if ret == 0 {
 		return err
-	}
-
-	// Close the mapping handle
-	if m.mapHandle != 0 {
-		syscall.CloseHandle(syscall.Handle(m.mapHandle))
-		m.mapHandle = 0
 	}
 
 	m.data = nil

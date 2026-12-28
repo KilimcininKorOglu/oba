@@ -72,8 +72,7 @@ func backupCmd(args []string) int {
 	}
 
 	if *help || *helpLong {
-		printBackupUsage(os.Stdout)
-		return 0
+		return showHelp(printBackupUsage)
 	}
 
 	if *output == "" {
@@ -147,8 +146,7 @@ func restoreCmd(args []string) int {
 	}
 
 	if *help || *helpLong {
-		printRestoreUsage(os.Stdout)
-		return 0
+		return showHelp(printRestoreUsage)
 	}
 
 	if *input == "" {
@@ -198,14 +196,12 @@ func restoreCmd(args []string) int {
 // userCmd handles the user command.
 func userCmd(args []string) int {
 	if len(args) == 0 {
-		printUserUsage(os.Stdout)
-		return 0
+		return showHelp(printUserUsage)
 	}
 
 	// Check for help flags
 	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		printUserUsage(os.Stdout)
-		return 0
+		return showHelp(printUserUsage)
 	}
 
 	switch args[0] {

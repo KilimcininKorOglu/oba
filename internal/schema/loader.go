@@ -2,6 +2,7 @@ package schema
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -17,16 +18,15 @@ var (
 
 // LoadSchema loads a schema from an LDIF file at the given path.
 func LoadSchema(path string) (*Schema, error) {
-	file, err := os.Open(path) // #nosec G304 -- path is a schema file the operator names
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a schema file the operator names
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrSchemaFileNotFound
 		}
 		return nil, err
 	}
-	defer file.Close()
 
-	return LoadSchemaFromLDIF(file)
+	return LoadSchemaFromLDIF(bytes.NewReader(data))
 }
 
 // LoadSchemaFromLDIF loads a schema from an LDIF-formatted reader.
@@ -124,10 +124,8 @@ func LoadSchemaFromLDIF(r io.Reader) (*Schema, error) {
 		attrValue := strings.TrimSpace(line[colonIdx+1:])
 
 		// Handle base64 encoded values (attribute:: value)
-		if strings.HasSuffix(attrName, ":") {
-			attrName = strings.TrimSuffix(attrName, ":")
-			// Base64 decoding would go here if needed
-		}
+		// Base64 decoding would go here if needed
+		attrName = strings.TrimSuffix(attrName, ":")
 
 		currentAttr = attrName
 		currentValue.WriteString(attrValue)

@@ -128,7 +128,7 @@ func (e *Evaluator) evaluateSubstring(sf *SubstringFilter, entry *Entry) bool {
 // evaluatePresent tests if an entry has the specified attribute.
 func (e *Evaluator) evaluatePresent(attr string, entry *Entry) bool {
 	values := e.getAttributeValues(attr, entry)
-	return values != nil && len(values) > 0
+	return len(values) > 0
 }
 
 // evaluateGreaterOrEqual tests if an entry has an attribute >= the given value.

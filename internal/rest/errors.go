@@ -12,40 +12,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
-// LDAP result code to HTTP status code mapping.
-var ldapToHTTPStatus = map[ldap.ResultCode]int{
-	ldap.ResultSuccess:                     http.StatusOK,
-	ldap.ResultOperationsError:             http.StatusInternalServerError,
-	ldap.ResultProtocolError:               http.StatusBadRequest,
-	ldap.ResultTimeLimitExceeded:           http.StatusRequestTimeout,
-	ldap.ResultSizeLimitExceeded:           http.StatusRequestEntityTooLarge,
-	ldap.ResultAuthMethodNotSupported:      http.StatusNotImplemented,
-	ldap.ResultStrongerAuthRequired:        http.StatusUnauthorized,
-	ldap.ResultNoSuchAttribute:             http.StatusBadRequest,
-	ldap.ResultUndefinedAttributeType:      http.StatusBadRequest,
-	ldap.ResultInappropriateMatching:       http.StatusBadRequest,
-	ldap.ResultConstraintViolation:         http.StatusBadRequest,
-	ldap.ResultAttributeOrValueExists:      http.StatusConflict,
-	ldap.ResultInvalidAttributeSyntax:      http.StatusBadRequest,
-	ldap.ResultNoSuchObject:                http.StatusNotFound,
-	ldap.ResultAliasProblem:                http.StatusBadRequest,
-	ldap.ResultInvalidDNSyntax:             http.StatusBadRequest,
-	ldap.ResultInappropriateAuthentication: http.StatusUnauthorized,
-	ldap.ResultInvalidCredentials:          http.StatusUnauthorized,
-	ldap.ResultInsufficientAccessRights:    http.StatusForbidden,
-	ldap.ResultBusy:                        http.StatusServiceUnavailable,
-	ldap.ResultUnavailable:                 http.StatusServiceUnavailable,
-	ldap.ResultUnwillingToPerform:          http.StatusBadRequest,
-	ldap.ResultLoopDetect:                  http.StatusLoopDetected,
-	ldap.ResultNamingViolation:             http.StatusBadRequest,
-	ldap.ResultObjectClassViolation:        http.StatusBadRequest,
-	ldap.ResultNotAllowedOnNonLeaf:         http.StatusConflict,
-	ldap.ResultNotAllowedOnRDN:             http.StatusBadRequest,
-	ldap.ResultEntryAlreadyExists:          http.StatusConflict,
-	ldap.ResultObjectClassModsProhibited:   http.StatusBadRequest,
-	ldap.ResultOther:                       http.StatusInternalServerError,
-}
-
 // backendErrors maps backend errors to HTTP status, error code and message.
 var backendErrors = []struct {
 	err     error
@@ -79,14 +45,6 @@ func mapBackendError(err error) (int, string, string) {
 		return http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"
 	}
 	return http.StatusInternalServerError, "internal_error", err.Error()
-}
-
-// mapLDAPResultCode maps an LDAP result code to HTTP status.
-func mapLDAPResultCode(code ldap.ResultCode) int {
-	if status, ok := ldapToHTTPStatus[code]; ok {
-		return status
-	}
-	return http.StatusInternalServerError
 }
 
 // ldapResultCodeFromError returns LDAP result code from backend error.

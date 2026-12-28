@@ -3,14 +3,16 @@ package benchmarks
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
 
 // BenchmarkResult represents a single benchmark result.
@@ -232,6 +234,18 @@ type TargetCheck struct {
 
 // GenerateTextReport generates a text report.
 func (r *Report) GenerateTextReport(w io.Writer) error {
+	return writeRendered(w, r.renderText)
+}
+
+// writeRendered writes a report in one call, so one check finds a failed write.
+func writeRendered(w io.Writer, render func(*bytes.Buffer)) error {
+	var buf bytes.Buffer
+	render(&buf)
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func (r *Report) renderText(w *bytes.Buffer) {
 	fmt.Fprintf(w, "=== OBA Performance Benchmark Report ===\n\n")
 	fmt.Fprintf(w, "Generated: %s\n", r.Timestamp.Format(time.RFC3339))
 	if r.GoVersion != "" {
@@ -326,12 +340,14 @@ func (r *Report) GenerateTextReport(w io.Writer) error {
 			fmt.Fprintln(w, "WARNING: Some PRD targets not met!")
 		}
 	}
-
-	return nil
 }
 
 // GenerateMarkdownReport generates a Markdown report.
 func (r *Report) GenerateMarkdownReport(w io.Writer) error {
+	return writeRendered(w, r.renderMarkdown)
+}
+
+func (r *Report) renderMarkdown(w *bytes.Buffer) {
 	fmt.Fprintln(w, "# OBA Performance Benchmark Report")
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Generated: %s\n\n", r.Timestamp.Format(time.RFC3339))
@@ -431,12 +447,14 @@ func (r *Report) GenerateMarkdownReport(w io.Writer) error {
 			fmt.Fprintln(w, "**WARNING: Some PRD targets not met!**")
 		}
 	}
-
-	return nil
 }
 
 // GenerateJSONReport generates a JSON report.
 func (r *Report) GenerateJSONReport(w io.Writer) error {
+	return writeRendered(w, r.renderJSON)
+}
+
+func (r *Report) renderJSON(w *bytes.Buffer) {
 	fmt.Fprintln(w, "{")
 	fmt.Fprintf(w, "  \"timestamp\": \"%s\",\n", r.Timestamp.Format(time.RFC3339))
 	fmt.Fprintf(w, "  \"goVersion\": \"%s\",\n", r.GoVersion)
@@ -478,28 +496,25 @@ func (r *Report) GenerateJSONReport(w io.Writer) error {
 	}
 	fmt.Fprintln(w, "  ]")
 	fmt.Fprintln(w, "}")
-
-	return nil
 }
 
 // SaveReport saves the report to a file.
 func (r *Report) SaveReport(filename string, format string) error {
-	f, err := os.Create(filename) // #nosec G304 -- the developer who runs the benchmark names the file
-	if err != nil {
-		return fmt.Errorf("failed to create report file: %w", err)
-	}
-	defer f.Close()
-
+	var buf bytes.Buffer
 	switch format {
 	case "text", "txt":
-		return r.GenerateTextReport(f)
+		r.renderText(&buf)
 	case "markdown", "md":
-		return r.GenerateMarkdownReport(f)
+		r.renderMarkdown(&buf)
 	case "json":
-		return r.GenerateJSONReport(f)
+		r.renderJSON(&buf)
 	default:
 		return fmt.Errorf("unknown report format: %s", format)
 	}
+	if err := fsutil.WriteFile(filename, buf.Bytes()); err != nil {
+		return fmt.Errorf("failed to write report file: %w", err)
+	}
+	return nil
 }
 
 // Helper functions
@@ -542,7 +557,7 @@ func RunBenchmarks(packages []string, pattern string) (*Report, error) {
 func (r *Report) Summary() string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("Total benchmarks: %d\n", len(r.Results)))
+	fmt.Fprintf(&sb, "Total benchmarks: %d\n", len(r.Results))
 
 	// Calculate statistics
 	var totalNs float64
@@ -555,8 +570,8 @@ func (r *Report) Summary() string {
 	if len(r.Results) > 0 {
 		avgNs := totalNs / float64(len(r.Results))
 		avgAllocs := float64(totalAllocs) / float64(len(r.Results))
-		sb.WriteString(fmt.Sprintf("Average ns/op: %.2f\n", avgNs))
-		sb.WriteString(fmt.Sprintf("Average allocs/op: %.2f\n", avgAllocs))
+		fmt.Fprintf(&sb, "Average ns/op: %.2f\n", avgNs)
+		fmt.Fprintf(&sb, "Average allocs/op: %.2f\n", avgAllocs)
 	}
 
 	// PRD compliance
@@ -567,7 +582,7 @@ func (r *Report) Summary() string {
 			passed++
 		}
 	}
-	sb.WriteString(fmt.Sprintf("PRD targets: %d/%d passed\n", passed, len(checks)))
+	fmt.Fprintf(&sb, "PRD targets: %d/%d passed\n", passed, len(checks))
 
 	return sb.String()
 }

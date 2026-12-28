@@ -508,17 +508,18 @@ func (c *Connection) handleCompare(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	result := c.handler.HandleCompare(c, req)
 
 	// Log result
-	if result.ResultCode == ldap.ResultCompareTrue {
+	switch result.ResultCode {
+	case ldap.ResultCompareTrue:
 		c.logger.Info("compare result: true",
 			"dn", req.DN,
 			"attribute", req.Attribute,
 			"duration_ms", time.Since(start).Milliseconds())
-	} else if result.ResultCode == ldap.ResultCompareFalse {
+	case ldap.ResultCompareFalse:
 		c.logger.Info("compare result: false",
 			"dn", req.DN,
 			"attribute", req.Attribute,
 			"duration_ms", time.Since(start).Milliseconds())
-	} else {
+	default:
 		c.logger.Warn("compare failed",
 			"dn", req.DN,
 			"attribute", req.Attribute,

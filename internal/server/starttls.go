@@ -174,7 +174,7 @@ func (tc *TLSConnection) UpgradeToTLS(tlsConfig *tls.Config) error {
 
 	// Update the connection to use TLS
 	tc.netConn = tlsConn
-	tc.Connection.conn = tlsConn
+	tc.conn = tlsConn
 	tc.isTLS = true
 
 	return nil

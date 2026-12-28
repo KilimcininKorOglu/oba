@@ -260,7 +260,7 @@ func (t *RadixTree) GetChildren(dn string) ([]string, error) {
 
 	// Collect child DNs - use ChildrenByKey if available
 	var children []string
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		for _, child := range node.ChildrenByKey {
 			if child.HasEntry {
 				// Build the child DN
@@ -310,7 +310,7 @@ func (t *RadixTree) GetAllChildren(dn string) ([]string, error) {
 // collectDescendants recursively collects all descendant DNs.
 func (t *RadixTree) collectDescendants(node *Node, pathComponents []string, descendants *[]string) {
 	// Use ChildrenByKey if available
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		for _, child := range node.ChildrenByKey {
 			childPath := append(pathComponents, child.Key)
 			if child.HasEntry {
@@ -379,7 +379,7 @@ func (t *RadixTree) iterateNode(node *Node, pathComponents []string, iterator En
 	}
 
 	// Visit children - use ChildrenByKey if available
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		for _, child := range node.ChildrenByKey {
 			childPath := append(pathComponents, child.Key)
 			if !t.iterateNode(child, childPath, iterator) {
@@ -422,7 +422,7 @@ func (t *RadixTree) IterateOneLevelChildren(baseDN string, iterator EntryIterato
 	}
 
 	// Iterate only direct children - use ChildrenByKey if available
-	if startNode.ChildrenByKey != nil && len(startNode.ChildrenByKey) > 0 {
+	if len(startNode.ChildrenByKey) > 0 {
 		for _, child := range startNode.ChildrenByKey {
 			if child.HasEntry {
 				childPath := append(pathComponents, child.Key)
@@ -463,7 +463,7 @@ func (t *RadixTree) HasChildren(dn string) (bool, error) {
 	}
 
 	// Check ChildrenByKey first
-	if node.ChildrenByKey != nil && len(node.ChildrenByKey) > 0 {
+	if len(node.ChildrenByKey) > 0 {
 		return true, nil
 	}
 	return len(node.Children) > 0, nil

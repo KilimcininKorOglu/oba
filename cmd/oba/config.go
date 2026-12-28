@@ -14,14 +14,12 @@ import (
 // configCmd handles the config command.
 func configCmd(args []string) int {
 	if len(args) == 0 {
-		printConfigUsage(os.Stdout)
-		return 0
+		return showHelp(printConfigUsage)
 	}
 
 	// Check for help flags
 	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		printConfigUsage(os.Stdout)
-		return 0
+		return showHelp(printConfigUsage)
 	}
 
 	switch args[0] {
@@ -240,81 +238,81 @@ func marshalConfigToYAML(cfg *config.Config) string {
 
 	// Server section
 	sb.WriteString("server:\n")
-	sb.WriteString(fmt.Sprintf("  address: %q\n", cfg.Server.Address))
-	sb.WriteString(fmt.Sprintf("  tlsAddress: %q\n", cfg.Server.TLSAddress))
+	fmt.Fprintf(&sb, "  address: %q\n", cfg.Server.Address)
+	fmt.Fprintf(&sb, "  tlsAddress: %q\n", cfg.Server.TLSAddress)
 	if cfg.Server.TLSCert != "" {
-		sb.WriteString(fmt.Sprintf("  tlsCert: %q\n", cfg.Server.TLSCert))
+		fmt.Fprintf(&sb, "  tlsCert: %q\n", cfg.Server.TLSCert)
 	}
 	if cfg.Server.TLSKey != "" {
-		sb.WriteString(fmt.Sprintf("  tlsKey: %q\n", cfg.Server.TLSKey))
+		fmt.Fprintf(&sb, "  tlsKey: %q\n", cfg.Server.TLSKey)
 	}
-	sb.WriteString(fmt.Sprintf("  maxConnections: %d\n", cfg.Server.MaxConnections))
-	sb.WriteString(fmt.Sprintf("  readTimeout: %s\n", formatDuration(cfg.Server.ReadTimeout)))
-	sb.WriteString(fmt.Sprintf("  writeTimeout: %s\n", formatDuration(cfg.Server.WriteTimeout)))
+	fmt.Fprintf(&sb, "  maxConnections: %d\n", cfg.Server.MaxConnections)
+	fmt.Fprintf(&sb, "  readTimeout: %s\n", formatDuration(cfg.Server.ReadTimeout))
+	fmt.Fprintf(&sb, "  writeTimeout: %s\n", formatDuration(cfg.Server.WriteTimeout))
 	sb.WriteString("\n")
 
 	// Directory section
 	sb.WriteString("directory:\n")
-	sb.WriteString(fmt.Sprintf("  baseDN: %q\n", cfg.Directory.BaseDN))
-	sb.WriteString(fmt.Sprintf("  rootDN: %q\n", cfg.Directory.RootDN))
-	sb.WriteString(fmt.Sprintf("  rootPassword: %q\n", cfg.Directory.RootPassword))
+	fmt.Fprintf(&sb, "  baseDN: %q\n", cfg.Directory.BaseDN)
+	fmt.Fprintf(&sb, "  rootDN: %q\n", cfg.Directory.RootDN)
+	fmt.Fprintf(&sb, "  rootPassword: %q\n", cfg.Directory.RootPassword)
 	sb.WriteString("\n")
 
 	// Storage section
 	sb.WriteString("storage:\n")
-	sb.WriteString(fmt.Sprintf("  dataDir: %q\n", cfg.Storage.DataDir))
+	fmt.Fprintf(&sb, "  dataDir: %q\n", cfg.Storage.DataDir)
 	if cfg.Storage.WALDir != "" {
-		sb.WriteString(fmt.Sprintf("  walDir: %q\n", cfg.Storage.WALDir))
+		fmt.Fprintf(&sb, "  walDir: %q\n", cfg.Storage.WALDir)
 	}
-	sb.WriteString(fmt.Sprintf("  pageSize: %d\n", cfg.Storage.PageSize))
-	sb.WriteString(fmt.Sprintf("  bufferPoolSize: %q\n", cfg.Storage.BufferPoolSize))
-	sb.WriteString(fmt.Sprintf("  checkpointInterval: %s\n", formatDuration(cfg.Storage.CheckpointInterval)))
+	fmt.Fprintf(&sb, "  pageSize: %d\n", cfg.Storage.PageSize)
+	fmt.Fprintf(&sb, "  bufferPoolSize: %q\n", cfg.Storage.BufferPoolSize)
+	fmt.Fprintf(&sb, "  checkpointInterval: %s\n", formatDuration(cfg.Storage.CheckpointInterval))
 	sb.WriteString("\n")
 
 	// Logging section
 	sb.WriteString("logging:\n")
-	sb.WriteString(fmt.Sprintf("  level: %q\n", cfg.Logging.Level))
-	sb.WriteString(fmt.Sprintf("  format: %q\n", cfg.Logging.Format))
-	sb.WriteString(fmt.Sprintf("  output: %q\n", cfg.Logging.Output))
+	fmt.Fprintf(&sb, "  level: %q\n", cfg.Logging.Level)
+	fmt.Fprintf(&sb, "  format: %q\n", cfg.Logging.Format)
+	fmt.Fprintf(&sb, "  output: %q\n", cfg.Logging.Output)
 	sb.WriteString("\n")
 
 	// Security section
 	sb.WriteString("security:\n")
 	sb.WriteString("  passwordPolicy:\n")
-	sb.WriteString(fmt.Sprintf("    enabled: %t\n", cfg.Security.PasswordPolicy.Enabled))
-	sb.WriteString(fmt.Sprintf("    minLength: %d\n", cfg.Security.PasswordPolicy.MinLength))
-	sb.WriteString(fmt.Sprintf("    requireUppercase: %t\n", cfg.Security.PasswordPolicy.RequireUppercase))
-	sb.WriteString(fmt.Sprintf("    requireLowercase: %t\n", cfg.Security.PasswordPolicy.RequireLowercase))
-	sb.WriteString(fmt.Sprintf("    requireDigit: %t\n", cfg.Security.PasswordPolicy.RequireDigit))
-	sb.WriteString(fmt.Sprintf("    requireSpecial: %t\n", cfg.Security.PasswordPolicy.RequireSpecial))
+	fmt.Fprintf(&sb, "    enabled: %t\n", cfg.Security.PasswordPolicy.Enabled)
+	fmt.Fprintf(&sb, "    minLength: %d\n", cfg.Security.PasswordPolicy.MinLength)
+	fmt.Fprintf(&sb, "    requireUppercase: %t\n", cfg.Security.PasswordPolicy.RequireUppercase)
+	fmt.Fprintf(&sb, "    requireLowercase: %t\n", cfg.Security.PasswordPolicy.RequireLowercase)
+	fmt.Fprintf(&sb, "    requireDigit: %t\n", cfg.Security.PasswordPolicy.RequireDigit)
+	fmt.Fprintf(&sb, "    requireSpecial: %t\n", cfg.Security.PasswordPolicy.RequireSpecial)
 	if cfg.Security.PasswordPolicy.MaxAge > 0 {
-		sb.WriteString(fmt.Sprintf("    maxAge: %s\n", formatDuration(cfg.Security.PasswordPolicy.MaxAge)))
+		fmt.Fprintf(&sb, "    maxAge: %s\n", formatDuration(cfg.Security.PasswordPolicy.MaxAge))
 	}
-	sb.WriteString(fmt.Sprintf("    historyCount: %d\n", cfg.Security.PasswordPolicy.HistoryCount))
+	fmt.Fprintf(&sb, "    historyCount: %d\n", cfg.Security.PasswordPolicy.HistoryCount)
 	sb.WriteString("  rateLimit:\n")
-	sb.WriteString(fmt.Sprintf("    enabled: %t\n", cfg.Security.RateLimit.Enabled))
-	sb.WriteString(fmt.Sprintf("    maxAttempts: %d\n", cfg.Security.RateLimit.MaxAttempts))
-	sb.WriteString(fmt.Sprintf("    lockoutDuration: %s\n", formatDuration(cfg.Security.RateLimit.LockoutDuration)))
+	fmt.Fprintf(&sb, "    enabled: %t\n", cfg.Security.RateLimit.Enabled)
+	fmt.Fprintf(&sb, "    maxAttempts: %d\n", cfg.Security.RateLimit.MaxAttempts)
+	fmt.Fprintf(&sb, "    lockoutDuration: %s\n", formatDuration(cfg.Security.RateLimit.LockoutDuration))
 	sb.WriteString("\n")
 
 	// ACL section
 	sb.WriteString("acl:\n")
-	sb.WriteString(fmt.Sprintf("  defaultPolicy: %q\n", cfg.ACL.DefaultPolicy))
+	fmt.Fprintf(&sb, "  defaultPolicy: %q\n", cfg.ACL.DefaultPolicy)
 	if len(cfg.ACL.Rules) > 0 {
 		sb.WriteString("  rules:\n")
 		for _, rule := range cfg.ACL.Rules {
-			sb.WriteString(fmt.Sprintf("    - target: %q\n", rule.Target))
-			sb.WriteString(fmt.Sprintf("      subject: %q\n", rule.Subject))
+			fmt.Fprintf(&sb, "    - target: %q\n", rule.Target)
+			fmt.Fprintf(&sb, "      subject: %q\n", rule.Subject)
 			if len(rule.Rights) > 0 {
 				sb.WriteString("      rights:\n")
 				for _, right := range rule.Rights {
-					sb.WriteString(fmt.Sprintf("        - %q\n", right))
+					fmt.Fprintf(&sb, "        - %q\n", right)
 				}
 			}
 			if len(rule.Attributes) > 0 {
 				sb.WriteString("      attributes:\n")
 				for _, attr := range rule.Attributes {
-					sb.WriteString(fmt.Sprintf("        - %q\n", attr))
+					fmt.Fprintf(&sb, "        - %q\n", attr)
 				}
 			}
 		}

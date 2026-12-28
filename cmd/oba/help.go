@@ -3,11 +3,21 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 )
 
+// showHelp prints a usage text to stdout and returns the exit code.
+func showHelp(print func(io.Writer) error) int {
+	if err := print(os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: failed to print the help: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 // printUsage prints the main usage information to the given writer.
-func printUsage(w io.Writer) {
-	fmt.Fprint(w, `oba - Zero-dependency LDAP server
+func printUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `oba - Zero-dependency LDAP server
 
 Usage:
   oba <command> [options]
@@ -22,11 +32,12 @@ Commands:
 
 Use "oba <command> -h" for more information about a command.
 `)
+	return err
 }
 
 // printServeUsage prints the serve command usage.
-func printServeUsage(w io.Writer) {
-	fmt.Fprint(w, `Start the LDAP server
+func printServeUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Start the LDAP server
 
 Usage:
   oba serve [options]
@@ -51,11 +62,12 @@ Environment Variables:
   OBA_STORAGE_DATA_DIR     Override data directory path
   OBA_LOGGING_LEVEL        Override log level
 `)
+	return err
 }
 
 // printBackupUsage prints the backup command usage.
-func printBackupUsage(w io.Writer) {
-	fmt.Fprint(w, `Create database backup
+func printBackupUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Create database backup
 
 Usage:
   oba backup [options]
@@ -85,11 +97,12 @@ Examples:
   oba backup --data-dir /var/lib/oba --output /backup/oba.bak --no-timestamp
   # Creates: /backup/oba.bak
 `)
+	return err
 }
 
 // printRestoreUsage prints the restore command usage.
-func printRestoreUsage(w io.Writer) {
-	fmt.Fprint(w, `Restore from backup
+func printRestoreUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Restore from backup
 
 Usage:
   oba restore [options]
@@ -106,11 +119,12 @@ Options:
   -h, -help
         Show this help message
 `)
+	return err
 }
 
 // printUserUsage prints the user command usage.
-func printUserUsage(w io.Writer) {
-	fmt.Fprint(w, `User management
+func printUserUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `User management
 
 Usage:
   oba user <subcommand> [options]
@@ -125,11 +139,12 @@ Subcommands:
 
 Use "oba user <subcommand> -h" for more information.
 `)
+	return err
 }
 
 // printConfigUsage prints the config command usage.
-func printConfigUsage(w io.Writer) {
-	fmt.Fprint(w, `Configuration management
+func printConfigUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Configuration management
 
 Usage:
   oba config <subcommand> [options]
@@ -141,11 +156,12 @@ Subcommands:
 
 Use "oba config <subcommand> -h" for more information.
 `)
+	return err
 }
 
 // printVersionUsage prints the version command usage.
-func printVersionUsage(w io.Writer) {
-	fmt.Fprint(w, `Show version information
+func printVersionUsage(w io.Writer) error {
+	_, err := fmt.Fprint(w, `Show version information
 
 Usage:
   oba version [options]
@@ -156,4 +172,5 @@ Options:
   -h, -help
         Show this help message
 `)
+	return err
 }

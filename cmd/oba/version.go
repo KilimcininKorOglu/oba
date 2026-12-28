@@ -29,8 +29,7 @@ func versionCmd(args []string) int {
 	}
 
 	if *help || *helpLong {
-		printVersionUsage(os.Stdout)
-		return 0
+		return showHelp(printVersionUsage)
 	}
 
 	if *short {

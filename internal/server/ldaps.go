@@ -63,18 +63,10 @@ type LDAPServer struct {
 	Logger logging.Logger
 	// TLSConfig is the TLS configuration for LDAPS and StartTLS
 	TLSConfig *tls.Config
-	// ldapListener is the plain LDAP listener (port 389)
-	ldapListener net.Listener
 	// ldapsListener is the LDAPS listener (port 636)
 	ldapsListener *LDAPSListener
 	// mu protects concurrent access
 	mu sync.RWMutex
-	// running indicates whether the server is running
-	running atomic.Bool
-	// wg tracks active goroutines
-	wg sync.WaitGroup
-	// done signals shutdown
-	done chan struct{}
 }
 
 // NewLDAPSListener creates a new LDAPS listener with the given configuration.
@@ -206,7 +198,12 @@ func (l *LDAPSListener) acceptLoop() {
 // handleConnection handles a single LDAPS connection.
 func (l *LDAPSListener) handleConnection(conn net.Conn) {
 	defer l.wg.Done()
-	defer conn.Close()
+	defer func() {
+		// Handle has closed the connection already after a normal session.
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			l.logger.Debug("LDAPS connection close failed", "client", conn.RemoteAddr().String(), "error", err)
+		}
+	}()
 
 	// The connection is already TLS (from tls.Listen)
 	tlsConn, ok := conn.(*tls.Conn)
@@ -276,7 +273,6 @@ func NewLDAPServer() *LDAPServer {
 	return &LDAPServer{
 		Handler: NewHandler(),
 		Logger:  logging.NewNop(),
-		done:    make(chan struct{}),
 	}
 }
 
