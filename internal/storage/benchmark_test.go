@@ -465,31 +465,28 @@ func deserializeEntry(dn string, data []byte) *Entry {
 		valueCount := getUint32(data[offset:])
 		offset += 4
 
-		values := make([][]byte, 0, valueCount)
-
-		for j := uint32(0); j < valueCount && offset < len(data); j++ {
-			if offset+4 > len(data) {
-				break
-			}
-
-			valueLen := getUint32(data[offset:])
-			offset += 4
-
-			if offset+int(valueLen) > len(data) {
-				break
-			}
-
-			value := make([]byte, valueLen)
-			copy(value, data[offset:offset+int(valueLen)])
-			offset += int(valueLen)
-
-			values = append(values, value)
-		}
-
-		entry.Attributes[name] = values
+		entry.Attributes[name], offset = deserializeValues(data, offset, valueCount)
 	}
 
 	return entry
+}
+
+// deserializeValues reads the values of one attribute and returns the offset
+// after them.
+func deserializeValues(data []byte, offset int, valueCount uint32) ([][]byte, int) {
+	values := make([][]byte, 0, valueCount)
+	for j := uint32(0); j < valueCount && offset+4 <= len(data); j++ {
+		valueLen := int(getUint32(data[offset:]))
+		offset += 4
+		if offset+valueLen > len(data) {
+			break
+		}
+		value := make([]byte, valueLen)
+		copy(value, data[offset:])
+		offset += valueLen
+		values = append(values, value)
+	}
+	return values, offset
 }
 
 // normalizeDN normalizes a DN for consistent storage and lookup.

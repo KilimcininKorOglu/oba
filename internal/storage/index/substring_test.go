@@ -4,6 +4,7 @@ package index
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -452,17 +453,7 @@ func TestSubstringIndexBasicOperations(t *testing.T) {
 	}
 
 	// Verify the results contain the expected refs
-	foundRef1 := false
-	foundRef2 := false
-	for _, ref := range results {
-		if ref == ref1 {
-			foundRef1 = true
-		}
-		if ref == ref2 {
-			foundRef2 = true
-		}
-	}
-	if !foundRef1 || !foundRef2 {
+	if !slices.Contains(results, ref1) || !slices.Contains(results, ref2) {
 		t.Errorf("Expected to find ref1 and ref2 in results, got %v", results)
 	}
 }

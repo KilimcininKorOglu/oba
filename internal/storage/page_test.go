@@ -155,7 +155,11 @@ func TestPageHeaderFlags(t *testing.T) {
 		t.Error("Header should be leaf after SetLeaf")
 	}
 
-	// Test multiple flags
+}
+
+func TestPageHeaderFlagsAreIndependent(t *testing.T) {
+	header := NewPageHeader(1, PageTypeData)
+	header.SetLeaf()
 	header.SetDirty()
 	header.SetPinned()
 	if !header.IsDirty() || !header.IsPinned() || !header.IsLeaf() {

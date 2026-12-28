@@ -528,15 +528,13 @@ func TestConcurrentTransactions(t *testing.T) {
 				// Add some work
 				tx.AddToWriteSet(storage.PageID(tx.ID))
 
-				// Randomly commit or rollback
+				// Commit one half and roll back the other half
+				finish := tm.Rollback
 				if tx.ID%2 == 0 {
-					if err := tm.Commit(tx); err != nil {
-						errors <- err
-					}
-				} else {
-					if err := tm.Rollback(tx); err != nil {
-						errors <- err
-					}
+					finish = tm.Commit
+				}
+				if err := finish(tx); err != nil {
+					errors <- err
 				}
 			}
 		}()

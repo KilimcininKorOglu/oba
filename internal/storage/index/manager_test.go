@@ -371,24 +371,13 @@ func TestIndexPersistence(t *testing.T) {
 		opts := storage.DefaultOptions()
 		opts.CreateIfNew = true
 
-		pm, err := storage.OpenPageManager(dbPath, opts)
-		if err != nil {
-			t.Fatalf("failed to create page manager: %v", err)
-		}
-
-		im, err := NewIndexManager(pm)
-		if err != nil {
-			testutil.Close(t, pm)
-			t.Fatalf("failed to create index manager: %v", err)
-		}
+		pm := testutil.Must(storage.OpenPageManager(dbPath, opts))(t)
+		defer testutil.Close(t, pm)
+		im := testutil.Must(NewIndexManager(pm))(t)
+		defer testutil.Close(t, im)
 
 		// Create a custom index
-		err = im.CreateIndex("customattr", IndexPresence)
-		if err != nil {
-			testutil.Close(t, im)
-			testutil.Close(t, pm)
-			t.Fatalf("failed to create index: %v", err)
-		}
+		testutil.NoError(t, im.CreateIndex("customattr", IndexPresence))
 
 		// Add some data to the index
 		entry := NewEntry("uid=alice,dc=example,dc=com")
@@ -396,15 +385,7 @@ func TestIndexPersistence(t *testing.T) {
 		entry.PageID = 100
 		entry.SlotID = 5
 
-		err = im.UpdateIndexes(nil, entry)
-		if err != nil {
-			testutil.Close(t, im)
-			testutil.Close(t, pm)
-			t.Fatalf("failed to update indexes: %v", err)
-		}
-
-		testutil.Close(t, im)
-		testutil.Close(t, pm)
+		testutil.NoError(t, im.UpdateIndexes(nil, entry))
 	}()
 
 	// Reopen and verify persistence

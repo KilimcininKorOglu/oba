@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestOpenClose tests the Open and Close lifecycle.
@@ -159,73 +160,35 @@ func TestPutGetDelete(t *testing.T) {
 	entry.SetStringAttribute("uid", "alice")
 	entry.SetStringAttribute("mail", "alice@example.com")
 
-	// Put the entry
-	txIface, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
+	inTestTx(t, db, func(txn any) error { return db.Put(txn, entry) })
 
-	if err := db.Put(txIface, entry); err != nil {
-		t.Fatalf("Failed to put entry: %v", err)
-	}
+	inTestTx(t, db, func(txn any) error {
+		retrieved, err := db.Get(txn, entry.DN)
+		if err != nil {
+			return err
+		}
+		cn := retrieved.GetAttribute("cn")
+		if len(cn) != 1 || string(cn[0]) != "Alice Smith" {
+			t.Errorf("Expected cn='Alice Smith', got %v", cn)
+		}
+		return nil
+	})
 
-	if err := db.Commit(txIface); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
+	inTestTx(t, db, func(txn any) error { return db.Delete(txn, entry.DN) })
 
-	// Get the entry
-	tx2Iface, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
+	inTestTx(t, db, func(txn any) error {
+		_, err := db.Get(txn, entry.DN)
+		testutil.Equal(t, "error after delete", err, ErrEntryNotFound)
+		return nil
+	})
+}
 
-	retrieved, err := db.Get(tx2Iface, "uid=alice,ou=users,dc=example,dc=com")
-	if err != nil {
-		t.Fatalf("Failed to get entry: %v", err)
-	}
-
-	if retrieved == nil {
-		t.Fatal("Retrieved entry is nil")
-	}
-
-	// Verify attributes
-	cn := retrieved.GetAttribute("cn")
-	if len(cn) != 1 || string(cn[0]) != "Alice Smith" {
-		t.Errorf("Expected cn='Alice Smith', got %v", cn)
-	}
-
-	if err := db.Commit(tx2Iface); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
-
-	// Delete the entry
-	tx3Iface, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
-
-	if err := db.Delete(tx3Iface, "uid=alice,ou=users,dc=example,dc=com"); err != nil {
-		t.Fatalf("Failed to delete entry: %v", err)
-	}
-
-	if err := db.Commit(tx3Iface); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
-
-	// Verify entry is deleted
-	tx4Iface, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
-
-	_, err = db.Get(tx4Iface, "uid=alice,ou=users,dc=example,dc=com")
-	if err != ErrEntryNotFound {
-		t.Errorf("Expected ErrEntryNotFound, got %v", err)
-	}
-
-	if err := db.Commit(tx4Iface); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
+// inTestTx runs the work in its own transaction and commits it.
+func inTestTx(t *testing.T, db *ObaDB, work func(txn any) error) {
+	t.Helper()
+	txn := testutil.Must(db.Begin())(t)
+	testutil.NoError(t, work(txn))
+	testutil.NoError(t, db.Commit(txn))
 }
 
 // TestSearchByDN tests searching entries by DN with different scopes.
@@ -259,9 +222,7 @@ func TestSearchByDN(t *testing.T) {
 		}
 	}
 
-	if err := db.Commit(txIface); err != nil {
-		t.Fatalf("Failed to commit transaction: %v", err)
-	}
+	testutil.NoError(t, db.Commit(txIface))
 
 	// Test ScopeBase
 	tx2Iface, err := db.Begin()

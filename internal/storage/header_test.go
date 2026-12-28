@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // =============================================================================
@@ -63,27 +65,12 @@ func TestFileHeaderSerializeDeserialize(t *testing.T) {
 		t.Fatalf("Deserialize failed: %v", err)
 	}
 
-	if restored.Magic != original.Magic {
-		t.Errorf("Magic = %v, want %v", restored.Magic, original.Magic)
-	}
-	if restored.Version != original.Version {
-		t.Errorf("Version = %v, want %v", restored.Version, original.Version)
-	}
-	if restored.PageSize != original.PageSize {
-		t.Errorf("PageSize = %v, want %v", restored.PageSize, original.PageSize)
-	}
-	if restored.TotalPages != original.TotalPages {
-		t.Errorf("TotalPages = %v, want %v", restored.TotalPages, original.TotalPages)
-	}
-	if restored.FreeListHead != original.FreeListHead {
-		t.Errorf("FreeListHead = %v, want %v", restored.FreeListHead, original.FreeListHead)
-	}
-	if restored.RootPages.DNIndex != original.RootPages.DNIndex {
-		t.Errorf("RootPages.DNIndex = %v, want %v", restored.RootPages.DNIndex, original.RootPages.DNIndex)
-	}
-	if restored.RootPages.DataRoot != original.RootPages.DataRoot {
-		t.Errorf("RootPages.DataRoot = %v, want %v", restored.RootPages.DataRoot, original.RootPages.DataRoot)
-	}
+	testutil.Equal(t, "Magic", restored.Magic, original.Magic)
+	testutil.Equal(t, "Version", restored.Version, original.Version)
+	testutil.Equal(t, "PageSize", restored.PageSize, original.PageSize)
+	testutil.Equal(t, "TotalPages", restored.TotalPages, original.TotalPages)
+	testutil.Equal(t, "FreeListHead", restored.FreeListHead, original.FreeListHead)
+	testutil.Equal(t, "RootPages", restored.RootPages, original.RootPages)
 }
 
 func TestFileHeaderSerializeTo(t *testing.T) {

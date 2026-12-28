@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -169,30 +170,21 @@ func TestWALRecordSerializeDeserialize(t *testing.T) {
 				t.Fatalf("Deserialize() error = %v", err)
 			}
 
-			// Compare fields
-			if deserialized.LSN != tt.record.LSN {
-				t.Errorf("LSN = %v, want %v", deserialized.LSN, tt.record.LSN)
-			}
-			if deserialized.TxID != tt.record.TxID {
-				t.Errorf("TxID = %v, want %v", deserialized.TxID, tt.record.TxID)
-			}
-			if deserialized.Type != tt.record.Type {
-				t.Errorf("Type = %v, want %v", deserialized.Type, tt.record.Type)
-			}
-			if deserialized.PageID != tt.record.PageID {
-				t.Errorf("PageID = %v, want %v", deserialized.PageID, tt.record.PageID)
-			}
-			if deserialized.Offset != tt.record.Offset {
-				t.Errorf("Offset = %v, want %v", deserialized.Offset, tt.record.Offset)
-			}
-			if string(deserialized.OldData) != string(tt.record.OldData) {
-				t.Errorf("OldData mismatch")
-			}
-			if string(deserialized.NewData) != string(tt.record.NewData) {
-				t.Errorf("NewData mismatch")
-			}
+			checkWALRecord(t, deserialized, tt.record)
 		})
 	}
+}
+
+// checkWALRecord compares the content of two records.
+func checkWALRecord(t *testing.T, got, want *WALRecord) {
+	t.Helper()
+	testutil.Equal(t, "LSN", got.LSN, want.LSN)
+	testutil.Equal(t, "TxID", got.TxID, want.TxID)
+	testutil.Equal(t, "Type", got.Type, want.Type)
+	testutil.Equal(t, "PageID", got.PageID, want.PageID)
+	testutil.Equal(t, "Offset", got.Offset, want.Offset)
+	testutil.Equal(t, "OldData is equal", bytes.Equal(got.OldData, want.OldData), true)
+	testutil.Equal(t, "NewData is equal", bytes.Equal(got.NewData, want.NewData), true)
 }
 
 // TestWALRecordChecksum tests checksum validation.
@@ -514,19 +506,11 @@ func TestWALRecovery(t *testing.T) {
 		}
 	}
 
-	// Sync and close
-	if err := wal.Sync(); err != nil {
-		t.Fatalf("Sync() error = %v", err)
-	}
-	if err := wal.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
+	testutil.NoError(t, wal.Sync())
+	testutil.NoError(t, wal.Close())
 
 	// Reopen WAL
-	wal2, err := OpenWAL(walPath)
-	if err != nil {
-		t.Fatalf("OpenWAL() (reopen) error = %v", err)
-	}
+	wal2 := testutil.Must(OpenWAL(walPath))(t)
 	defer testutil.Close(t, wal2)
 
 	// Verify LSN continues from where it left off
@@ -575,14 +559,10 @@ func TestWALTruncate(t *testing.T) {
 		}
 	}
 
-	if err := wal.Sync(); err != nil {
-		t.Fatalf("Sync() error = %v", err)
-	}
+	testutil.NoError(t, wal.Sync())
 
 	// Truncate records with LSN <= 3
-	if err := wal.Truncate(3); err != nil {
-		t.Fatalf("Truncate() error = %v", err)
-	}
+	testutil.NoError(t, wal.Truncate(3))
 
 	// Verify only records 4 and 5 remain
 	iter := wal.Iterator(1)
@@ -750,25 +730,7 @@ func TestWALLargeRecords(t *testing.T) {
 		t.Fatalf("Record() error = %v", err)
 	}
 
-	if len(readRecord.OldData) != len(largeData) {
-		t.Errorf("OldData length = %d, want %d", len(readRecord.OldData), len(largeData))
-	}
-
-	if len(readRecord.NewData) != len(largeData) {
-		t.Errorf("NewData length = %d, want %d", len(readRecord.NewData), len(largeData))
-	}
-
-	// Verify data integrity
-	for i := range largeData {
-		if readRecord.OldData[i] != largeData[i] {
-			t.Errorf("OldData mismatch at index %d", i)
-			break
-		}
-		if readRecord.NewData[i] != largeData[i] {
-			t.Errorf("NewData mismatch at index %d", i)
-			break
-		}
-	}
+	checkWALRecord(t, readRecord, NewWALUpdateRecord(lsn, 100, PageID(1), 0, largeData, largeData))
 }
 
 // TestWALRecordDataTooLarge tests that oversized data is rejected.
@@ -830,20 +792,7 @@ func TestWALLargeRecord(t *testing.T) {
 		t.Fatalf("Iterator.Record() error = %v", err)
 	}
 
-	if readRecord.LSN != 1 {
-		t.Errorf("Read LSN = %v, want 1", readRecord.LSN)
-	}
-	if readRecord.Type != WALUpdate {
-		t.Errorf("Read Type = %v, want WALUpdate", readRecord.Type)
-	}
-	if len(readRecord.NewData) != len(largeData) {
-		t.Fatalf("Read NewData length = %v, want %v", len(readRecord.NewData), len(largeData))
-	}
-	for i := range largeData {
-		if readRecord.NewData[i] != largeData[i] {
-			t.Fatalf("Data mismatch at byte %d: got %d, want %d", i, readRecord.NewData[i], largeData[i])
-		}
-	}
+	checkWALRecord(t, readRecord, NewWALUpdateRecord(1, 1, PageID(1), 0, nil, largeData))
 }
 
 // TestWALLargeRecordMultiple tests writing multiple large and small records interleaved.
@@ -894,23 +843,12 @@ func TestWALLargeRecordMultiple(t *testing.T) {
 
 	// Verify all records via iterator
 	iter := wal2.Iterator(1)
-	expectedTypes := []WALType{WALBegin, WALUpdate, WALUpdate, WALUpdate, WALCommit}
-	expectedDataLens := []int{0, len(largeData1), len(smallData), len(largeData2), 0}
-
-	for i, expectedType := range expectedTypes {
+	for i, want := range records {
 		if !iter.Next() {
 			t.Fatalf("Iterator.Next() returned false at record %d", i)
 		}
-		rec, err := iter.Record()
-		if err != nil {
-			t.Fatalf("Iterator.Record() at %d error = %v", i, err)
-		}
-		if rec.Type != expectedType {
-			t.Errorf("Record %d Type = %v, want %v", i, rec.Type, expectedType)
-		}
-		if expectedDataLens[i] > 0 && len(rec.NewData) != expectedDataLens[i] {
-			t.Errorf("Record %d NewData length = %v, want %v", i, len(rec.NewData), expectedDataLens[i])
-		}
+		want.LSN = uint64(i + 1)
+		checkWALRecord(t, testutil.Must(iter.Record())(t), want)
 	}
 }
 

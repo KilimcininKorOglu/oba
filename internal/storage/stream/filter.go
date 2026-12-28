@@ -1,6 +1,9 @@
 package stream
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Scope constants for watch filters.
 const (
@@ -28,17 +31,8 @@ func (f *WatchFilter) Matches(event *ChangeEvent) bool {
 	}
 
 	// Check operation filter
-	if len(f.Operations) > 0 {
-		matched := false
-		for _, op := range f.Operations {
-			if event.Operation == op {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
+	if len(f.Operations) > 0 && !slices.Contains(f.Operations, event.Operation) {
+		return false
 	}
 
 	// Check DN filter

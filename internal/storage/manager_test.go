@@ -51,23 +51,15 @@ func TestFreeListPushPop(t *testing.T) {
 	}
 
 	// Pop should return in LIFO order
-	id, ok := fl.Pop()
-	if !ok || id != 30 {
-		t.Errorf("Pop() = %v, %v, want 30, true", id, ok)
-	}
-
-	id, ok = fl.Pop()
-	if !ok || id != 20 {
-		t.Errorf("Pop() = %v, %v, want 20, true", id, ok)
-	}
-
-	id, ok = fl.Pop()
-	if !ok || id != 10 {
-		t.Errorf("Pop() = %v, %v, want 10, true", id, ok)
+	for _, want := range []PageID{30, 20, 10} {
+		id, ok := fl.Pop()
+		if !ok || id != want {
+			t.Errorf("Pop() = %v, %v, want %v, true", id, ok, want)
+		}
 	}
 
 	// Pop from empty list
-	id, ok = fl.Pop()
+	id, ok := fl.Pop()
 	if ok || id != 0 {
 		t.Errorf("Pop() from empty = %v, %v, want 0, false", id, ok)
 	}

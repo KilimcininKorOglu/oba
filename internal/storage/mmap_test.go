@@ -289,15 +289,11 @@ func TestMmapManagerRemap(t *testing.T) {
 	copy(page, testData)
 
 	// Sync before remap
-	if err := mm.Sync(); err != nil {
-		t.Fatalf("failed to sync: %v", err)
-	}
+	testutil.NoError(t, mm.Sync())
 
 	// Grow the mapping
 	newSize := int64(PageSize * 8)
-	if err := mm.Remap(newSize); err != nil {
-		t.Fatalf("failed to remap: %v", err)
-	}
+	testutil.NoError(t, mm.Remap(newSize))
 
 	// Verify new size
 	if mm.Size() != newSize {
@@ -431,27 +427,14 @@ func TestMmapManagerReadOnly(t *testing.T) {
 	filePath := filepath.Join(tmpDir, "test_readonly.db")
 
 	// Create and write initial data
-	file, err := os.Create(filePath)
-	if err != nil {
-		t.Fatalf("failed to create test file: %v", err)
-	}
-
 	size := int64(PageSize * 2)
-	if err := file.Truncate(size); err != nil {
-		testutil.Close(t, file)
-		t.Fatalf("failed to truncate: %v", err)
-	}
-
-	// Write some data
 	testData := []byte("Read-only test data")
-	if _, err := file.WriteAt(testData, 0); err != nil {
-		testutil.Close(t, file)
-		t.Fatalf("failed to write initial data: %v", err)
-	}
-	testutil.NoError(t, file.Close())
+	content := make([]byte, size)
+	copy(content, testData)
+	testutil.NoError(t, os.WriteFile(filePath, content, 0600))
 
 	// Open in read-only mode
-	file, err = os.Open(filePath)
+	file, err := os.Open(filePath)
 	if err != nil {
 		t.Fatalf("failed to open file: %v", err)
 	}

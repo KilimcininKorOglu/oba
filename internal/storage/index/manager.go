@@ -359,49 +359,32 @@ func (im *IndexManager) cleanupTreePages(tree *btree.BPlusTree) error {
 // collectTreePages collects all page IDs used by a B+ Tree starting from the given root.
 func (im *IndexManager) collectTreePages(rootPageID storage.PageID) ([]storage.PageID, error) {
 	var pageIDs []storage.PageID
-	visited := make(map[storage.PageID]bool)
+	visited := map[storage.PageID]bool{btree.InvalidPageID: true}
 
-	var collect func(pageID storage.PageID) error
-	collect = func(pageID storage.PageID) error {
-		if pageID == btree.InvalidPageID || visited[pageID] {
-			return nil
+	pending := []storage.PageID{rootPageID}
+	for len(pending) > 0 {
+		pageID := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if visited[pageID] {
+			continue
 		}
-
 		visited[pageID] = true
 		pageIDs = append(pageIDs, pageID)
 
 		page, err := im.pageManager.ReadPage(pageID)
 		if err != nil {
-			return err
+			return nil, err
 		}
-
-		// Parse the node to find children
 		node := &btree.BPlusNode{}
 		if err := node.DeserializeFromPage(page); err != nil {
-			return nil // Skip invalid nodes
+			continue // Skip invalid nodes
 		}
 
-		// Collect children for internal nodes
-		if !node.IsLeaf {
-			for _, childID := range node.Children {
-				if err := collect(childID); err != nil {
-					return err
-				}
-			}
-		} else {
-			// For leaf nodes, follow the next pointer
-			if node.Next != btree.InvalidPageID && !visited[node.Next] {
-				if err := collect(node.Next); err != nil {
-					return err
-				}
-			}
+		// An internal node leads to its children, a leaf to the next leaf
+		pending = append(pending, node.Children...)
+		if node.IsLeaf {
+			pending = append(pending, node.Next)
 		}
-
-		return nil
-	}
-
-	if err := collect(rootPageID); err != nil {
-		return nil, err
 	}
 
 	return pageIDs, nil

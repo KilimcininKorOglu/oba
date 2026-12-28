@@ -406,30 +406,14 @@ func (db *ObaDB) Get(txnIface interface{}, dn string) (*storage.Entry, error) {
 	// Get version from version store
 	version, err := db.versionStore.GetVisibleForTx(dn, snapshot, activeTxID)
 	if err != nil {
-		if err == mvcc.ErrVersionNotFound || err == mvcc.ErrNoVisibleVersion {
-			return nil, ErrEntryNotFound
-		}
-		if err == mvcc.ErrVersionDeleted {
-			return nil, ErrEntryNotFound
-		}
-		return nil, err
+		return nil, entryError(err)
 	}
 
-	// Deserialize entry from version data
-	data := version.GetData()
-
-	// Decrypt if encryption is enabled
-	data, err = db.decryptData(data)
+	data, err := db.decryptData(version.GetData())
 	if err != nil {
 		return nil, err
 	}
-
-	entry, err := deserializeEntry(dn, data)
-	if err != nil {
-		return nil, err
-	}
-
-	return entry, nil
+	return deserializeEntry(dn, data)
 }
 
 // Put stores an entry.
@@ -455,14 +439,7 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 		return err
 	}
 
-	// Serialize entry
-	data, err := serializeEntry(entry)
-	if err != nil {
-		return err
-	}
-
-	// Encrypt data if encryption is enabled
-	data, err = db.encryptData(data)
+	data, err := db.encodeEntry(entry)
 	if err != nil {
 		return err
 	}
@@ -484,6 +461,15 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 	}
 	newEntry := &index.Entry{DN: dn, Attributes: entry.Attributes, PageID: pageID}
 	return db.indexManager.UpdateIndexes(oldEntry, newEntry)
+}
+
+// encodeEntry returns the stored form of an entry, encrypted if the database is.
+func (db *ObaDB) encodeEntry(entry *storage.Entry) ([]byte, error) {
+	data, err := serializeEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	return db.encryptData(data)
 }
 
 // indexedEntry returns the entry as the transaction sees it and as the indexes

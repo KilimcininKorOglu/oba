@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -79,12 +80,8 @@ type PageManager struct {
 
 // OpenPageManager opens or creates a page manager for the given file path.
 func OpenPageManager(path string, opts Options) (*PageManager, error) {
-	if opts.PageSize == 0 {
-		opts.PageSize = DefaultPageSize
-	}
-	if opts.InitialPages == 0 {
-		opts.InitialPages = DefaultInitialPages
-	}
+	opts.PageSize = cmp.Or(opts.PageSize, DefaultPageSize)
+	opts.InitialPages = cmp.Or(opts.InitialPages, DefaultInitialPages)
 	if !validPageSize(opts.PageSize) {
 		return nil, ErrInvalidPageSize
 	}
