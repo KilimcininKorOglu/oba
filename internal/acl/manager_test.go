@@ -62,6 +62,9 @@ rules:
 		}
 	})
 
+}
+
+func TestNewManagerWithoutRules(t *testing.T) {
 	t.Run("with default config", func(t *testing.T) {
 		m, err := NewManager(&ManagerConfig{})
 		if err != nil {
@@ -155,6 +158,9 @@ rules:
 		}
 	})
 
+}
+
+func TestManagerFailedReload(t *testing.T) {
 	t.Run("reload with missing required fields preserves old config", func(t *testing.T) {
 		content := `
 version: 1

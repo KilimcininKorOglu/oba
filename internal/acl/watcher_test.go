@@ -78,6 +78,9 @@ rules:
 		}
 	})
 
+}
+
+func TestFileWatcherDebounce(t *testing.T) {
 	t.Run("debounce prevents multiple reloads", func(t *testing.T) {
 		content := `
 version: 1
@@ -135,6 +138,9 @@ rules:
 		}
 	})
 
+}
+
+func TestFileWatcherStop(t *testing.T) {
 	t.Run("stop prevents further reloads", func(t *testing.T) {
 		content := `
 version: 1

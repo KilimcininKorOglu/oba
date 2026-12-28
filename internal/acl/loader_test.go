@@ -63,6 +63,9 @@ rules:
 		}
 	})
 
+}
+
+func TestParseACLYAMLFullConfig(t *testing.T) {
 	t.Run("full config", func(t *testing.T) {
 		yaml := `
 version: 1
@@ -97,12 +100,8 @@ rules:
 
 		// Check first rule (admin)
 		rule0 := config.Rules[0]
-		if rule0.Target != "*" {
-			t.Errorf("rule 0: expected target '*', got %q", rule0.Target)
-		}
-		if rule0.Subject != "cn=admin,dc=example,dc=com" {
-			t.Errorf("rule 0: expected subject 'cn=admin,dc=example,dc=com', got %q", rule0.Subject)
-		}
+		testutil.Equal(t, "rule 0 target", rule0.Target, "*")
+		testutil.Equal(t, "rule 0 subject", rule0.Subject, "cn=admin,dc=example,dc=com")
 		if rule0.Rights != (Read | Write | Add | Delete | Search | Compare) {
 			t.Errorf("rule 0: unexpected rights %v", rule0.Rights)
 		}
@@ -129,6 +128,9 @@ rules:
 		}
 	})
 
+}
+
+func TestParseACLYAMLArraysAndErrors(t *testing.T) {
 	t.Run("inline arrays", func(t *testing.T) {
 		yaml := `
 defaultPolicy: deny

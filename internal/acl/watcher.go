@@ -116,46 +116,33 @@ func (w *FileWatcher) watchLoop() {
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
 
-	var pendingReload bool
-	var debounceTimer *time.Timer
-	var debounceCh <-chan time.Time
+	// quiet fires when the file did not change for the debounce time.
+	var quiet <-chan time.Time
 
 	for {
 		select {
 		case <-w.stopCh:
-			if debounceTimer != nil {
-				debounceTimer.Stop()
-			}
 			return
 
 		case <-ticker.C:
-			changed, err := w.checkFileChanged()
-			if err != nil {
-				if w.logger != nil {
-					w.logger.Error("failed to check ACL file", "error", err)
-				}
-				continue
+			if w.pollFile() {
+				quiet = time.After(w.debounce)
 			}
 
-			if changed {
-				// File changed, start/reset debounce timer
-				pendingReload = true
-				if debounceTimer != nil {
-					debounceTimer.Stop()
-				}
-				debounceTimer = time.NewTimer(w.debounce)
-				debounceCh = debounceTimer.C
-			}
-
-		case <-debounceCh:
-			if pendingReload {
-				w.triggerReload()
-				pendingReload = false
-			}
-			debounceTimer = nil
-			debounceCh = nil
+		case <-quiet:
+			w.triggerReload()
+			quiet = nil
 		}
 	}
+}
+
+// pollFile reports whether the file changed and logs a failed check.
+func (w *FileWatcher) pollFile() bool {
+	changed, err := w.checkFileChanged()
+	if err != nil && w.logger != nil {
+		w.logger.Error("failed to check ACL file", "error", err)
+	}
+	return changed
 }
 
 // checkFileChanged checks if the file has been modified.

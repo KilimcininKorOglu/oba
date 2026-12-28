@@ -28,28 +28,30 @@ func ValidateConfig(config *Config) []error {
 
 	// Validate rules
 	for i, rule := range config.Rules {
-		if rule == nil {
-			errs = append(errs, fmt.Errorf("rule %d: is nil", i))
-			continue
-		}
-
-		if rule.Target == "" {
-			errs = append(errs, fmt.Errorf("rule %d: target is required", i))
-		}
-
-		if rule.Subject == "" {
-			errs = append(errs, fmt.Errorf("rule %d: subject is required", i))
-		}
-
-		if rule.Rights == 0 {
-			errs = append(errs, fmt.Errorf("rule %d: at least one right is required", i))
-		}
-
-		// Validate scope
-		if rule.Scope < ScopeBase || rule.Scope > ScopeSubtree {
-			errs = append(errs, fmt.Errorf("rule %d: invalid scope %d", i, rule.Scope))
-		}
+		errs = append(errs, validateRule(i, rule)...)
 	}
 
+	return errs
+}
+
+// validateRule validates the rule at index i.
+func validateRule(i int, rule *ACL) []error {
+	if rule == nil {
+		return []error{fmt.Errorf("rule %d: is nil", i)}
+	}
+
+	var errs []error
+	if rule.Target == "" {
+		errs = append(errs, fmt.Errorf("rule %d: target is required", i))
+	}
+	if rule.Subject == "" {
+		errs = append(errs, fmt.Errorf("rule %d: subject is required", i))
+	}
+	if rule.Rights == 0 {
+		errs = append(errs, fmt.Errorf("rule %d: at least one right is required", i))
+	}
+	if rule.Scope < ScopeBase || rule.Scope > ScopeSubtree {
+		errs = append(errs, fmt.Errorf("rule %d: invalid scope %d", i, rule.Scope))
+	}
 	return errs
 }
