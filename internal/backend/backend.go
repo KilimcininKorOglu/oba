@@ -158,61 +158,52 @@ func NewBackend(engine storage.StorageEngine, cfg *config.Config) *ObaBackend {
 				HistoryCount:     cfg.Security.PasswordPolicy.HistoryCount,
 			}
 		}
-
-		// Bootstrap directory structure if baseDN is configured
-		if cfg.Directory.BaseDN != "" {
-			b.bootstrapDirectory(cfg.Directory.BaseDN)
-		}
 	}
 
 	return b
 }
 
-// BaseDNs returns the DNs of the entries that NewBackend creates for baseDN.
-func BaseDNs(baseDN string) []string {
+// CreateBaseEntries creates the entry baseDN with ou=users and ou=groups below
+// it, if baseDN does not exist. In cluster mode the entries go through Raft like
+// every other write, so only the leader can call it.
+func (b *ObaBackend) CreateBaseEntries(baseDN string) error {
 	if baseDN == "" {
 		return nil
 	}
 	base := normalizeDN(baseDN)
-	return []string{base, "ou=users," + base, "ou=groups," + base}
+	if _, err := b.getEntry(base); !errors.Is(err, ErrEntryNotFound) {
+		return err
+	}
+
+	// The base entry comes last: it marks the set as complete, so an interrupted
+	// run is finished by the next one.
+	for _, entry := range []*Entry{
+		organizationalUnit("users", base),
+		organizationalUnit("groups", base),
+		baseEntry(base),
+	} {
+		if err := b.Add(entry); err != nil && !errors.Is(err, ErrEntryExists) {
+			return fmt.Errorf("create base entry %s: %w", entry.DN, err)
+		}
+	}
+	return nil
 }
 
-// bootstrapDirectory creates the base directory structure if it doesn't exist.
-// Creates: baseDN, ou=users, ou=groups
-func (b *ObaBackend) bootstrapDirectory(baseDN string) {
-	normalizedBaseDN := normalizeDN(baseDN)
+func organizationalUnit(name, base string) *Entry {
+	entry := NewEntry("ou=" + name + "," + base)
+	entry.SetAttribute("objectClass", "organizationalUnit", "top")
+	entry.SetAttribute("ou", name)
+	return entry
+}
 
-	// Check if base entry exists
-	_, err := b.getEntry(normalizedBaseDN)
-	if err == nil {
-		// Base entry exists, directory already bootstrapped
-		return
+func baseEntry(base string) *Entry {
+	entry := NewEntry(base)
+	entry.SetAttribute("objectClass", "organization", "dcObject", "top")
+	if dc := extractDCFromDN(base); dc != "" {
+		entry.SetAttribute("dc", dc)
+		entry.SetAttribute("o", dc)
 	}
-
-	// Create base entry
-	baseEntry := NewEntry(normalizedBaseDN)
-	baseEntry.SetAttribute("objectClass", "organization", "dcObject", "top")
-
-	// Extract dc from baseDN (e.g., "dc=example,dc=com" -> "example")
-	dc := extractDCFromDN(normalizedBaseDN)
-	if dc != "" {
-		baseEntry.SetAttribute("dc", dc)
-		baseEntry.SetAttribute("o", dc)
-	}
-
-	_ = b.Add(baseEntry)
-
-	// Create ou=users
-	usersOU := NewEntry("ou=users," + normalizedBaseDN)
-	usersOU.SetAttribute("objectClass", "organizationalUnit", "top")
-	usersOU.SetAttribute("ou", "users")
-	_ = b.Add(usersOU)
-
-	// Create ou=groups
-	groupsOU := NewEntry("ou=groups," + normalizedBaseDN)
-	groupsOU.SetAttribute("objectClass", "organizationalUnit", "top")
-	groupsOU.SetAttribute("ou", "groups")
-	_ = b.Add(groupsOU)
+	return entry
 }
 
 // extractDCFromDN extracts the first dc component from a DN.

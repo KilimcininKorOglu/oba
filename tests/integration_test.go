@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"os"
@@ -91,6 +92,9 @@ func NewTestServer(cfg *TestConfig) (*TestServer, error) {
 		},
 	}
 	be := backend.NewBackend(eng, backendCfg)
+	if err := be.CreateBaseEntries(cfg.BaseDN); err != nil {
+		return nil, errors.Join(err, eng.Close(), os.RemoveAll(dataDir))
+	}
 
 	// Create handler
 	handler := server.NewHandler()

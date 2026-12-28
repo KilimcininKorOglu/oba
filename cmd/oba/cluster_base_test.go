@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"maps"
+	"net"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/backend"
+	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
+)
+
+const clusterUsers = "ou=users,dc=example,dc=com"
+
+var clusterBaseDNs = []string{"dc=example,dc=com", clusterUsers, "ou=groups,dc=example,dc=com"}
+
+// freeAddr returns a local address that no one listens on.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return addr
+}
+
+// startCluster starts one server for each peer, with its data below dir.
+func startCluster(t *testing.T, dir string, peers []config.PeerConfig) []*LDAPServer {
+	t.Helper()
+	var servers []*LDAPServer
+	for _, peer := range peers {
+		nodeDir := filepath.Join(dir, strconv.FormatUint(peer.ID, 10))
+		cfg := config.DefaultConfig()
+		cfg.Directory.BaseDN = "dc=example,dc=com"
+		cfg.Cluster = config.ClusterConfig{
+			Enabled:  true,
+			NodeID:   peer.ID,
+			RaftAddr: peer.Addr,
+			DataDir:  filepath.Join(nodeDir, "raft"),
+			Peers:    peers,
+		}
+		srv, err := newOfflineServer(cfg, filepath.Join(nodeDir, "data"))
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		if err := srv.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		servers = append(servers, srv)
+	}
+	return servers
+}
+
+func stopCluster(t *testing.T, servers []*LDAPServer) {
+	t.Helper()
+	for _, srv := range servers {
+		if err := srv.Stop(context.Background()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	}
+}
+
+// waitFor fails the test when ok does not become true.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout: %s", what)
+		}
+	}
+}
+
+// entryIDs returns the entryUUID of each DN that a search on srv finds.
+func entryIDs(srv *LDAPServer, dns []string) map[string]string {
+	ids := make(map[string]string)
+	for _, dn := range dns {
+		iter := srv.engine.SearchByDN(nil, dn, storage.ScopeBase)
+		for iter.Next() {
+			for _, id := range iter.Entry().GetAttribute("entryuuid") {
+				ids[dn] = string(id)
+			}
+		}
+		iter.Close()
+	}
+	return ids
+}
+
+// sameEntries waits until all servers hold the same entry for each DN, and
+// returns the entry IDs.
+func sameEntries(t *testing.T, servers []*LDAPServer, dns []string) map[string]string {
+	t.Helper()
+	var ids map[string]string
+	waitFor(t, "all nodes hold the same entries", func() bool {
+		ids = entryIDs(servers[0], dns)
+		for _, srv := range servers[1:] {
+			if !maps.Equal(ids, entryIDs(srv, dns)) {
+				return false
+			}
+		}
+		return len(ids) == len(dns)
+	})
+	return ids
+}
+
+func addClusterUser(t *testing.T, servers []*LDAPServer, uid string) {
+	t.Helper()
+	var leader *LDAPServer
+	waitFor(t, "one node is the leader", func() bool {
+		for _, srv := range servers {
+			if srv.clusterBackend.IsLeader() {
+				leader = srv
+			}
+		}
+		return leader != nil
+	})
+	entry := backend.NewEntry("uid=" + uid + "," + clusterUsers)
+	entry.SetAttribute("objectClass", "inetOrgPerson", "organizationalPerson", "person", "top")
+	entry.SetAttribute("uid", uid)
+	entry.SetAttribute("cn", uid)
+	entry.SetAttribute("sn", uid)
+	if err := leader.backend.Add(entry); err != nil {
+		t.Fatalf("add %s: %v", uid, err)
+	}
+}
+
+// Every node of a cluster must find the base entries, as the same entries on
+// all nodes and after each restart, and clients must be able to add below them.
+func TestClusterSharesBaseEntries(t *testing.T) {
+	for name, size := range map[string]int{"one node": 1, "three nodes": 3} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var peers []config.PeerConfig
+			for id := range size {
+				peers = append(peers, config.PeerConfig{ID: uint64(id) + 1, Addr: freeAddr(t)})
+			}
+
+			servers := startCluster(t, dir, peers)
+			first := sameEntries(t, servers, clusterBaseDNs)
+			addClusterUser(t, servers, "first")
+			sameEntries(t, servers, []string{"uid=first," + clusterUsers})
+			stopCluster(t, servers)
+
+			servers = startCluster(t, dir, peers)
+			if second := sameEntries(t, servers, clusterBaseDNs); !maps.Equal(first, second) {
+				t.Errorf("the restart changed the base entries from %v to %v", first, second)
+			}
+			addClusterUser(t, servers, "second")
+			sameEntries(t, servers, []string{"uid=first," + clusterUsers, "uid=second," + clusterUsers})
+			stopCluster(t, servers)
+		})
+	}
+}

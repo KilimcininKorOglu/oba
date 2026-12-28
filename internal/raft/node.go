@@ -69,6 +69,10 @@ type Node struct {
 	// Status
 	running int32
 
+	// onLeading runs in its own goroutine when the first entry of this node's
+	// term as the leader is applied. It is set before Start.
+	onLeading func()
+
 	// tasks counts the goroutines of the node, so that Stop can wait for them.
 	tasks sync.WaitGroup
 
@@ -423,7 +427,10 @@ func (n *Node) becomeLeader() {
 		n.state.SetLeaderID(0)
 		n.stepDown(entry.Term)
 		n.resetElectionTimer()
+		return
 	}
+	// A single node has no reply that would commit the entry.
+	n.updateCommitIndex()
 }
 
 func (n *Node) resetElectionTimer() {
@@ -908,7 +915,16 @@ func (n *Node) applyEntry(index uint64, entry *LogEntry) bool {
 	}
 	n.state.SetLastApplied(index)
 	n.notifyProposalApplied(index, err)
+	n.notifyLeading(entry)
 	return true
+}
+
+// notifyLeading starts onLeading when entry is the one that a new leader appends
+// at the start of its term. All earlier entries are applied then.
+func (n *Node) notifyLeading(entry *LogEntry) {
+	if n.onLeading != nil && entry.Type == LogEntryNoop && entry.Term == n.Term() && n.IsLeader() {
+		n.tasks.Go(n.onLeading)
+	}
 }
 
 func (n *Node) applyCommand(entry *LogEntry) error {

@@ -125,6 +125,11 @@ func (s *LDAPServer) setupStorage() error {
 	}
 	s.engine = db
 	s.backend = backend.NewBackend(db, s.config)
+	if !s.config.Cluster.Enabled { // The leader creates them in a cluster.
+		if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
+			return err
+		}
+	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(s.backend)
 	s.handler = server.NewHandler()
 	setupHandlers(s.handler, s.backend)
@@ -247,12 +252,11 @@ func (s *LDAPServer) setupCluster() error {
 	clusterBackend, err := raft.NewClusterBackend(&raft.ClusterBackendConfig{
 		Engine:        s.engine,
 		ClusterConfig: &s.config.Cluster,
-		LocalDNs:      backend.BaseDNs(s.config.Directory.BaseDN),
-		OnLeaderChange: func(isLeader bool) {
-			if isLeader {
-				sysLogger.Info("this node became the leader")
-			} else {
-				sysLogger.Info("this node is now a follower")
+		OnLeading: func() {
+			sysLogger.Info("this node became the leader")
+			// If the leadership is lost meanwhile, the next leader does this.
+			if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
+				sysLogger.Error("base entries not created", "error", err)
 			}
 		},
 	})
