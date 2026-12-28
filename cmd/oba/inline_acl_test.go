@@ -33,6 +33,8 @@ func TestInlineRulesKeepDenyAndScope(t *testing.T) {
 			t.Errorf("validation refuses the rules: %v", err)
 		}
 	}
+	// A config that the server saves must keep them too.
+	cfg = testutil.Must(config.ParseConfig([]byte(cfg.YAML())))(t)
 	srv := newDirectoryServer(t, cfg.ACL.Rules)
 	entries, code := connectAs(t, srv, aliceDN, userSecret).search(searchOptions{})
 	testutil.Equal(t, "search", code, ldap.ResultSuccess)
