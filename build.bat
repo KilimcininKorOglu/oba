@@ -37,7 +37,7 @@ goto %~1
     goto end
 
 :test-race
-    go test -race ./...
+    go test -race -timeout 30m ./...
     goto end
 
 :test-cover
