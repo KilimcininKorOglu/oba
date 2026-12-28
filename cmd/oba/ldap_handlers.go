@@ -29,6 +29,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) {
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID))
 
+	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
 	h.SetSearchHandler(func(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		if server.IsRootDSESearch(req) {
@@ -64,6 +65,18 @@ func resultFor(session *backend.Session, dn string, err error) *server.Operation
 	}
 	result.MatchedDN = matched
 	return result
+}
+
+// checkUser returns the reason to end the connection of a user, or nil. The
+// result code tells the client to log in again.
+func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
+	if h.backend.CheckAccount(bindDN) == nil {
+		return nil
+	}
+	return &server.OperationResult{
+		ResultCode:        ldap.ResultStrongerAuthRequired,
+		DiagnosticMessage: "the login is not valid any more",
+	}
 }
 
 func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {

@@ -66,6 +66,9 @@ type Backend interface {
 	// As returns the session of the user who logged in as bindDN.
 	As(bindDN string) *Session
 
+	// CheckAccount returns an error when a logged-in user may not work any more.
+	CheckAccount(dn string) error
+
 	// IsAccountLocked checks if an account is locked due to too many failed attempts.
 	IsAccountLocked(dn string) bool
 
@@ -196,6 +199,26 @@ func (b *ObaBackend) Bind(dn, password string) error {
 	if err := verifyEntryPassword(entry, password); err != nil {
 		return err
 	}
+	return b.accountClosed(entry)
+}
+
+// CheckAccount returns an error when the user who logged in as dn may not work
+// any more, because an administrator disabled, locked, renamed or deleted the
+// account. The lock of failed logins does not count, or else everybody could end
+// the work of a user with wrong passwords.
+func (b *ObaBackend) CheckAccount(dn string) error {
+	if dn == "" || b.isRoot(dn) {
+		return nil
+	}
+	entry, err := b.getEntry(normalizeDN(dn))
+	if err != nil {
+		return err
+	}
+	return b.accountClosed(entry)
+}
+
+// accountClosed returns an error when an administrator closed the account.
+func (b *ObaBackend) accountClosed(entry *Entry) error {
 	if b.isAccountDisabled(entry) {
 		return ErrAccountDisabled
 	}

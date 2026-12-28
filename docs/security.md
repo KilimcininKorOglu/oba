@@ -214,6 +214,14 @@ security:
 - After `maxAttempts` failed authentication attempts, the account is locked
 - Lockout duration is configurable via `lockoutDuration`
 - Administrators can unlock an account through the REST API, or with `oba user unlock` while the server is stopped
+- A lock from failed logins stops new logins only. Connections and tokens from before keep working, because everybody can cause such a lock
+
+### Closing an Account
+
+An administrator closes an account when they set `obaDisabled` to `TRUE`, lock it with `pwdAccountLockedTime`, rename it or delete it. This also ends the logins from before, on every server of a cluster:
+
+- An LDAP connection of the user gets a notice of disconnection (RFC 4511, section 4.4.1) at its next operation and closes. A persistent search ends at the next change that it would show.
+- The REST API answers a token of the user with `401`.
 
 ### Unlocking Accounts
 

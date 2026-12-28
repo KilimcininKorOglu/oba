@@ -47,13 +47,21 @@ type Session struct {
 	backend *ObaBackend
 	bindDN  string
 	root    bool
+	closed  bool // The account may not work any more, see CheckAccount.
 }
 
 // As returns the session of the user who logged in as bindDN. An empty DN is an
 // anonymous user. The access rules do not limit the root account of the
-// configuration, so a wrong rule cannot lock out the administrator.
+// configuration, so a wrong rule cannot lock out the administrator. The user of a
+// closed account has no rights. Make a new session for each operation, because
+// only As looks at the state of the account.
 func (b *ObaBackend) As(bindDN string) *Session {
-	return &Session{backend: b, bindDN: normalizeDN(bindDN), root: b.isRoot(bindDN)}
+	return &Session{
+		backend: b,
+		bindDN:  normalizeDN(bindDN),
+		root:    b.isRoot(bindDN),
+		closed:  b.CheckAccount(bindDN) != nil,
+	}
 }
 
 // access returns what the user may do with the entry dn.
@@ -61,7 +69,7 @@ func (s *Session) access(dn string) acl.Access {
 	if s.root {
 		return acl.FullAccess()
 	}
-	if s.backend.accessPolicy == nil {
+	if s.closed || s.backend.accessPolicy == nil {
 		return acl.Access{}
 	}
 	return s.backend.accessPolicy.AccessTo(s.bindDN, dn)

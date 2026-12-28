@@ -267,7 +267,7 @@ func (h *PersistentSearchHandler) streamChanges(
 	for {
 		select {
 		case event, ok := <-sub.Channel:
-			if !ok {
+			if !ok || conn.endClosedAccount() {
 				return nil
 			}
 			if err := h.sendChangeEvent(conn, req, messageID, &event, returnECs); err != nil {

@@ -141,6 +141,12 @@ func (c *Connection) Handle() {
 			return
 		}
 
+		// A bind request gives the connection a new user, so the old one does
+		// not matter.
+		if msg.OperationType() != ldap.OperationType(ldap.ApplicationBindRequest) && c.endClosedAccount() {
+			return
+		}
+
 		// Dispatch the message to the appropriate handler
 		response := c.dispatchMessage(msg)
 
@@ -155,6 +161,30 @@ func (c *Connection) Handle() {
 			}
 		}
 	}
+}
+
+// noticeOfDisconnectionOID names the message with which the server ends a
+// connection on its own (RFC 4511, 4.4.1).
+const noticeOfDisconnectionOID = "1.3.6.1.4.1.1466.20036"
+
+// endClosedAccount closes the connection when its user may not work any more, and
+// tells if it did. The client gets a notice, because an answer with the rights of
+// an anonymous user would look like the result of its own login.
+func (c *Connection) endClosedAccount() bool {
+	bindDN := c.BindDN()
+	if bindDN == "" || c.handler == nil || c.handler.userCheck == nil {
+		return false
+	}
+	reason := c.handler.userCheck(bindDN)
+	if reason == nil {
+		return false
+	}
+	c.Logger().Warn("connection ended", "dn", bindDN, "error", reason.DiagnosticMessage)
+	err := c.WriteMessage(createExtendedResponse(0, &ExtendedResponse{Result: *reason, OID: noticeOfDisconnectionOID}))
+	if err = errors.Join(err, c.Close()); err != nil && !errors.Is(err, net.ErrClosed) {
+		c.Logger().Debug("notice of disconnection failed", "error", err.Error())
+	}
+	return true
 }
 
 // finish closes the connection at the end of the message loop.

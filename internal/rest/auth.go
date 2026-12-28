@@ -112,7 +112,7 @@ func (a *Authenticator) identify(r *http.Request) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return claims.DN, nil
+		return claims.DN, a.backend.CheckAccount(claims.DN)
 	}
 	if !strings.HasPrefix(header, "Basic ") {
 		return "", errors.New("unsupported authorization type")

@@ -68,6 +68,17 @@ type Handler struct {
 	modifyDNHandler ModifyDNHandler
 	// compareHandler handles compare requests
 	compareHandler CompareHandler
+	// userCheck tells if a logged-in user may still work, nil for no check
+	userCheck UserCheck
+}
+
+// UserCheck returns nil while the user who logged in as bindDN may work, or else
+// the reason why the server ends the connection.
+type UserCheck func(bindDN string) *OperationResult
+
+// SetUserCheck sets the check that runs before each operation of a logged-in user.
+func (h *Handler) SetUserCheck(check UserCheck) {
+	h.userCheck = check
 }
 
 // NewHandler creates a new Handler with default handlers.

@@ -84,8 +84,8 @@ func TestBasicAuthObeysLockout(t *testing.T) {
 }
 
 func TestAdminOnlyMiddleware(t *testing.T) {
-	h := newCookieTestHandlers(t)
-	const user = "uid=alice,ou=users,dc=example,dc=com"
+	h := newBulkTestHandlers(t)
+	const user = bulkTestDN
 	admin := AdminOnlyMiddleware([]string{"CN=Admin,dc=example,dc=com"}, []string{"/config"}, []string{"/config/public"})
 	handler := AuthMiddleware(h.auth, []string{"/config/anonymous"})(admin(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
