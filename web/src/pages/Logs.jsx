@@ -193,8 +193,8 @@ export default function Logs() {
         const fields = row.fields || {};
         // REST logs have remoteAddr, LDAP logs have request_id
         if (row.source === 'rest' && fields.remoteAddr) {
-          // Extract IP from "192.168.1.100:54321" format
-          const ip = fields.remoteAddr.split(':')[0];
+          // "192.0.2.1:54321" or "[2001:db8::1]:54321" without the port
+          const ip = fields.remoteAddr.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
           return <span className="text-xs text-zinc-500 font-mono">{ip}</span>;
         }
         if (row.request_id) {
