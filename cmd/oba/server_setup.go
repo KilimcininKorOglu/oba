@@ -252,6 +252,19 @@ func (s *LDAPServer) setupREST() error {
 	return nil
 }
 
+// completeACL stores the complete rules in the Raft log when the log holds only
+// the single changes of an older version. The next leader repeats a failed try.
+func (s *LDAPServer) completeACL() {
+	if s.aclManager == nil || !s.aclManager.HasSingleChanges() {
+		return
+	}
+	unchanged := func(*acl.Config) error { return nil }
+	err := s.clusterBackend.ProposeACL(func() (*raft.ACLCommand, error) { return s.aclManager.Proposal(unchanged) })
+	if err != nil {
+		s.logger.WithSource("system").Error("complete ACL rules not stored", "error", err)
+	}
+}
+
 // setupCluster creates the Raft node, if cluster mode is enabled, and sends all
 // writes of the backend and the log store through it.
 func (s *LDAPServer) setupCluster() error {
@@ -271,6 +284,7 @@ func (s *LDAPServer) setupCluster() error {
 			if err := s.backend.CreateBaseEntries(s.config.Directory.BaseDN); err != nil {
 				sysLogger.Error("base entries not created", "error", err)
 			}
+			s.completeACL()
 			s.hashStoredPasswords()
 		},
 	})

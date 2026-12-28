@@ -7,11 +7,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
+	"github.com/KilimcininKorOglu/oba/internal/raft"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -29,13 +32,17 @@ func (c *restCluster) restart() {
 	c.servers = startCluster(c.t, c.dir, c.peers)
 }
 
-func startRESTCluster(t *testing.T) *restCluster {
+// startRESTCluster starts a cluster whose Raft log already holds the commands.
+func startRESTCluster(t *testing.T, stored ...*raft.Command) *restCluster {
 	t.Helper()
 	var peers []config.PeerConfig
 	for id := range 3 {
 		peers = append(peers, config.PeerConfig{ID: uint64(id) + 1, Addr: freeAddr(t)})
 	}
 	c := &restCluster{t: t, dir: filepath.Join(t.TempDir(), "nodes"), peers: peers}
+	for _, peer := range peers {
+		storeCommands(t, filepath.Join(c.dir, strconv.FormatUint(peer.ID, 10), "raft"), stored)
+	}
 	c.servers = startCluster(t, c.dir, peers)
 	t.Cleanup(func() { stopCluster(t, c.servers) })
 	// The other nodes learn of a new leader from its first message.
@@ -49,6 +56,17 @@ func startRESTCluster(t *testing.T) *restCluster {
 		return true
 	})
 	return c
+}
+
+// storeCommands writes the commands to the Raft log in dir.
+func storeCommands(t *testing.T, dir string, commands []*raft.Command) {
+	t.Helper()
+	log := testutil.Must(raft.NewRaftLogWithDir(dir))(t)
+	defer testutil.Close(t, log)
+	for i, command := range commands {
+		data := testutil.Must(command.Serialize())(t)
+		testutil.NoError(t, log.Append(&raft.LogEntry{Index: uint64(i) + 1, Term: 1, Type: raft.LogEntryCommand, Command: data}))
+	}
 }
 
 func (c *restCluster) send(srv *LDAPServer, method, path, body string) (int, string) {
@@ -206,6 +224,56 @@ func TestClusterRestartIgnoresEditedRuleFile(t *testing.T) {
 	c.servers = startCluster(t, c.dir, c.peers)
 	waitFor(t, "the rules come back", func() bool { return c.settings(c.leader()) == before })
 	testutil.Equal(t, "settings after the restart", c.waitForSettings(), before)
+}
+
+// An edit of the file on one running node must not give that node other rules
+// than the rest of the cluster.
+func TestClusterIgnoresRuleFileOfOneNode(t *testing.T) {
+	c := startRESTCluster(t)
+	status, body := c.send(c.leader(), http.MethodPost, "/acl/rules", `{"rule":`+fmt.Sprintf(clusterRule, "self")+`}`)
+	testutil.Equal(t, "add a rule: "+body, status, http.StatusCreated)
+	before := c.waitForSettings()
+
+	for _, srv := range c.servers {
+		testutil.NoError(t, os.WriteFile(srv.config.ACLFile, []byte(editedClusterACL), 0o600))
+		status, body := c.send(srv, http.MethodPost, "/acl/reload", "")
+		testutil.Equal(t, "reload: "+body, status, http.StatusConflict)
+	}
+	// The file watcher sees an edit within 300 ms.
+	time.Sleep(time.Second)
+	for _, srv := range c.servers {
+		testutil.Equal(t, "settings after the edit", c.settings(srv), before)
+	}
+}
+
+// The log of an older version holds single changes. The first leader of this
+// version must store the complete rules, so that a later edit of the file does
+// not change what the cluster uses.
+func TestClusterCompletesRulesOfOlderLog(t *testing.T) {
+	rule := &raft.ACLRuleData{Target: "*", Subject: "self", Scope: "subtree", Rights: []string{"read"}}
+	c := startRESTCluster(t,
+		testutil.Must(raft.CreateACLAddRuleCommand(rule, -1, 1))(t),
+		testutil.Must(raft.CreateACLDeleteRuleCommand(0, 2))(t))
+	waitFor(t, "every node has the complete rules", func() bool {
+		for _, srv := range c.servers {
+			if srv.aclManager.GetVersion() < 3 || srv.aclManager.HasSingleChanges() {
+				return false
+			}
+		}
+		return true
+	})
+	before := c.waitForSettings()
+	if !strings.Contains(before, `"subject":"self"`) || !strings.Contains(before, `"count":1`) {
+		t.Fatalf("settings = %s, want only the added rule", before)
+	}
+
+	stopCluster(t, c.servers)
+	for _, srv := range c.servers {
+		testutil.NoError(t, os.WriteFile(srv.config.ACLFile, []byte(editedClusterACL), 0o600))
+	}
+	c.servers = startCluster(t, c.dir, c.peers)
+	waitFor(t, "the rules come back", func() bool { return c.settings(c.leader()) == before })
+	testutil.Equal(t, "settings after the edit", c.waitForSettings(), before)
 }
 
 const editedClusterACL = `defaultPolicy: allow

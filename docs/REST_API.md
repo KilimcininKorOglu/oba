@@ -1675,6 +1675,8 @@ Response:
 }
 ```
 
+In a cluster the answer is 409 after the first ACL change through the REST API, because the cluster then has its own rules.
+
 #### Save ACL to File
 
 ```

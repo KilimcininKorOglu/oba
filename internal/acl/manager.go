@@ -23,6 +23,9 @@ type Manager struct {
 	filePath  string
 	logger    logging.Logger
 
+	replicated    bool // the rules come from the Raft log, so the file has no effect
+	singleChanges bool // the Raft log holds changes that apply on top of the file
+
 	fileMu   sync.Mutex // guards the ACL file and fileText
 	fileText []byte     // what the server loaded from the file or wrote to it
 
@@ -92,6 +95,10 @@ func NewManager(cfg *ManagerConfig) (*Manager, error) {
 	return m, nil
 }
 
+// ErrReplicatedRules reports a file that is not loaded, because the cluster has
+// its own rules. Rules from the file would apply on this node only.
+var ErrReplicatedRules = errors.New("the cluster manages the ACL rules, so the ACL file has no effect")
+
 // Reload reloads ACL configuration from file.
 // Returns error if reload fails; old config is preserved.
 func (m *Manager) Reload() error {
@@ -127,6 +134,10 @@ func (m *Manager) Reload() error {
 
 	// Atomic swap
 	m.mu.Lock()
+	if m.replicated {
+		m.mu.Unlock()
+		return ErrReplicatedRules
+	}
 	oldRuleCount := len(m.config.Rules)
 	m.config = newConfig
 	m.evaluator = NewEvaluator(newConfig)

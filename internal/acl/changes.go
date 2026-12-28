@@ -114,7 +114,11 @@ func ValidatePolicy(policy string) error {
 func (m *Manager) Change(edit Edit) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.edit(edit)
+}
 
+// edit does the work of Change. The caller holds the lock.
+func (m *Manager) edit(edit Edit) error {
 	changed, err := m.config.with(edit)
 	if err != nil {
 		return err
@@ -138,18 +142,31 @@ func (m *Manager) Proposal(edit Edit) (*raft.ACLCommand, error) {
 	}, nil
 }
 
-// applyFromRaft makes a replicated change current.
-func (m *Manager) applyFromRaft(edit Edit) error {
-	if err := m.Change(edit); err != nil {
+// HasSingleChanges tells if the Raft log holds changes of an older version and
+// no complete rules after them. Such changes apply on top of the ACL file at
+// each start, so an edit of the file can move them to another rule.
+func (m *Manager) HasSingleChanges() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.singleChanges
+}
+
+// applyFromRaft makes a replicated change current. A complete change replaces
+// all rules. From the first change on the ACL file has no effect.
+func (m *Manager) applyFromRaft(edit Edit, complete bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.edit(edit); err != nil {
 		return err
 	}
+	m.replicated, m.singleChanges = true, !complete
 	m.version.Add(1)
 	return nil
 }
 
 // ApplyFullConfigFromRaft applies a full ACL config from Raft replication.
 func (m *Manager) ApplyFullConfigFromRaft(rules []raft.ACLRuleData, defaultPolicy string) error {
-	if err := m.applyFromRaft(replaceAll(rules, defaultPolicy)); err != nil {
+	if err := m.applyFromRaft(replaceAll(rules, defaultPolicy), true); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -168,7 +185,7 @@ func (m *Manager) AddRuleFromRaft(ruleData *raft.ACLRuleData, index int) error {
 	if err != nil {
 		return err
 	}
-	if err := m.applyFromRaft(InsertRule(rule, index)); err != nil {
+	if err := m.applyFromRaft(InsertRule(rule, index), false); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule added from Raft", "index", index, "target", rule.Target)
@@ -181,7 +198,7 @@ func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) erro
 	if err != nil {
 		return err
 	}
-	if err := m.applyFromRaft(ReplaceRule(index, rule)); err != nil {
+	if err := m.applyFromRaft(ReplaceRule(index, rule), false); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule updated from Raft", "index", index, "target", rule.Target)
@@ -190,7 +207,7 @@ func (m *Manager) UpdateRuleFromRaft(ruleData *raft.ACLRuleData, index int) erro
 
 // DeleteRuleFromRaft deletes a rule from Raft replication.
 func (m *Manager) DeleteRuleFromRaft(index int) error {
-	if err := m.applyFromRaft(RemoveRule(index)); err != nil {
+	if err := m.applyFromRaft(RemoveRule(index), false); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL rule deleted from Raft", "index", index)
@@ -199,7 +216,7 @@ func (m *Manager) DeleteRuleFromRaft(index int) error {
 
 // SetDefaultPolicyFromRaft sets default policy from Raft replication.
 func (m *Manager) SetDefaultPolicyFromRaft(policy string) error {
-	if err := m.applyFromRaft(ReplacePolicy(policy)); err != nil {
+	if err := m.applyFromRaft(ReplacePolicy(policy), false); err != nil {
 		return err
 	}
 	m.logInfoFromRaft("ACL default policy set from Raft", "policy", policy)
@@ -229,7 +246,7 @@ func (m *Manager) RestoreACLSnapshot(data []byte) error {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return fmt.Errorf("failed to unmarshal ACL snapshot: %w", err)
 	}
-	if err := m.Change(replaceAll(snapshot.Rules, snapshot.DefaultPolicy)); err != nil {
+	if err := m.applyFromRaft(replaceAll(snapshot.Rules, snapshot.DefaultPolicy), true); err != nil {
 		return err
 	}
 	m.version.Store(snapshot.Version)

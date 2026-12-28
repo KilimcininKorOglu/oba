@@ -280,7 +280,11 @@ func (h *Handlers) HandleReloadACL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.aclManager.Reload(); err != nil {
-		writeError(w, http.StatusInternalServerError, "reload_failed", err.Error())
+		status := http.StatusInternalServerError
+		if errors.Is(err, acl.ErrReplicatedRules) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, "reload_failed", err.Error())
 		return
 	}
 
