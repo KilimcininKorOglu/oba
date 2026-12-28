@@ -497,16 +497,27 @@ func TestParsePasswordModifyRequest_AllFields(t *testing.T) {
 	}
 }
 
+// TestParsePasswordModifyRequestRefusesTruncatedTag checks that a request that
+// ends inside a tag is refused instead of read as a shorter request.
+func TestParsePasswordModifyRequestRefusesTruncatedTag(t *testing.T) {
+	// SEQUENCE { [1] "old", first byte of a long form tag }
+	data := []byte{0x30, 0x06, 0x81, 0x03, 'o', 'l', 'd', 0x9f}
+
+	if req, err := parsePasswordModifyRequest(data); err == nil {
+		t.Errorf("parsePasswordModifyRequest() = %+v, want an error", req)
+	}
+}
+
 // TestGenerateSecurePassword tests password generation.
 func TestGenerateSecurePassword(t *testing.T) {
-	password := generateSecurePassword(16)
+	password := testutil.Must(generateSecurePassword(16))(t)
 
 	if len(password) != 16 {
 		t.Errorf("Password length = %d, want 16", len(password))
 	}
 
 	// Generate another password and verify they're different
-	password2 := generateSecurePassword(16)
+	password2 := testutil.Must(generateSecurePassword(16))(t)
 	if string(password) == string(password2) {
 		t.Error("Generated passwords should be different")
 	}

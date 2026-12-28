@@ -114,123 +114,88 @@ func (h *PasswordModifyHandler) OID() string {
 
 // Handle processes the Password Modify extended request and returns a response.
 func (h *PasswordModifyHandler) Handle(conn *Connection, req *ExtendedRequest) (*ExtendedResponse, error) {
-	// Check TLS requirement
 	if h.config.RequireTLS && !conn.IsTLS() {
-		return &ExtendedResponse{
-			Result: OperationResult{
-				ResultCode:        ldap.ResultConfidentialityRequired,
-				DiagnosticMessage: "TLS required for password modification",
-			},
-		}, nil
+		return refuseExtended(ldap.ResultConfidentialityRequired, "TLS required for password modification"), nil
 	}
 
-	// Parse the password modify request
 	pmReq, err := parsePasswordModifyRequest(req.Value)
 	if err != nil {
-		return &ExtendedResponse{
-			Result: OperationResult{
-				ResultCode:        ldap.ResultProtocolError,
-				DiagnosticMessage: "invalid password modify request: " + err.Error(),
-			},
-		}, nil
+		return refuseExtended(ldap.ResultProtocolError, "invalid password modify request: "+err.Error()), nil
 	}
 
-	// Determine target user
 	targetDN := conn.BindDN()
 	if len(pmReq.UserIdentity) > 0 {
 		targetDN = string(pmReq.UserIdentity)
 	}
-
-	// Check if user is authenticated
-	if targetDN == "" {
-		return &ExtendedResponse{
-			Result: OperationResult{
-				ResultCode:        ldap.ResultUnwillingToPerform,
-				DiagnosticMessage: "cannot modify password: no target user specified",
-			},
-		}, nil
-	}
-
-	// Check permissions
-	boundDN := conn.BindDN()
-	isOwnPassword := normalizeDNForCompare(targetDN) == normalizeDNForCompare(boundDN)
-	isAdmin := h.isAdmin(boundDN)
-
-	if !isOwnPassword && !isAdmin {
-		return &ExtendedResponse{
-			Result: OperationResult{
-				ResultCode:        ldap.ResultInsufficientAccessRights,
-				DiagnosticMessage: "cannot modify other user's password",
-			},
-		}, nil
-	}
-
-	// Verify old password if provided (required for non-admin self-change)
-	if len(pmReq.OldPassword) > 0 {
-		if h.config.Backend != nil {
-			if err := h.config.Backend.VerifyPassword(targetDN, string(pmReq.OldPassword)); err != nil {
-				return &ExtendedResponse{
-					Result: OperationResult{
-						ResultCode:        ldap.ResultInvalidCredentials,
-						DiagnosticMessage: "old password is incorrect",
-					},
-				}, nil
-			}
-		}
-	} else if isOwnPassword && !isAdmin {
-		// Non-admin users must provide old password when changing their own
-		return &ExtendedResponse{
-			Result: OperationResult{
-				ResultCode:        ldap.ResultUnwillingToPerform,
-				DiagnosticMessage: "old password required for self-service password change",
-			},
-		}, nil
+	if refusal := h.authorize(conn.BindDN(), targetDN, pmReq.OldPassword); refusal != nil {
+		return refusal, nil
 	}
 
 	// Generate password if not provided
 	newPassword := pmReq.NewPassword
 	var genPassword []byte
 	if len(newPassword) == 0 {
-		genPassword = generateSecurePassword(16)
+		if genPassword, err = generateSecurePassword(16); err != nil {
+			return nil, err
+		}
 		newPassword = genPassword
 	}
-
-	// Validate against policy
-	if h.config.PolicyManager != nil {
-		policy := h.config.PolicyManager.GetPolicy(targetDN)
-		if err := policy.Validate(string(newPassword)); err != nil {
-			return &ExtendedResponse{
-				Result: OperationResult{
-					ResultCode:        ldap.ResultConstraintViolation,
-					DiagnosticMessage: err.Error(),
-				},
-			}, nil
-		}
-	}
-
-	// Update password in backend
-	if h.config.Backend != nil {
-		if err := h.config.Backend.SetPassword(targetDN, newPassword); err != nil {
-			return &ExtendedResponse{
-				Result: OperationResult{
-					ResultCode:        ldap.ResultOperationsError,
-					DiagnosticMessage: "failed to update password: " + err.Error(),
-				},
-			}, nil
-		}
-	}
-
-	// Build response
-	resp := &PasswordModifyResponse{
-		GenPassword: genPassword,
+	if refusal := h.setPassword(targetDN, newPassword); refusal != nil {
+		return refusal, nil
 	}
 
 	return &ExtendedResponse{
 		Result: OperationResult{
 			ResultCode: ldap.ResultSuccess,
 		},
-		Value: encodePasswordModifyResponse(resp),
+		Value: encodePasswordModifyResponse(&PasswordModifyResponse{GenPassword: genPassword}),
 	}, nil
+}
+
+func refuseExtended(code ldap.ResultCode, message string) *ExtendedResponse {
+	return &ExtendedResponse{Result: OperationResult{ResultCode: code, DiagnosticMessage: message}}
+}
+
+// authorize returns a refusal unless the bound user may change the password of
+// the target. Users change their own password with the old one. Admins change
+// every password, and the old one is checked when they send it.
+func (h *PasswordModifyHandler) authorize(bindDN, targetDN string, oldPassword []byte) *ExtendedResponse {
+	if targetDN == "" {
+		return refuseExtended(ldap.ResultUnwillingToPerform, "cannot modify password: no target user specified")
+	}
+
+	isAdmin := h.isAdmin(bindDN)
+	if !isAdmin && normalizeDNForCompare(targetDN) != normalizeDNForCompare(bindDN) {
+		return refuseExtended(ldap.ResultInsufficientAccessRights, "cannot modify other user's password")
+	}
+
+	if len(oldPassword) == 0 {
+		if isAdmin {
+			return nil
+		}
+		return refuseExtended(ldap.ResultUnwillingToPerform, "old password required for self-service password change")
+	}
+	if h.config.Backend != nil && h.config.Backend.VerifyPassword(targetDN, string(oldPassword)) != nil {
+		return refuseExtended(ldap.ResultInvalidCredentials, "old password is incorrect")
+	}
+	return nil
+}
+
+// setPassword stores the password, or returns a refusal when the policy or the
+// backend does not accept it.
+func (h *PasswordModifyHandler) setPassword(targetDN string, newPassword []byte) *ExtendedResponse {
+	if h.config.PolicyManager != nil {
+		policy := h.config.PolicyManager.GetPolicy(targetDN)
+		if err := policy.Validate(string(newPassword)); err != nil {
+			return refuseExtended(ldap.ResultConstraintViolation, err.Error())
+		}
+	}
+	if h.config.Backend != nil {
+		if err := h.config.Backend.SetPassword(targetDN, newPassword); err != nil {
+			return refuseExtended(ldap.ResultOperationsError, "failed to update password: "+err.Error())
+		}
+	}
+	return nil
 }
 
 // isAdmin checks if the given DN has admin privileges.
@@ -265,46 +230,26 @@ func parsePasswordModifyRequest(data []byte) (*PasswordModifyRequest, error) {
 		return nil, err
 	}
 
-	// Read optional fields based on context tags
+	// The context tag tells which optional field comes next
+	fields := map[int]*[]byte{0: &req.UserIdentity, 1: &req.OldPassword, 2: &req.NewPassword}
 	for decoder.Remaining() > 0 {
-		// Peek at the tag to determine which field this is
 		class, _, number, err := decoder.PeekTag()
 		if err != nil {
-			break
+			return nil, err
 		}
-
-		// Only process context-specific tags
 		if class != ber.ClassContextSpecific {
 			break
 		}
 
-		switch number {
-		case 0: // userIdentity [0] OCTET STRING OPTIONAL
-			_, _, value, err := decoder.ReadTaggedValue()
-			if err != nil {
-				return nil, err
-			}
-			req.UserIdentity = value
-
-		case 1: // oldPasswd [1] OCTET STRING OPTIONAL
-			_, _, value, err := decoder.ReadTaggedValue()
-			if err != nil {
-				return nil, err
-			}
-			req.OldPassword = value
-
-		case 2: // newPasswd [2] OCTET STRING OPTIONAL
-			_, _, value, err := decoder.ReadTaggedValue()
-			if err != nil {
-				return nil, err
-			}
-			req.NewPassword = value
-
-		default:
-			// Skip unknown tags
+		field, known := fields[number]
+		if !known {
 			if err := decoder.Skip(); err != nil {
 				return nil, err
 			}
+			continue
+		}
+		if _, _, *field, err = decoder.ReadTaggedValue(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -338,26 +283,17 @@ func encodePasswordModifyResponse(resp *PasswordModifyResponse) []byte {
 }
 
 // generateSecurePassword generates a cryptographically secure random password.
-func generateSecurePassword(length int) []byte {
+func generateSecurePassword(length int) ([]byte, error) {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
 
 	password := make([]byte, length)
-	randomBytes := make([]byte, length)
-
-	_, err := rand.Read(randomBytes)
-	if err != nil {
-		// Fallback to a less secure but functional approach
-		for i := range password {
-			password[i] = charset[i%len(charset)]
-		}
-		return password
+	if _, err := rand.Read(password); err != nil {
+		return nil, err
 	}
-
-	for i := range password {
-		password[i] = charset[int(randomBytes[i])%len(charset)]
+	for i, b := range password {
+		password[i] = charset[int(b)%len(charset)]
 	}
-
-	return password
+	return password, nil
 }
 
 // normalizeDNForCompare normalizes a DN for comparison.
