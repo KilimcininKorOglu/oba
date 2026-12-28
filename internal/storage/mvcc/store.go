@@ -2,6 +2,7 @@
 package mvcc
 
 import (
+	"encoding/binary"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -20,9 +21,6 @@ type VersionStore struct {
 
 	// cache provides LRU caching for frequently accessed entries.
 	cache *EntryCache
-
-	// diskLoader is a callback to load entries from disk on cache miss.
-	diskLoader func(dn string) (*Version, storage.PageID, uint16, error)
 
 	// mu protects concurrent access to the versions map.
 	mu sync.RWMutex
@@ -50,9 +48,41 @@ func NewVersionStoreWithCache(pm *storage.PageManager, cacheSize int) *VersionSt
 	}
 }
 
-// SetDiskLoader sets the callback function for loading entries from disk.
-func (vs *VersionStore) SetDiskLoader(loader func(dn string) (*Version, storage.PageID, uint16, error)) {
-	vs.diskLoader = loader
+// latest returns the newest version of dn, or nil. The caller holds vs.mu.
+func (vs *VersionStore) latest(dn string) *Version {
+	if version := vs.versions[dn]; version != nil {
+		return version
+	}
+	if vs.cache != nil {
+		if cached := vs.cache.Get(dn); cached != nil {
+			return cached.Version
+		}
+	}
+	return nil
+}
+
+func checkActive(txn *tx.Transaction) error {
+	if txn == nil {
+		return ErrNilTransaction
+	}
+	if !txn.IsActive() {
+		return ErrTransactionAborted
+	}
+	return nil
+}
+
+// claimWriter makes the transaction the only writer of dn until it ends.
+func (vs *VersionStore) claimWriter(dn string, txn *tx.Transaction) error {
+	if err := checkActive(txn); err != nil {
+		return err
+	}
+	vs.writerMu.Lock()
+	defer vs.writerMu.Unlock()
+	if writer, exists := vs.activeWriters[dn]; exists && writer != txn.ID {
+		return ErrVersionConflict
+	}
+	vs.activeWriters[dn] = txn.ID
+	return nil
 }
 
 // GetVisible returns the version of the entry visible to the given snapshot.
@@ -75,57 +105,19 @@ func (vs *VersionStore) GetVisible(dn string, snapshot uint64) (*Version, error)
 // The activeTxID parameter allows uncommitted versions to be visible to their
 // creating transaction.
 func (vs *VersionStore) GetVisibleForTx(dn string, snapshot uint64, activeTxID uint64) (*Version, error) {
-	// First check in-memory versions (for uncommitted changes)
 	vs.mu.RLock()
-	latestVersion := vs.versions[dn]
+	version := vs.latest(dn)
 	vs.mu.RUnlock()
 
-	if latestVersion != nil {
-		// Traverse the version chain to find the visible version
-		current := latestVersion
-		for current != nil {
-			if current.IsVisibleTo(snapshot, activeTxID) {
-				if current.IsDeleted() {
-					return nil, ErrVersionDeleted
-				}
-				return current.Clone(), nil
-			}
-			current = current.GetPrev()
+	for ; version != nil; version = version.GetPrev() {
+		if !version.IsVisibleTo(snapshot, activeTxID) {
+			continue
 		}
+		if version.IsDeleted() {
+			return nil, ErrVersionDeleted
+		}
+		return version.Clone(), nil
 	}
-
-	// Check cache
-	if vs.cache != nil {
-		if cached := vs.cache.Get(dn); cached != nil && cached.Version != nil {
-			if cached.Version.IsVisibleTo(snapshot, activeTxID) {
-				if cached.Version.IsDeleted() {
-					return nil, ErrVersionDeleted
-				}
-				return cached.Version.Clone(), nil
-			}
-		}
-	}
-
-	// Cache miss - try to load from disk
-	if vs.diskLoader != nil {
-		version, pageID, slotID, err := vs.diskLoader(dn)
-		if err != nil {
-			return nil, ErrVersionNotFound
-		}
-		if version != nil {
-			// Add to cache
-			if vs.cache != nil {
-				vs.cache.Put(dn, version, pageID, slotID)
-			}
-			if version.IsVisibleTo(snapshot, activeTxID) {
-				if version.IsDeleted() {
-					return nil, ErrVersionDeleted
-				}
-				return version.Clone(), nil
-			}
-		}
-	}
-
 	return nil, ErrVersionNotFound
 }
 
@@ -142,22 +134,9 @@ func (vs *VersionStore) CreateVersion(txn *tx.Transaction, dn string, data []byt
 
 // CreateVersionWithLocation creates a new version and returns its storage location.
 func (vs *VersionStore) CreateVersionWithLocation(txn *tx.Transaction, dn string, data []byte) (storage.PageID, uint16, error) {
-	if txn == nil {
-		return 0, 0, ErrNilTransaction
+	if err := vs.claimWriter(dn, txn); err != nil {
+		return 0, 0, err
 	}
-
-	if !txn.IsActive() {
-		return 0, 0, ErrTransactionAborted
-	}
-
-	// Check for write-write conflicts
-	vs.writerMu.Lock()
-	if existingTxID, exists := vs.activeWriters[dn]; exists && existingTxID != txn.ID {
-		vs.writerMu.Unlock()
-		return 0, 0, ErrVersionConflict
-	}
-	vs.activeWriters[dn] = txn.ID
-	vs.writerMu.Unlock()
 
 	// Allocate a page for the new version data
 	pageID, slotID, err := vs.allocateStorage(data)
@@ -170,24 +149,9 @@ func (vs *VersionStore) CreateVersionWithLocation(txn *tx.Transaction, dn string
 	// Create the new version
 	newVersion := NewVersion(txn.ID, data, pageID, slotID)
 
-	// Link to the previous version (check memory, cache, then disk)
+	// Link to the previous version
 	vs.mu.Lock()
-	prevVersion := vs.versions[dn]
-	if prevVersion == nil {
-		// Check cache
-		if vs.cache != nil {
-			if cached := vs.cache.Get(dn); cached != nil && cached.Version != nil {
-				prevVersion = cached.Version
-			}
-		}
-		// Check disk
-		if prevVersion == nil && vs.diskLoader != nil {
-			if diskVersion, _, _, err := vs.diskLoader(dn); err == nil && diskVersion != nil {
-				prevVersion = diskVersion
-			}
-		}
-	}
-	if prevVersion != nil {
+	if prevVersion := vs.latest(dn); prevVersion != nil {
 		newVersion.SetPrev(prevVersion)
 	}
 	vs.versions[dn] = newVersion
@@ -207,49 +171,20 @@ func (vs *VersionStore) CreateVersionWithLocation(txn *tx.Transaction, dn string
 // DeleteVersion marks the entry as deleted by creating a delete version.
 // The delete version is linked to the previous version chain.
 func (vs *VersionStore) DeleteVersion(txn *tx.Transaction, dn string) error {
-	if txn == nil {
-		return ErrNilTransaction
+	if err := checkActive(txn); err != nil {
+		return err
 	}
 
-	if !txn.IsActive() {
-		return ErrTransactionAborted
-	}
-
-	// Check if the entry exists in memory
 	vs.mu.RLock()
-	latestVersion := vs.versions[dn]
+	latestVersion := vs.latest(dn)
 	vs.mu.RUnlock()
-
-	// If not in memory, try to load from cache or disk
-	if latestVersion == nil {
-		// Check cache
-		if vs.cache != nil {
-			if cached := vs.cache.Get(dn); cached != nil && cached.Version != nil {
-				latestVersion = cached.Version
-			}
-		}
-
-		// If still not found, try disk loader
-		if latestVersion == nil && vs.diskLoader != nil {
-			version, _, _, err := vs.diskLoader(dn)
-			if err == nil && version != nil {
-				latestVersion = version
-			}
-		}
-	}
-
 	if latestVersion == nil {
 		return ErrVersionNotFound
 	}
 
-	// Check for write-write conflicts
-	vs.writerMu.Lock()
-	if existingTxID, exists := vs.activeWriters[dn]; exists && existingTxID != txn.ID {
-		vs.writerMu.Unlock()
-		return ErrVersionConflict
+	if err := vs.claimWriter(dn, txn); err != nil {
+		return err
 	}
-	vs.activeWriters[dn] = txn.ID
-	vs.writerMu.Unlock()
 
 	// Get the storage location from the latest version
 	pageID, slotID := latestVersion.GetLocation()
@@ -437,10 +372,7 @@ func (vs *VersionStore) allocateStorage(data []byte) (storage.PageID, uint16, er
 	// Store the data length and data in the page
 	if len(data)+4 <= len(page.Data) {
 		// Write data length (4 bytes) + data
-		page.Data[0] = byte(len(data))
-		page.Data[1] = byte(len(data) >> 8)
-		page.Data[2] = byte(len(data) >> 16)
-		page.Data[3] = byte(len(data) >> 24)
+		binary.LittleEndian.PutUint32(page.Data, uint32(len(data))) // #nosec G115 -- the data fits one page
 		copy(page.Data[4:], data)
 		page.Header.ItemCount = 1
 
