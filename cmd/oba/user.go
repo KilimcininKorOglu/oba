@@ -3,8 +3,6 @@ package main
 
 import (
 	"bufio"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
@@ -213,11 +212,14 @@ func (u *userCmdImpl) promptNewPassword(prompt, confirmPrompt string) (string, e
 	return password, nil
 }
 
-// hashPassword hashes a password using SHA256.
-// In a production system, you would use bcrypt or argon2.
-func hashPassword(password string) string {
-	hash := sha256.Sum256([]byte(password))
-	return "{SHA256}" + hex.EncodeToString(hash[:])
+// setPassword stores the hash of the password in the entry.
+func setPassword(entry *storage.Entry, password string) error {
+	hash, err := server.HashPassword(password, server.SchemePBKDF2SHA512)
+	if err != nil {
+		return fmt.Errorf("failed to hash the password: %w", err)
+	}
+	entry.SetStringAttribute(userPasswordAttr, hash)
+	return nil
 }
 
 // withDB opens the database, calls fn and closes the database. Closing writes
@@ -278,7 +280,9 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 				return "", err
 			}
 			if password != "" {
-				entry.SetStringAttribute(userPasswordAttr, hashPassword(password))
+				if err := setPassword(entry, password); err != nil {
+					return "", err
+				}
 			}
 		}
 		return "User added: " + dn, u.addUser(dataDir, entry)
@@ -399,9 +403,11 @@ func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 		if err != nil {
 			return "", err
 		}
+		if password == "" {
+			return "", errors.New("the password is empty")
+		}
 		return "Password changed for: " + dn, u.updateUser(dataDir, dn, func(entry *storage.Entry) error {
-			entry.SetStringAttribute(userPasswordAttr, hashPassword(password))
-			return nil
+			return setPassword(entry, password)
 		})
 	})
 }

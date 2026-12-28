@@ -7,6 +7,7 @@ import (
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strings"
 )
@@ -41,22 +42,18 @@ var (
 
 // VerifyPassword verifies a plaintext password against a stored password hash.
 // The stored password should be in the format {SCHEME}base64-encoded-hash.
-// Supported schemes: {SHA256}, {SSHA256}, {SHA512}, {SSHA512}, {CLEARTEXT}.
+// Supported schemes: {SHA256}, {SSHA256}, {SHA512}, {SSHA512}, {PBKDF2-SHA512}, {CLEARTEXT}.
 // Returns nil if the password matches, or an error otherwise.
 func VerifyPassword(plaintext string, stored string) error {
 	if stored == "" {
 		return ErrInvalidPasswordFormat
 	}
 
-	// Check for scheme prefix
-	schemeEnd := strings.Index(stored, "}")
-	if schemeEnd == -1 || !strings.HasPrefix(stored, "{") {
+	scheme, encodedHash, found := cutScheme(stored)
+	if !found {
 		// No scheme prefix - treat as cleartext for backward compatibility
 		return verifyCleartext(plaintext, stored)
 	}
-
-	scheme := strings.ToUpper(stored[:schemeEnd+1])
-	encodedHash := stored[schemeEnd+1:]
 
 	switch scheme {
 	case SchemeCleartext:
@@ -75,6 +72,9 @@ func VerifyPassword(plaintext string, stored string) error {
 	case SchemeSSHA512:
 		return verifySSHA512(plaintext, encodedHash)
 
+	case SchemePBKDF2SHA512:
+		return verifyPBKDF2(plaintext, encodedHash)
+
 	default:
 		return ErrUnsupportedScheme
 	}
@@ -88,7 +88,7 @@ func verifyCleartext(plaintext, stored string) error {
 }
 
 // HashPassword creates a password hash using the specified scheme.
-// Supported schemes: {SHA256}, {SSHA256}, {SHA512}, {SSHA512}, {CLEARTEXT}.
+// Supported schemes: {SHA256}, {SSHA256}, {SHA512}, {SSHA512}, {PBKDF2-SHA512}, {CLEARTEXT}.
 // For salted schemes, a random salt is generated.
 func HashPassword(plaintext string, scheme string) (string, error) {
 	scheme = strings.ToUpper(scheme)
@@ -109,14 +109,22 @@ func HashPassword(plaintext string, scheme string) (string, error) {
 	case SchemeSSHA512:
 		return hashSSHA512(plaintext)
 
+	case SchemePBKDF2SHA512:
+		return hashPBKDF2(plaintext)
+
 	default:
 		return "", ErrUnsupportedScheme
 	}
 }
 
-// verifySHA256 verifies a password against a SHA-256 hash.
+// verifySHA256 verifies a password against a SHA-256 hash in base64 or in
+// hexadecimal, which earlier versions of "oba user" wrote.
 func verifySHA256(plaintext, encodedHash string) error {
-	storedHash, err := base64.StdEncoding.DecodeString(encodedHash)
+	decode := base64.StdEncoding.DecodeString
+	if len(encodedHash) == hex.EncodedLen(sha256.Size) {
+		decode = hex.DecodeString
+	}
+	storedHash, err := decode(encodedHash)
 	if err != nil {
 		return ErrInvalidPasswordFormat
 	}

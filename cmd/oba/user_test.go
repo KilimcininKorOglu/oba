@@ -27,27 +27,6 @@ func (m *mockPasswordReader) ReadPassword() (string, error) {
 	return pw, nil
 }
 
-func TestHashPassword(t *testing.T) {
-	password := "testpassword"
-	hash := hashPassword(password)
-
-	if !strings.HasPrefix(hash, "{SHA256}") {
-		t.Errorf("expected hash to start with {SHA256}, got %s", hash)
-	}
-
-	// Same password should produce same hash
-	hash2 := hashPassword(password)
-	if hash != hash2 {
-		t.Errorf("expected same hash for same password")
-	}
-
-	// Different password should produce different hash
-	hash3 := hashPassword("differentpassword")
-	if hash == hash3 {
-		t.Errorf("expected different hash for different password")
-	}
-}
-
 func TestIsUserEntry(t *testing.T) {
 	tests := []struct {
 		name         string
