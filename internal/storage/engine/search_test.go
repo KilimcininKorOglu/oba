@@ -320,6 +320,47 @@ func TestSearchReadsOnlyCandidates(t *testing.T) {
 	}
 }
 
+// Many entries can share a value, for example the members of a group. Their keys
+// then fill many pages of the index.
+func TestSharedValuesFillManyIndexPages(t *testing.T) {
+	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
+	const all, shared = 2000, 400
+	dn := func(i int) string { return fmt.Sprintf("uid=u%d,%s", i, people) }
+	commit(t, db, func(tx any) error {
+		for i := range all {
+			// The entries with the shared value lie between others in the index.
+			name := fmt.Sprintf("%c other %d", 'a'+rune(i%26), i)
+			if i%(all/shared) == 0 {
+				name = "Shared Name"
+			}
+			if err := putPerson(db, tx, dn(i), name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	check := func(want int) {
+		t.Helper()
+		for name, f := range map[string]*filter.Filter{"value": equal("cn", "shared name"), "start": startsWith("cn", "SHARED")} {
+			iter := db.SearchByFilter(nil, base, storage.ScopeSubtree, f)
+			testutil.Equal(t, name+": entries read", countIteratorResults(iter), want)
+			testutil.NoError(t, iter.Error())
+			iter.Close()
+			testutil.Equal(t, name+": matches", len(found(t, db, nil, base, storage.ScopeSubtree, f)), want)
+		}
+	}
+	check(shared)
+	commit(t, db, func(tx any) error {
+		for i := 0; i < all; i += 2 * all / shared {
+			if err := db.Delete(tx, dn(i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	check(shared / 2)
+}
+
 // An index file of an earlier version has other keys. The database must not
 // search in it.
 func TestOldIndexFormatIsRebuilt(t *testing.T) {
