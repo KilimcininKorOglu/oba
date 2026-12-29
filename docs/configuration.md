@@ -86,11 +86,12 @@ server:
 
 ## Directory Configuration
 
-| Parameter              | Type   | Default | Description             |
-|------------------------|--------|---------|-------------------------|
-| directory.baseDN       | string | ""      | Base distinguished name |
-| directory.rootDN       | string | ""      | Administrator DN        |
-| directory.rootPassword | string | ""      | Administrator password  |
+| Parameter              | Type   | Default | Description                                                          |
+|------------------------|--------|---------|----------------------------------------------------------------------|
+| directory.baseDN       | string | ""      | Base distinguished name                                              |
+| directory.rootDN       | string | ""      | Administrator DN                                                     |
+| directory.rootPassword | string | ""      | Administrator password                                               |
+| directory.schemaFile   | string | ""      | Own attribute types and object classes (`OBA_DIRECTORY_SCHEMA_FILE`) |
 
 Example:
 
@@ -100,6 +101,29 @@ directory:
   rootDN: "cn=admin,dc=example,dc=com"
   rootPassword: "${OBA_DIRECTORY_ROOT_PASSWORD}"
 ```
+
+### Schema
+
+The server checks every new and changed entry against its schema. It refuses, for example, a person without `sn`, a telephone number with letters and an attribute that no object class of the entry allows. The answer names the attribute. The standard attributes and classes of the LDAP RFCs are built in, and the check cannot be turned off.
+
+A company adds its own attributes with a schema file, see `schema.example.ldif`:
+
+```yaml
+directory:
+  schemaFile: "/etc/oba/schema.ldif"
+```
+
+```
+attributeTypes: ( 1.3.6.1.4.1.99999.1.1 NAME 'sicilNo' EQUALITY caseIgnoreMatch
+  SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+objectClasses: ( 1.3.6.1.4.1.99999.2.1 NAME 'companyEmployee' SUP top AUXILIARY MAY sicilNo )
+```
+
+An entry can then have the class `companyEmployee` beside `inetOrgPerson` and the attribute `sicilNo`.
+
+- The server reads the file at the start and stores the definitions in the directory. In a cluster, one server with the file is enough, and all servers use the definitions.
+- A definition stays when the file is removed. A later file can add definitions, but it cannot change or remove a stored one, because entries depend on it.
+- A missing file or a file with a wrong form stops the start. When the definitions contradict the stored ones or name something unknown, the server logs the reason and runs with the stored schema.
 
 ## Storage Configuration
 
@@ -518,14 +542,14 @@ Oba supports hot reload for many configuration settings without server restart. 
 
 ### Settings Requiring Restart
 
-| Section     | Settings                                | Reason                    |
-|-------------|-----------------------------------------|---------------------------|
-| `server`    | `address`, `tlsAddress`                 | Listener binding          |
-| `directory` | `baseDN`, `rootDN`, `rootPassword`      | Core identity             |
-| `storage`   | `dataDir`, `pageSize`, `bufferPoolSize` | Storage engine init       |
-| `rest`      | `enabled`, `address`, `jwtSecret`       | Server binding / security |
-| `security`  | `allowPlaintextBind`, `encryption`      | LDAP logins, storage      |
-| `cluster`   | All (a renewed certificate needs none)  | Cluster port              |
+| Section     | Settings                                         | Reason                    |
+|-------------|--------------------------------------------------|---------------------------|
+| `server`    | `address`, `tlsAddress`                          | Listener binding          |
+| `directory` | `baseDN`, `rootDN`, `rootPassword`, `schemaFile` | Core identity, schema     |
+| `storage`   | `dataDir`, `pageSize`, `bufferPoolSize`          | Storage engine init       |
+| `rest`      | `enabled`, `address`, `jwtSecret`                | Server binding / security |
+| `security`  | `allowPlaintextBind`, `encryption`               | LDAP logins, storage      |
+| `cluster`   | All (a renewed certificate needs none)           | Cluster port              |
 
 ### Automatic File Watcher
 

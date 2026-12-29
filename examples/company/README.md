@@ -1,6 +1,6 @@
 # Example Company
 
-A complete directory of an invented company, Örnek Teknoloji A.Ş., for tests and demonstrations. It has 9 departments, 30 people, 5 service accounts, 19 groups, 8 devices and 3 offices.
+A complete directory of an invented company, Örnek Teknoloji A.Ş., for tests and demonstrations. It has 9 departments, 30 people, 5 service accounts, 19 groups of people, 9 groups of the Linux servers, 8 devices and 3 offices.
 
 All people, telephone numbers and addresses are invented. The passwords are public test data. Never load this directory into a server that other people can reach.
 
@@ -8,7 +8,7 @@ All people, telephone numbers and addresses are invented. The passwords are publ
 
 | File           | Content                                                       |
 |----------------|---------------------------------------------------------------|
-| `company.ldif` | All 77 entries with their passwords in plain text             |
+| `company.ldif` | All 87 entries with their passwords in plain text             |
 | `acl.yaml`     | Access rules that give each department and service its rights |
 
 ## Load
@@ -39,6 +39,7 @@ dc=example,dc=com
 │   ├── ou=support
 │   └── ou=operations
 ├── ou=groups
+│   └── ou=unix
 ├── ou=services
 ├── ou=devices
 └── ou=locations
@@ -99,7 +100,7 @@ The DN of a person is `uid=<uid>,ou=<department>,ou=users,dc=example,dc=com`.
 
 ## Groups
 
-Each department has a group with its name. The other groups are:
+Each department has two groups with its name. `cn=<department>,ou=groups` lists its people by DN (`groupOfNames`), and `cn=<department>,ou=unix,ou=groups` holds the number and the login names for file permissions on the Linux servers (`posixGroup`, `gidNumber` 2001 to 2009). RFC 2307 does not allow one entry to be both. The other groups are:
 
 | Group              | Purpose                                          | Members |
 |--------------------|--------------------------------------------------|---------|

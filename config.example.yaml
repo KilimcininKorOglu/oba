@@ -28,6 +28,8 @@ directory:
   rootDN: "cn=admin,dc=example,dc=com"
   # Administrator password (use environment variable in production)
   rootPassword: "admin"
+  # Own attribute types and object classes, see schema.example.ldif (empty: none)
+  schemaFile: ""
 
 # Storage engine configuration
 storage:

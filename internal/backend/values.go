@@ -38,13 +38,6 @@ func (b *ObaBackend) checkWritable(names ...string) error {
 	return nil
 }
 
-func (b *ObaBackend) attributeTypes() *schema.Schema {
-	if b.schema != nil {
-		return b.schema
-	}
-	return schema.Default()
-}
-
 // typeOf returns the type of a stored attribute, or nil when the schema does not
 // know it.
 func (b *ObaBackend) typeOf(attribute string) *schema.AttributeType {

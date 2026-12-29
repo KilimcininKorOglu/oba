@@ -10,6 +10,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/crypto"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
 	"github.com/KilimcininKorOglu/oba/internal/storage/mvcc"
@@ -50,6 +51,9 @@ type ObaDB struct {
 	gc              *mvcc.GarbageCollector
 	uids            uidNames
 	values          namedValues
+
+	// schema is built from the value SchemaValue. The database is its only owner.
+	schema atomic.Pointer[schema.Schema]
 
 	// Additional components
 	bufferPool        *storage.BufferPool
@@ -138,6 +142,7 @@ func (db *ObaDB) initComponents() error {
 		db.openFiles,
 		db.initRadixTree,
 		db.loadEntries,
+		db.loadSchema, // The keys of the indexes depend on it.
 		db.openIndexes,
 		db.startSession,
 		db.startWorkers,
@@ -371,7 +376,12 @@ func (db *ObaDB) commit(txnIface any, write func(*tx.TxManager, *tx.Transaction,
 	for _, change := range db.values.changes(txn.ID) {
 		data = appendChange(data, change)
 	}
-	if err := write(db.txManager, txn, data); err != nil {
+	// Wrong definitions must fail before the WAL holds them.
+	changed, err := db.changedSchema(txn.ID)
+	if err == nil {
+		err = write(db.txManager, txn, data)
+	}
+	if err != nil {
 		if undoErr := db.undo(txn, changes); undoErr != nil {
 			return errors.Join(err, undoErr)
 		}
@@ -381,6 +391,9 @@ func (db *ObaDB) commit(txnIface any, write func(*tx.TxManager, *tx.Transaction,
 	// changes of this one or none.
 	db.versionStore.CommitVersion(txn, db.snapshotManager.CurrentTimestamp()+1)
 	db.values.commit(txn.ID)
+	if changed != nil {
+		db.schema.Store(changed)
+	}
 	db.snapshotManager.AdvanceTimestamp()
 	db.dirty = db.dirty || len(data) > 0
 	return nil

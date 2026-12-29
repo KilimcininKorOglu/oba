@@ -58,16 +58,25 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 		if err := b.checkTree(oldDN, newDN, allowed); err != nil {
 			return nil, err
 		}
-		if err := b.rename(entry, newDN, req); err != nil {
-			return nil, err
-		}
-		SetOperationalAttrs(entry, OpModify, bindDN)
-		return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, b.checkEntry(entry)
+		return b.moved(entry, newDN, req, bindDN)
 	})
 	if errors.Is(err, replica.NoParent) && req.NewSuperior != "" {
 		return ErrNewSuperiorNotFound
 	}
 	return backendError(err)
+}
+
+// moved returns the move of an entry to its new DN.
+func (b *ObaBackend) moved(entry *Entry, newDN string, req *ModifyDNRequest, bindDN string) (replica.Operation, error) {
+	oldDN := entry.DN
+	if err := b.rename(entry, newDN, req); err != nil {
+		return nil, err
+	}
+	SetOperationalAttrs(entry, OpModify, bindDN)
+	if err := b.checkEntry(entry); err != nil {
+		return nil, err
+	}
+	return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, nil
 }
 
 // checkTree checks each entry of the tree at oldDN in its new place.
@@ -77,9 +86,11 @@ func (b *ObaBackend) checkTree(oldDN, newDN string, allowed func(oldDN, newDN st
 		if err := allowed(stored.DN, moved); err != nil || stored.DN == oldDN {
 			return err
 		}
-		entry := convertFromStorageEntry(stored)
-		entry.DN = moved
-		return validateEntryPlacement(entry)
+		classes, err := b.attributeTypes().Classes(convertFromStorageEntry(stored).GetAttribute(attrObjectClass))
+		if err != nil {
+			return err
+		}
+		return checkPlacement(moved, classes)
 	})
 }
 

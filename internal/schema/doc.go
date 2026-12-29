@@ -1,103 +1,39 @@
-// Package schema provides LDAP schema data structures including object classes,
-// attribute types, syntaxes, and matching rules.
+// Package schema holds the attribute types, object classes, syntaxes and matching
+// rules of the directory (RFC 4512 and RFC 4517) and checks entries with them.
+// docs/ldap-design.md is the binding design.
 //
-// # Overview
+// # Definitions
 //
-// The schema package implements LDAP schema validation as defined in RFC 4512.
-// It provides:
+// Default returns the standard schema, which comes from the RFCs. An operator can
+// add own attribute types and object classes in a file of the form of RFC 4512,
+// 4.2. Merge adds such a file to the stored definitions, and WithDefinitions
+// builds the schema from the result:
 //
-//   - Object class definitions (structural, auxiliary, abstract)
-//   - Attribute type definitions with syntax and matching rules
-//   - Syntax definitions for value validation
-//   - Entry validation against schema rules
+//	stored, err = schema.Merge(stored, file)
+//	s, err := schema.WithDefinitions(stored)
 //
-// # Schema Structure
+// A schema never changes. The database engine owns the present one, so ask the
+// engine for it at each operation.
 //
-// A Schema contains all definitions:
+// # Names
 //
-//	schema := schema.NewSchema()
+// An attribute has several names, an OID and options. Describe resolves each of
+// them to one stored name.
 //
-//	// Add object class
-//	oc := schema.NewObjectClass("2.5.6.6", "person")
-//	oc.Kind = schema.ObjectClassStructural
-//	oc.Must = []string{"cn", "sn"}
-//	oc.May = []string{"description", "telephoneNumber"}
-//	schema.AddObjectClass(oc)
+// # Entries
 //
-//	// Add attribute type
-//	at := schema.NewAttributeType("2.5.4.3", "cn")
-//	at.Syntax = "1.3.6.1.4.1.1466.115.121.1.15" // DirectoryString
-//	at.SingleValue = false
-//	schema.AddAttributeType(at)
+// Classes checks the object classes of an entry and adds the missing superiors.
+// Check then checks the attributes and their values:
 //
-// # Object Classes
+//	classes, err := s.Classes([]string{"inetOrgPerson"})
+//	err = classes.Check(attributes)
 //
-// Object classes define the structure of entries:
+// An error wraps ErrObjectClass, ErrSyntax or ErrSingleValue and names the class
+// or the attribute.
 //
-//   - Structural: Primary object class (exactly one per entry)
-//   - Auxiliary: Additional attributes (zero or more per entry)
-//   - Abstract: Base classes that cannot be instantiated directly
+// # Values
 //
-// Example:
-//
-//	oc := &schema.ObjectClass{
-//	    OID:      "2.5.6.6",
-//	    Name:     "person",
-//	    Superior: "top",
-//	    Kind:     schema.ObjectClassStructural,
-//	    Must:     []string{"cn", "sn"},
-//	    May:      []string{"description", "telephoneNumber", "userPassword"},
-//	}
-//
-// # Attribute Types
-//
-// Attribute types define attribute properties:
-//
-//	at := &schema.AttributeType{
-//	    OID:         "2.5.4.3",
-//	    Name:        "cn",
-//	    Description: "Common Name",
-//	    Syntax:      "1.3.6.1.4.1.1466.115.121.1.15",
-//	    SingleValue: false,
-//	    NoUserMod:   false,
-//	}
-//
-// # Entry Validation
-//
-// Use the Validator to check entries against schema:
-//
-//	validator := schema.NewValidator(schema)
-//
-//	entry := &schema.Entry{
-//	    DN: "uid=alice,ou=users,dc=example,dc=com",
-//	    Attributes: map[string][][]byte{
-//	        "objectClass": {[]byte("person"), []byte("top")},
-//	        "cn":          {[]byte("Alice Smith")},
-//	        "sn":          {[]byte("Smith")},
-//	    },
-//	}
-//
-//	if err := validator.ValidateEntry(entry); err != nil {
-//	    // Entry violates schema
-//	}
-//
-// # Loading Schema
-//
-// Load schema from LDIF or use built-in defaults:
-//
-//	// Load default schema
-//	s := schema.LoadDefaultSchema()
-//
-//	// Load from LDIF file
-//	s, err := schema.LoadSchema("/path/to/schema.ldif")
-//
-// # Standard Syntaxes
-//
-// Common LDAP syntaxes:
-//
-//   - 1.3.6.1.4.1.1466.115.121.1.15: DirectoryString (UTF-8)
-//   - 1.3.6.1.4.1.1466.115.121.1.12: DN (Distinguished Name)
-//   - 1.3.6.1.4.1.1466.115.121.1.27: Integer
-//   - 1.3.6.1.4.1.1466.115.121.1.7: Boolean
-//   - 1.3.6.1.4.1.1466.115.121.1.24: GeneralizedTime
+// Equality, Ordering and Substrings return the comparison of an attribute. Values
+// are equal when their comparison forms are equal. The filters and the indexes use
+// the same forms.
 package schema

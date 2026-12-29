@@ -64,6 +64,9 @@ type DirectoryConfig struct {
 	BaseDN       string `yaml:"baseDN"`
 	RootDN       string `yaml:"rootDN"`
 	RootPassword string `yaml:"rootPassword"`
+
+	// SchemaFile holds the own attribute types and object classes.
+	SchemaFile string `yaml:"schemaFile"`
 }
 
 // StorageConfig holds storage engine configuration.

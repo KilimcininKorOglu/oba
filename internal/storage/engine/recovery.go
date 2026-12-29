@@ -298,6 +298,7 @@ func (db *ObaDB) openIndexFile() error {
 	if err != nil {
 		return errors.Join(err, pm.Close())
 	}
+	im.UseSchema(db.Schema)
 	db.indexPages, db.indexManager = pm, im
 	return nil
 }
@@ -347,6 +348,7 @@ func (db *ObaDB) writeIndexFile(path string, definitions map[string]index.IndexT
 	if err != nil {
 		return err
 	}
+	im.UseSchema(db.Schema)
 	for attr, indexType := range definitions {
 		if _, exists := im.GetIndex(attr); exists {
 			continue

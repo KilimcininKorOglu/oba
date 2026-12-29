@@ -1,238 +1,284 @@
 package schema
 
-// Syntax represents an LDAP syntax definition.
-// Syntaxes define the format and validation rules for attribute values.
+import (
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Syntax is the definition of an LDAP syntax.
 type Syntax struct {
-	OID         string            // Object Identifier (e.g., "1.3.6.1.4.1.1466.115.121.1.15")
-	Description string            // Human-readable description (e.g., "Directory String")
-	Validator   func([]byte) bool // Function to validate values against this syntax
+	OID         string
+	Description string
 }
 
 // NewSyntax creates a new Syntax with the given OID and description.
-// The validator is initially nil and should be set separately.
 func NewSyntax(oid, description string) *Syntax {
-	return &Syntax{
-		OID:         oid,
-		Description: description,
-	}
+	return &Syntax{OID: oid, Description: description}
 }
 
-// NewSyntaxWithValidator creates a new Syntax with the given OID, description, and validator.
-func NewSyntaxWithValidator(oid, description string, validator func([]byte) bool) *Syntax {
-	return &Syntax{
-		OID:         oid,
-		Description: description,
-		Validator:   validator,
-	}
-}
-
-// Validate checks if the given value conforms to this syntax.
-// Returns true if the value is valid or if no validator is defined.
-func (s *Syntax) Validate(value []byte) bool {
-	if s.Validator == nil {
-		return true
-	}
-	return s.Validator(value)
-}
-
-// HasValidator returns true if this syntax has a validator function defined.
-func (s *Syntax) HasValidator() bool {
-	return s.Validator != nil
-}
-
-// SetValidator sets the validator function for this syntax.
-func (s *Syntax) SetValidator(validator func([]byte) bool) {
-	s.Validator = validator
-}
-
-// Common LDAP Syntax OIDs as constants for convenience.
+// OIDs of common syntaxes.
 const (
-	// SyntaxDirectoryString is the OID for Directory String syntax (UTF-8 string).
 	SyntaxDirectoryString = "1.3.6.1.4.1.1466.115.121.1.15"
-
-	// SyntaxDN is the OID for Distinguished Name syntax.
-	SyntaxDN = "1.3.6.1.4.1.1466.115.121.1.12"
-
-	// SyntaxInteger is the OID for Integer syntax.
-	SyntaxInteger = "1.3.6.1.4.1.1466.115.121.1.27"
-
-	// SyntaxBoolean is the OID for Boolean syntax.
-	SyntaxBoolean = "1.3.6.1.4.1.1466.115.121.1.7"
-
-	// SyntaxOctetString is the OID for Octet String syntax (binary data).
-	SyntaxOctetString = "1.3.6.1.4.1.1466.115.121.1.40"
-
-	// SyntaxGeneralizedTime is the OID for Generalized Time syntax.
+	SyntaxDN              = "1.3.6.1.4.1.1466.115.121.1.12"
+	SyntaxInteger         = "1.3.6.1.4.1.1466.115.121.1.27"
+	SyntaxBoolean         = "1.3.6.1.4.1.1466.115.121.1.7"
 	SyntaxGeneralizedTime = "1.3.6.1.4.1.1466.115.121.1.24"
-
-	// SyntaxOID is the OID for OID syntax.
-	SyntaxOID = "1.3.6.1.4.1.1466.115.121.1.38"
-
-	// SyntaxTelephoneNumber is the OID for Telephone Number syntax.
-	SyntaxTelephoneNumber = "1.3.6.1.4.1.1466.115.121.1.50"
-
-	// SyntaxIA5String is the OID for IA5 String syntax (ASCII).
-	SyntaxIA5String = "1.3.6.1.4.1.1466.115.121.1.26"
-
-	// SyntaxPrintableString is the OID for Printable String syntax.
-	SyntaxPrintableString = "1.3.6.1.4.1.1466.115.121.1.44"
-
-	// SyntaxNumericString is the OID for Numeric String syntax.
-	SyntaxNumericString = "1.3.6.1.4.1.1466.115.121.1.36"
-
-	// SyntaxBitString is the OID for Bit String syntax.
-	SyntaxBitString = "1.3.6.1.4.1.1466.115.121.1.6"
-
-	// SyntaxUUID is the OID for UUID syntax.
-	SyntaxUUID = "1.3.6.1.1.16.1"
 )
 
-// Common syntax validators that can be used with Syntax.SetValidator.
+// syntaxCheck tells if a value has the form of a syntax.
+type syntaxCheck func(s *Schema, value []byte) bool
 
-// ValidateDirectoryString validates a Directory String (UTF-8 string).
-// Returns true if the value is a valid UTF-8 string with at least one character.
-func ValidateDirectoryString(value []byte) bool {
-	if len(value) == 0 {
+// syntaxChecks holds the check of every built-in syntax by its OID. A syntax that
+// uses a comparison form accepts exactly the values that have one.
+var syntaxChecks = map[string]syntaxCheck{
+	// RFC 4517, 3.3
+	"1.3.6.1.4.1.1466.115.121.1.3":  isDefinition(parseAttributeType),
+	"1.3.6.1.4.1.1466.115.121.1.6":  hasForm(bitStringForm),
+	SyntaxBoolean:                   hasForm(booleanForm),
+	"1.3.6.1.4.1.1466.115.121.1.11": isCountry,
+	SyntaxDN:                        hasForm(nameForm),
+	"1.3.6.1.4.1.1466.115.121.1.14": isDeliveryMethod,
+	SyntaxDirectoryString:           isDirectoryString,
+	"1.3.6.1.4.1.1466.115.121.1.16": isRuleDefinition("AUX", "MUST", "MAY", "NOT"),
+	"1.3.6.1.4.1.1466.115.121.1.17": isRuleDefinition("FORM", "SUP"),
+	"1.3.6.1.4.1.1466.115.121.1.21": isEnhancedGuide,
+	"1.3.6.1.4.1.1466.115.121.1.22": isFaxNumber,
+	"1.3.6.1.4.1.1466.115.121.1.23": isAnything,
+	SyntaxGeneralizedTime:           hasForm(timeForm),
+	"1.3.6.1.4.1.1466.115.121.1.25": isGuide,
+	"1.3.6.1.4.1.1466.115.121.1.26": plain(isIA5),
+	SyntaxInteger:                   hasForm(integerForm),
+	"1.3.6.1.4.1.1466.115.121.1.28": isAnything,
+	"1.3.6.1.4.1.1466.115.121.1.30": isDefinition(parseMatchingRule),
+	"1.3.6.1.4.1.1466.115.121.1.31": isRuleDefinition("APPLIES"),
+	"1.3.6.1.4.1.1466.115.121.1.34": hasForm(uniqueNameForm),
+	"1.3.6.1.4.1.1466.115.121.1.35": isRuleDefinition("OC", "MUST", "MAY"),
+	"1.3.6.1.4.1.1466.115.121.1.36": plain(isNumeric),
+	"1.3.6.1.4.1.1466.115.121.1.37": isDefinition(parseObjectClass),
+	"1.3.6.1.4.1.1466.115.121.1.38": hasForm(identifierForm),
+	"1.3.6.1.4.1.1466.115.121.1.39": isOtherMailbox,
+	"1.3.6.1.4.1.1466.115.121.1.40": isAnything,
+	"1.3.6.1.4.1.1466.115.121.1.41": isPostalAddress,
+	"1.3.6.1.4.1.1466.115.121.1.44": plain(isPrintable),
+	"1.3.6.1.4.1.1466.115.121.1.50": plain(isTelephoneNumber),
+	"1.3.6.1.4.1.1466.115.121.1.51": isTeletexTerminal,
+	"1.3.6.1.4.1.1466.115.121.1.52": isTelexNumber,
+	"1.3.6.1.4.1.1466.115.121.1.53": isUTCTime,
+	"1.3.6.1.4.1.1466.115.121.1.54": isDefinition(parseSyntaxDef),
+	"1.3.6.1.4.1.1466.115.121.1.58": isSubstringAssertion,
+
+	"1.3.6.1.4.1.1466.115.121.1.5":  isAnything,             // RFC 2798
+	"1.3.6.1.4.1.1466.115.121.1.45": isSubtreeSpecification, // RFC 3672
+
+	// RFC 4523. The server does not look into certificates. No attribute has one of
+	// the assertion syntaxes.
+	"1.3.6.1.4.1.1466.115.121.1.8":  isAnything,
+	"1.3.6.1.4.1.1466.115.121.1.9":  isAnything,
+	"1.3.6.1.4.1.1466.115.121.1.10": isAnything,
+	"1.3.6.1.4.1.1466.115.121.1.49": isAnything,
+	"1.3.6.1.1.15.1":                isAnything,
+	"1.3.6.1.1.15.2":                isAnything,
+	"1.3.6.1.1.15.3":                isAnything,
+	"1.3.6.1.1.15.4":                isAnything,
+	"1.3.6.1.1.15.5":                isAnything,
+	"1.3.6.1.1.15.6":                isAnything,
+	"1.3.6.1.1.15.7":                isAnything,
+
+	"1.3.6.1.1.16.1":  hasForm(uuidForm), // RFC 4530
+	"1.3.6.1.1.1.0.0": isNetgroupTriple,  // RFC 2307
+	"1.3.6.1.1.1.0.1": isBootParameter,
+}
+
+// HasSyntax tells if the value has the syntax of the attribute type.
+func (s *Schema) HasSyntax(at *AttributeType, value []byte) bool {
+	check, known := syntaxChecks[at.Syntax]
+	return known && check(s, value)
+}
+
+func isAnything(*Schema, []byte) bool { return true }
+
+func hasForm(f form) syntaxCheck {
+	return func(s *Schema, value []byte) bool {
+		_, ok := f(s, value)
+		return ok
+	}
+}
+
+// plain adapts a check that needs no schema.
+func plain(check func(text string) bool) syntaxCheck {
+	return func(_ *Schema, value []byte) bool { return check(string(value)) }
+}
+
+func isDefinition[T any](parse func(string) (T, error)) syntaxCheck {
+	return func(_ *Schema, value []byte) bool {
+		_, err := parse(string(value))
+		return err == nil
+	}
+}
+
+// isRuleDefinition checks a definition that the server only stores. Each keyword
+// takes a value.
+func isRuleDefinition(keywords ...string) syntaxCheck {
+	return func(_ *Schema, value []byte) bool {
+		var oid, ignored string
+		var obsolete bool
+		known := map[string]keyword{
+			"NAME": textKeyword(&ignored), "DESC": textKeyword(&ignored), "OBSOLETE": flagKeyword(&obsolete),
+		}
+		for _, name := range keywords {
+			known[name] = textKeyword(&ignored)
+		}
+		return parseDefinition(string(value), errInvalidRule, &oid, known) == nil
+	}
+}
+
+// isIA5 tells if the text has only characters of ASCII. It can be empty.
+func isIA5(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r > 127 })
+}
+
+// isPrintable checks a PrintableString (RFC 4517, 3.2).
+func isPrintable(text string) bool {
+	return text != "" && !strings.ContainsFunc(text, func(r rune) bool {
+		return !isLetterOrDigit(r) && !strings.ContainsRune(" '()+,-./:=?", r)
+	})
+}
+
+func isLetterOrDigit(r rune) bool {
+	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+}
+
+// isNumeric checks a NumericString (RFC 4517, 3.3.23).
+func isNumeric(text string) bool { return text != "" && strings.Trim(text, "0123456789 ") == "" }
+
+// isTelephoneNumber checks a telephone number. E.123 also allows an extension
+// with a word before it, so letters are no error, but a number has a digit.
+func isTelephoneNumber(text string) bool {
+	return isPrintable(text) && strings.ContainsAny(text, "0123456789")
+}
+
+func isDirectoryString(_ *Schema, value []byte) bool { return len(value) > 0 && utf8.Valid(value) }
+
+func isCountry(_ *Schema, value []byte) bool { return len(value) == 2 && isPrintable(string(value)) }
+
+// isOneOf tells if the text is one of the words, in any case (RFC 5234, 2.3).
+func isOneOf(text string, words ...string) bool {
+	return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, text) })
+}
+
+func isDeliveryMethod(_ *Schema, value []byte) bool {
+	for method := range strings.SplitSeq(string(value), "$") {
+		if !isOneOf(strings.Trim(method, " "), "any", "mhs", "physical", "telex", "teletex",
+			"g3fax", "g4fax", "ia5", "videotex", "telephone") {
+			return false
+		}
+	}
+	return true
+}
+
+func isFaxNumber(_ *Schema, value []byte) bool {
+	parts := strings.Split(string(value), "$")
+	return isTelephoneNumber(parts[0]) && !slices.ContainsFunc(parts[1:], func(parameter string) bool {
+		return !isOneOf(parameter, "twoDimensional", "fineResolution", "unlimitedLength",
+			"b4Length", "a3Width", "b4Width", "uncompressed")
+	})
+}
+
+func isOtherMailbox(_ *Schema, value []byte) bool {
+	system, mailbox, found := strings.Cut(string(value), "$")
+	return found && isPrintable(system) && isIA5(mailbox)
+}
+
+func isPostalAddress(_ *Schema, value []byte) bool {
+	for line := range strings.SplitSeq(string(value), "$") {
+		if _, ok := unescapeLine(line); !ok || line == "" {
+			return false
+		}
+	}
+	return utf8.Valid(value)
+}
+
+func isTelexNumber(_ *Schema, value []byte) bool {
+	parts := strings.Split(string(value), "$")
+	return len(parts) == 3 && isPrintable(parts[0]) && isPrintable(parts[1]) && isPrintable(parts[2])
+}
+
+func isTeletexTerminal(_ *Schema, value []byte) bool {
+	parts := strings.Split(string(value), "$")
+	return isPrintable(parts[0]) && !slices.ContainsFunc(parts[1:], func(parameter string) bool {
+		key, text, found := strings.Cut(parameter, ":")
+		_, escaped := unescapeLine(text)
+		return !found || !escaped || !isOneOf(key, "graphic", "control", "misc", "page", "private")
+	})
+}
+
+func isUTCTime(_ *Schema, value []byte) bool {
+	text := string(value)
+	digits := text[:len(text)-len(strings.TrimLeft(text, "0123456789"))]
+	layout, known := map[int]string{10: "0601021504", 12: "060102150405"}[len(digits)]
+	if !known {
 		return false
 	}
-	// Check for valid UTF-8
-	for i := 0; i < len(value); {
-		if value[i] < 0x80 {
-			i++
-			continue
-		}
-		// Multi-byte UTF-8 sequence
-		var size int
-		if value[i]&0xE0 == 0xC0 {
-			size = 2
-		} else if value[i]&0xF0 == 0xE0 {
-			size = 3
-		} else if value[i]&0xF8 == 0xF0 {
-			size = 4
-		} else {
-			return false
-		}
-		if i+size > len(value) {
-			return false
-		}
-		for j := 1; j < size; j++ {
-			if value[i+j]&0xC0 != 0x80 {
-				return false
-			}
-		}
-		i += size
-	}
-	return true
-}
-
-// ValidateInteger validates an Integer value.
-// Returns true if the value represents a valid integer string.
-func ValidateInteger(value []byte) bool {
-	if len(value) == 0 {
+	if _, err := time.Parse(layout, digits); err != nil {
 		return false
 	}
-	start := 0
-	if value[0] == '-' || value[0] == '+' {
-		start = 1
-		if len(value) == 1 {
+	zone := text[len(digits):]
+	if zone == "" || zone == "Z" {
+		return true
+	}
+	_, ok := readZone(zone)
+	return ok && len(zone) == len("+hhmm")
+}
+
+// isSubstringAssertion checks the texts between the asterisks. Only the first and
+// the last one can be absent.
+func isSubstringAssertion(_ *Schema, value []byte) bool {
+	texts := strings.Split(string(value), "*")
+	last := len(texts) - 1
+	for i, text := range texts {
+		escapes := strings.Count(text, `\2A`) + strings.Count(text, `\2a`) + strings.Count(text, `\5C`) + strings.Count(text, `\5c`)
+		if strings.Count(text, `\`) != escapes || text == "" && i > 0 && i < last {
 			return false
 		}
 	}
-	for i := start; i < len(value); i++ {
-		if value[i] < '0' || value[i] > '9' {
+	return last > 0 && utf8.Valid(value)
+}
+
+// isSubtreeSpecification checks only that the braces fit, because the server does
+// not use subentries.
+func isSubtreeSpecification(_ *Schema, value []byte) bool {
+	text := string(value)
+	depth, quoted := 0, false
+	for i, r := range text {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '{':
+			depth++
+		case r == '}':
+			depth--
+		}
+		if depth <= 0 && i < len(text)-1 {
 			return false
 		}
 	}
-	return true
+	return text != "" && depth == 0 && !quoted
 }
 
-// ValidateBoolean validates a Boolean value.
-// Returns true if the value is "TRUE" or "FALSE".
-func ValidateBoolean(value []byte) bool {
-	s := string(value)
-	return s == "TRUE" || s == "FALSE"
+// isNetgroupTriple checks "(host,user,domain)". RFC 2307 gives a grammar without
+// dots, but its ASN.1 type is an IA5String, and host names have dots.
+func isNetgroupTriple(_ *Schema, value []byte) bool {
+	text, opened := strings.CutPrefix(string(value), "(")
+	text, closed := strings.CutSuffix(text, ")")
+	return opened && closed && isIA5(text) && strings.Count(text, ",") == 2 && !strings.ContainsAny(text, "()")
 }
 
-// ValidateOctetString validates an Octet String (any binary data).
-// Always returns true as any byte sequence is valid.
-func ValidateOctetString(value []byte) bool {
-	return true
-}
-
-// ValidateIA5String validates an IA5 String (ASCII).
-// Returns true if all bytes are in the ASCII range (0-127).
-func ValidateIA5String(value []byte) bool {
-	for _, b := range value {
-		if b > 127 {
-			return false
-		}
-	}
-	return true
-}
-
-// ValidatePrintableString validates a Printable String.
-// Returns true if all characters are in the printable string character set.
-func ValidatePrintableString(value []byte) bool {
-	for _, b := range value {
-		if !isPrintableChar(b) {
-			return false
-		}
-	}
-	return true
-}
-
-// isPrintableChar checks if a byte is a valid printable string character.
-func isPrintableChar(b byte) bool {
-	// A-Z, a-z, 0-9, space, and special characters: '()+,-./:=?
-	if b >= 'A' && b <= 'Z' {
-		return true
-	}
-	if b >= 'a' && b <= 'z' {
-		return true
-	}
-	if b >= '0' && b <= '9' {
-		return true
-	}
-	switch b {
-	case ' ', '\'', '(', ')', '+', ',', '-', '.', '/', ':', '=', '?':
-		return true
-	}
-	return false
-}
-
-// ValidateNumericString validates a Numeric String.
-// Returns true if all characters are digits or spaces.
-func ValidateNumericString(value []byte) bool {
-	for _, b := range value {
-		if b != ' ' && (b < '0' || b > '9') {
-			return false
-		}
-	}
-	return true
-}
-
-// ValidateTelephoneNumber validates a Telephone Number.
-// Returns true if the value contains only valid telephone number characters.
-func ValidateTelephoneNumber(value []byte) bool {
-	if len(value) == 0 {
-		return false
-	}
-	for _, b := range value {
-		if !isTelephoneChar(b) {
-			return false
-		}
-	}
-	return true
-}
-
-// isTelephoneChar checks if a byte is a valid telephone number character.
-func isTelephoneChar(b byte) bool {
-	if b >= '0' && b <= '9' {
-		return true
-	}
-	switch b {
-	case ' ', '-', '(', ')', '+', '.':
-		return true
-	}
-	return false
+// isBootParameter checks "key=server:path" (RFC 2307, 2.4).
+func isBootParameter(_ *Schema, value []byte) bool {
+	key, rest, hasKey := strings.Cut(string(value), "=")
+	server, path, hasServer := strings.Cut(rest, ":")
+	return hasKey && hasServer && key != "" && server != "" && path != "" && isIA5(string(value))
 }

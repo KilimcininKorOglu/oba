@@ -107,8 +107,10 @@ func TestStandardAttributeTypesNameOnlyDefinedElements(t *testing.T) {
 func TestStandardObjectClassesNameOnlyDefinedElements(t *testing.T) {
 	s := LoadDefaultSchema()
 	for _, oc := range s.ObjectClasses {
-		if oc.Superior != "" && s.GetObjectClass(oc.Superior) == nil {
-			t.Errorf("%s: the superior %s is undefined", oc.Name, oc.Superior)
+		for _, superior := range oc.Superiors {
+			if s.GetObjectClass(superior) == nil {
+				t.Errorf("%s: the superior %s is undefined", oc.Name, superior)
+			}
 		}
 		for _, name := range slices.Concat(oc.Must, oc.May) {
 			if s.GetAttributeType(name) == nil {

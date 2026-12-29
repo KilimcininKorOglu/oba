@@ -41,8 +41,12 @@ func (b *ObaBackend) baseEntries(base string) (replica.Operation, error) {
 	if _, created, err := b.store.Value(baseEntriesName); err != nil || created {
 		return nil, errors.Join(err, errUnchanged)
 	}
+	top, err := b.baseEntry(base)
+	if err != nil {
+		return nil, err
+	}
 	batch := replica.Batch{replica.Set{Name: baseEntriesName, Value: []byte(base)}}
-	for _, entry := range []*Entry{baseEntry(base), organizationalUnit("users", base), organizationalUnit("groups", base)} {
+	for _, entry := range []*Entry{top, organizationalUnit("users", base), organizationalUnit("groups", base)} {
 		_, err := b.getStored(entry.DN)
 		if err == nil {
 			continue

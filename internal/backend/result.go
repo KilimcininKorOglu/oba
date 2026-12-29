@@ -6,6 +6,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -30,6 +31,10 @@ var ldapResults = []struct {
 	{ErrValueExists, ldap.ResultAttributeOrValueExists, ""},
 	{ErrNoEqualityRule, ldap.ResultInappropriateMatching, ""},
 	{ErrInvalidValue, ldap.ResultInvalidAttributeSyntax, ""},
+	{ErrStructuralClass, ldap.ResultObjectClassModsProhibited, ""},
+	{schema.ErrObjectClass, ldap.ResultObjectClassViolation, ""},
+	{schema.ErrSyntax, ldap.ResultInvalidAttributeSyntax, ""},
+	{schema.ErrSingleValue, ldap.ResultConstraintViolation, ""},
 	{ErrNotAllowedOnRDN, ldap.ResultNotAllowedOnRDN, ""},
 	{ErrReadOnlyAttribute, ldap.ResultConstraintViolation, ""},
 	{ErrPasswordRefused, ldap.ResultConstraintViolation, ""},

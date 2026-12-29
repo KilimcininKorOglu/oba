@@ -42,6 +42,7 @@ type LDAPServer struct {
 	engine                  storage.StorageEngine
 	store                   *replica.Store // the only writer of engine
 	feed                    *backend.ChangeFeed
+	definitions             []byte        // the content of the schema file
 	changed                 chan struct{} // wakes followValues
 	listener                net.Listener
 	tlsListener             net.Listener
@@ -112,6 +113,9 @@ func (s *LDAPServer) startServices() error {
 		s.logger.WithSource("system").Info("config file watcher started", "file", s.configManager.GetConfigFile())
 	}
 	s.workers.Go(s.followLeadership)
+	if s.store.SoleServer() == 0 {
+		s.workers.Go(s.addDefinitions)
+	}
 	return nil
 }
 

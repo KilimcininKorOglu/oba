@@ -105,25 +105,10 @@ ldapsearch -x -H ldap://localhost:1389 \
 
 ## Adding Your First Entries
 
-Create the base structure:
+The server creates the base entry, `ou=users` and `ou=groups` at its first start. Add a user:
 
 ```bash
 ldapadd -x -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -w your-secure-password << 'EOF'
-dn: dc=example,dc=com
-objectClass: top
-objectClass: domain
-dc: example
-
-dn: ou=users,dc=example,dc=com
-objectClass: top
-objectClass: organizationalUnit
-ou: users
-
-dn: ou=groups,dc=example,dc=com
-objectClass: top
-objectClass: organizationalUnit
-ou: groups
-
 dn: uid=alice,ou=users,dc=example,dc=com
 objectClass: top
 objectClass: person

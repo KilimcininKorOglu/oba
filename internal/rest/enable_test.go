@@ -63,6 +63,10 @@ func TestModifyErrorsHaveTheirCodes(t *testing.T) {
 		{`{"operation":"add","attribute":"cn","values":["bob"]}`, "value_exists", http.StatusConflict},
 		{`{"operation":"replace","attribute":"entryUUID","values":["x"]}`, "read_only_attribute", http.StatusBadRequest},
 		{`{"operation":"delete","attribute":"uid"}`, "not_allowed_on_rdn", http.StatusBadRequest},
+		{`{"operation":"add","attribute":"telephoneNumber","values":["abc"]}`, "invalid_attribute_syntax", http.StatusBadRequest},
+		{`{"operation":"delete","attribute":"sn"}`, "object_class_violation", http.StatusBadRequest},
+		{`{"operation":"replace","attribute":"objectClass","values":["person"]}`, "object_class_mods_prohibited", http.StatusBadRequest},
+		{`{"operation":"add","attribute":"preferredLanguage","values":["tr","en"]}`, "single_value", http.StatusBadRequest},
 	} {
 		_, before := root.send(http.MethodGet, entryPath(accessTestBob), "")
 		status, body := root.send(http.MethodPatch, entryPath(accessTestBob), `{"changes":[`+tt.change+`]}`)

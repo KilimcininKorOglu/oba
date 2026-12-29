@@ -141,15 +141,22 @@ func TestBindNoPassword(t *testing.T) {
 	}
 }
 
+// storedUser returns the stored form of a person.
+func storedUser(dn, uid string) *storage.Entry {
+	entry := storage.NewEntry(dn)
+	entry.SetStringAttribute("objectclass", "inetOrgPerson")
+	entry.SetStringAttribute("uid", uid)
+	entry.SetStringAttribute("cn", uid)
+	entry.SetStringAttribute("sn", uid)
+	return entry
+}
+
 // TestAdd tests adding entries.
 func TestAdd(t *testing.T) {
 	engine := newTestStore(t)
 	backend := engine.backend(nil)
 
-	entry := NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetAttribute("objectclass", "person", "inetOrgPerson")
-	entry.SetAttribute("uid", "alice")
-	entry.SetAttribute("cn", "Alice Smith")
+	entry := newUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 
 	err := backend.Add(entry)
 	if err != nil {
@@ -168,9 +175,7 @@ func TestAddDuplicate(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add first entry
-	entry := NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetAttribute("objectclass", "person")
-	entry.SetAttribute("uid", "alice")
+	entry := newUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 
 	err := backend.Add(entry)
 	if err != nil {
@@ -364,9 +369,7 @@ func TestModify(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add an entry first
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("objectclass", "person")
-	entry.SetStringAttribute("cn", "Alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	entry.SetStringAttribute("mail", "alice@example.com")
 	engine.put(entry)
 
@@ -802,8 +805,7 @@ func TestModifyDN_BasicRename(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add an entry
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	entry.SetStringAttribute("cn", "Alice")
 	engine.put(entry)
 
@@ -846,8 +848,7 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add an entry
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	engine.put(entry)
 
 	// Add old parent
@@ -856,7 +857,7 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 	engine.put(oldParent)
 
 	// Add new parent
-	newParent := storage.NewEntry("ou=people,dc=example,dc=com")
+	newParent := storage.NewEntry("ou=people,ou=users,dc=example,dc=com")
 	newParent.SetStringAttribute("ou", "people")
 	engine.put(newParent)
 
@@ -864,7 +865,7 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
 		NewRDN:       "uid=alice",
 		DeleteOldRDN: false,
-		NewSuperior:  "ou=people,dc=example,dc=com",
+		NewSuperior:  "ou=people,ou=users,dc=example,dc=com",
 	}
 
 	err := backend.ModifyDN(req)
@@ -878,14 +879,14 @@ func TestModifyDN_MoveToNewParent(t *testing.T) {
 	}
 
 	// Verify new entry exists
-	newEntry, ok := engine.get("uid=alice,ou=people,dc=example,dc=com")
+	newEntry, ok := engine.get("uid=alice,ou=people,ou=users,dc=example,dc=com")
 	if !ok {
 		t.Fatal("new entry should exist at new location")
 	}
 
 	// Verify DN is updated
-	if newEntry.DN != "uid=alice,ou=people,dc=example,dc=com" {
-		t.Errorf("DN = %q, want %q", newEntry.DN, "uid=alice,ou=people,dc=example,dc=com")
+	if newEntry.DN != "uid=alice,ou=people,ou=users,dc=example,dc=com" {
+		t.Errorf("DN = %q, want %q", newEntry.DN, "uid=alice,ou=people,ou=users,dc=example,dc=com")
 	}
 }
 
@@ -912,8 +913,7 @@ func TestModifyDN_NewDNAlreadyExists(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add the entry to rename
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	engine.put(entry)
 
 	// Add parent
@@ -944,15 +944,14 @@ func TestModifyDN_NewSuperiorNotFound(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add the entry to move
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	engine.put(entry)
 
 	req := &ModifyDNRequest{
 		DN:           "uid=alice,ou=users,dc=example,dc=com",
 		NewRDN:       "uid=alice",
 		DeleteOldRDN: false,
-		NewSuperior:  "ou=nonexistent,dc=example,dc=com",
+		NewSuperior:  "ou=nonexistent,ou=users,dc=example,dc=com",
 	}
 
 	err := backend.ModifyDN(req)
@@ -961,26 +960,29 @@ func TestModifyDN_NewSuperiorNotFound(t *testing.T) {
 	}
 }
 
-func TestModifyRejectsGroupClassOutsideGroupsOU(t *testing.T) {
+func TestModifyRejectsUserClassOutsideUsersOU(t *testing.T) {
 	engine := newTestStore(t)
 	backend := engine.backend(nil)
 
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("objectclass", "person", "inetOrgPerson")
-	entry.SetStringAttribute("uid", "alice")
+	const dn = "cn=printer,dc=example,dc=com"
+	entry := storage.NewEntry(dn)
+	entry.SetStringAttribute("objectclass", "device")
+	entry.SetStringAttribute("cn", "printer")
 	engine.put(entry)
 
-	changes := []Modification{
-		{
-			Type:      ModAdd,
-			Attribute: "objectclass",
-			Values:    []string{"groupOfNames"},
-		},
-	}
-
-	err := backend.Modify("uid=alice,ou=users,dc=example,dc=com", changes)
+	err := backend.Modify(dn, []Modification{
+		{Type: ModAdd, Attribute: "objectclass", Values: []string{"posixAccount"}},
+		{Type: ModAdd, Attribute: "uid", Values: []string{"printer"}},
+		{Type: ModAdd, Attribute: "uidNumber", Values: []string{"1"}},
+		{Type: ModAdd, Attribute: "gidNumber", Values: []string{"1"}},
+		{Type: ModAdd, Attribute: "homeDirectory", Values: []string{"/"}},
+	})
 	if !errors.Is(err, ErrInvalidPlacement) {
 		t.Fatalf("expected ErrInvalidPlacement, got %v", err)
+	}
+	stored, ok := engine.get(dn)
+	if !ok || len(stored.GetAttribute("objectclass")) != 1 || len(stored.GetAttribute("uid")) != 0 {
+		t.Errorf("the refused change stored %v", stored)
 	}
 }
 
@@ -988,9 +990,7 @@ func TestModifyDNRejectsMoveUserToGroupsOU(t *testing.T) {
 	engine := newTestStore(t)
 	backend := engine.backend(nil)
 
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("objectclass", "person", "inetOrgPerson")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	engine.put(entry)
 
 	oldParent := storage.NewEntry("ou=users,dc=example,dc=com")
@@ -1065,8 +1065,7 @@ func TestModifyDN_DeleteOldRDN(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add an entry with uid attribute
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	entry.SetStringAttribute("cn", "Alice")
 	engine.put(entry)
 
@@ -1112,8 +1111,7 @@ func TestModifyDN_KeepOldRDN(t *testing.T) {
 	backend := engine.backend(nil)
 
 	// Add an entry with uid attribute
-	entry := storage.NewEntry("uid=alice,ou=users,dc=example,dc=com")
-	entry.SetStringAttribute("uid", "alice")
+	entry := storedUser("uid=alice,ou=users,dc=example,dc=com", "alice")
 	entry.SetStringAttribute("cn", "Alice")
 	engine.put(entry)
 

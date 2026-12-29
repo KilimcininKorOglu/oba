@@ -32,13 +32,14 @@ export default function Groups() {
         api.searchEntries({
           baseDN: `ou=groups,${base}`,
           scope: 'sub',
-          filter: '(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup)(objectClass=group))',
+          // The page changes `member`, which only this class allows.
+          filter: '(objectClass=groupOfNames)',
           limit: 1000
         }),
         api.searchEntries({
           baseDN: `ou=users,${base}`,
           scope: 'sub',
-          filter: '(|(objectClass=person)(objectClass=inetOrgPerson))',
+          filter: '(objectClass=person)',
           limit: 1000
         }),
         api.searchEntries({

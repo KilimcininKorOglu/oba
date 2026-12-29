@@ -79,6 +79,25 @@ An own definition can add attribute types and object classes. It cannot change o
 
 The schema is always enforced. No setting turns it off.
 
+The own definitions follow these rules:
+
+- The file holds only `attributeTypes` and `objectClasses`. Another attribute, except the `dn`, `cn` and `objectClass` of the entry, is an error. So is an unknown word in a definition.
+- Every name and OID is new. Each `SUP`, `MUST`, `MAY`, `SYNTAX` and matching rule that a definition names must exist, in the standard definitions, the stored ones or the same file. No type or class is its own superior.
+- A type has a `SYNTAX` or a `SUP`. The kinds of classes inherit only as RFC 4512, 2.4 allows.
+- An own type cannot be operational, collective or `NO-USER-MODIFICATION`, because the server would have to maintain it.
+
+Each server reads its file at the start. A file that is missing or has a wrong form stops the start. Then the server sends the definitions to the leader, which adds the new ones to the stored ones. A definition that is already stored with the same content changes nothing, so the files of the servers can be equal or different. When a definition differs from a stored one or names something unknown, the leader refuses the file, and the server that sent it logs the error and runs with the stored schema. Only the leader can decide this, because a file can use the definitions of another server.
+
+The database engine is the only owner of the present schema. It builds the schema from the stored value:
+
+- at the start, after it has read the log and before it opens or rebuilds an index
+- when a change of the value is applied, in the same step, so that the next entry in the log already sees it
+- when a server takes the whole content from another one, before the first entry goes into an index
+
+All other parts ask the engine for the schema at each operation and keep no copy.
+
+A new definition changes no comparison form. A value that names an attribute type or an object class is accepted only when the schema knows the name, so an accepted value has its form from the start. The indexes thus stay valid when a definition is added.
+
 ### Attribute Names
 
 A type has one canonical name: the first `NAME` of its definition. The server resolves every name that comes from outside, in any case, as another name or as the OID, at the edge of the backend. After that, all code sees only the canonical name. This holds for add, modify, compare, filters, requested attributes, the names in a DN and the attribute lists of access rules.
@@ -133,13 +152,28 @@ One parser reads DNs by RFC 4514. It gives a list of names, each with a set of t
 
 The leader checks an entry before the change enters the log, for add, modify and rename:
 
-- each object class is known, there is exactly one structural class chain, and the superior classes are added
-- each required attribute is there, and each other attribute is allowed
-- each value has the syntax of its type, and a single-valued attribute has one value
-- the structural class does not change, and the server sets `structuralObjectClass`
-- only the server sets the attributes with `NO-USER-MODIFICATION`
+| Check                                                                              | Result code                 |
+|------------------------------------------------------------------------------------|-----------------------------|
+| Each object class is known                                                         | `objectClassViolation`      |
+| The structural classes form exactly one chain (RFC 4512, 2.4.2)                    | `objectClassViolation`      |
+| An abstract class is there only as the superior of another class (RFC 4512, 2.4.1) | `objectClassViolation`      |
+| Each required attribute is there, and a class allows each other attribute          | `objectClassViolation`      |
+| The structural class does not change                                               | `objectClassModsProhibited` |
+| Each attribute is known                                                            | `undefinedAttributeType`    |
+| Each value has the syntax of its type                                              | `invalidAttributeSyntax`    |
+| A single-valued attribute has one value                                            | `constraintViolation`       |
+| Only the server sets the attributes with `NO-USER-MODIFICATION`                    | `constraintViolation`       |
 
-The result codes are those of RFC 4511, appendix A: `objectClassViolation`, `undefinedAttributeType`, `invalidAttributeSyntax`, `constraintViolation` and `objectClassModsProhibited`. The message names the attribute.
+The message names the attribute or the class.
+
+- The server adds the missing superior classes and sets `structuralObjectClass`.
+- An attribute with options counts as its type: `cn;lang-tr` satisfies a required `cn`. A subtype does not.
+- An operational attribute needs a class that allows it, like `ref`. Only `obaDisabled` and `pwdAccountLockedTime`, which close an account, can be on every entry.
+- `extensibleObject` allows every user attribute (RFC 4512, 4.3).
+- The server has no DIT content rules, structure rules or name forms, so an entry can have every auxiliary class.
+- `posixGroup` is structural, as in RFC 2307. An entry is either a `groupOfNames` or a `posixGroup`, not both.
+- A telephone number has the characters of a printable string and at least one digit. RFC 4517, 3.3.31 asks for the format of E.123, which also allows an extension.
+- The octets of an image, a fax or a certificate are not examined.
 
 The servers that apply the change do not check the schema again, so an entry that is in the log is always applied.
 

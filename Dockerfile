@@ -22,6 +22,7 @@ WORKDIR /app
 COPY --from=builder /app/bin/oba /usr/local/bin/oba
 COPY config.example.yaml /app/config.example.yaml
 COPY acl.example.yaml /app/acl.example.yaml
+COPY schema.example.ldif /app/schema.example.ldif
 
 RUN adduser -D -H -s /sbin/nologin oba && \
     mkdir -p /var/lib/oba /var/log/oba && \

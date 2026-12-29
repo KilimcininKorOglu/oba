@@ -1,6 +1,6 @@
 package schema
 
-import "slices"
+import "cmp"
 
 // ObjectClassKind represents the type of an LDAP object class.
 // LDAP defines three kinds of object classes: abstract, structural, and auxiliary.
@@ -41,16 +41,20 @@ func (k ObjectClassKind) String() string {
 // Object classes define the set of attributes that entries of that class
 // must have (MUST) and may have (MAY).
 type ObjectClass struct {
-	OID      string          // Object Identifier (e.g., "2.5.6.6")
-	Name     string          // Primary name (e.g., "person")
-	Names    []string        // All names including aliases
-	Desc     string          // Human-readable description
-	Obsolete bool            // Whether this object class is obsolete
-	Superior string          // Parent object class name or OID
-	Kind     ObjectClassKind // Abstract, Structural, or Auxiliary
-	Must     []string        // Required attribute names
-	May      []string        // Optional attribute names
+	OID       string          // Object Identifier (e.g., "2.5.6.6")
+	Name      string          // Primary name (e.g., "person")
+	Names     []string        // All names including aliases
+	Desc      string          // Human-readable description
+	Obsolete  bool            // Whether this object class is obsolete
+	Superiors []string        // Names or OIDs of the direct superclasses
+	Kind      ObjectClassKind // Abstract, Structural, or Auxiliary
+	Must      []string        // Required attribute names
+	May       []string        // Optional attribute names
 }
+
+// CanonicalName returns the first name of the definition, or the OID of a class
+// without a name.
+func (oc *ObjectClass) CanonicalName() string { return cmp.Or(oc.Name, oc.OID) }
 
 // NewObjectClass creates a new ObjectClass with the given OID and name.
 // The default kind is ObjectClassStructural.
@@ -78,42 +82,4 @@ func (oc *ObjectClass) IsStructural() bool {
 // IsAuxiliary returns true if this is an auxiliary object class.
 func (oc *ObjectClass) IsAuxiliary() bool {
 	return oc.Kind == ObjectClassAuxiliary
-}
-
-// HasMustAttribute checks if the given attribute is required by this object class.
-func (oc *ObjectClass) HasMustAttribute(attr string) bool {
-	return slices.Contains(oc.Must, attr)
-}
-
-// HasMayAttribute checks if the given attribute is optional for this object class.
-func (oc *ObjectClass) HasMayAttribute(attr string) bool {
-	return slices.Contains(oc.May, attr)
-}
-
-// AllowsAttribute checks if the given attribute is allowed (either MUST or MAY)
-// by this object class.
-func (oc *ObjectClass) AllowsAttribute(attr string) bool {
-	return oc.HasMustAttribute(attr) || oc.HasMayAttribute(attr)
-}
-
-// AddMustAttribute adds a required attribute to this object class.
-func (oc *ObjectClass) AddMustAttribute(attr string) {
-	if !oc.HasMustAttribute(attr) {
-		oc.Must = append(oc.Must, attr)
-	}
-}
-
-// AddMayAttribute adds an optional attribute to this object class.
-func (oc *ObjectClass) AddMayAttribute(attr string) {
-	if !oc.HasMayAttribute(attr) {
-		oc.May = append(oc.May, attr)
-	}
-}
-
-// AddName adds an alias name to this object class.
-func (oc *ObjectClass) AddName(name string) {
-	if slices.Contains(oc.Names, name) {
-		return
-	}
-	oc.Names = append(oc.Names, name)
 }

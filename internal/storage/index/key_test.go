@@ -71,6 +71,6 @@ func TestCandidatesFollowTheMatchingRules(t *testing.T) {
 }
 
 func TestKeysAreNotLongerThanAPageAllows(t *testing.T) {
-	im := &IndexManager{schema: schema.Default()}
+	im := &IndexManager{schema: schema.Default}
 	testutil.Equal(t, "length of the key", len(im.key("cn", []byte(strings.Repeat("a", 2*MaxIndexedSize)))), MaxIndexedSize)
 }

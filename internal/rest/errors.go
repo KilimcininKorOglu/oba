@@ -8,6 +8,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -34,6 +35,10 @@ var backendErrors = []struct {
 	{backend.ErrNoEqualityRule, http.StatusBadRequest, "inappropriate_matching", ""},
 	{backend.ErrInvalidValue, http.StatusBadRequest, "invalid_attribute_syntax", ""},
 	{backend.ErrReadOnlyAttribute, http.StatusBadRequest, "read_only_attribute", ""},
+	{backend.ErrStructuralClass, http.StatusBadRequest, "object_class_mods_prohibited", ""},
+	{schema.ErrObjectClass, http.StatusBadRequest, "object_class_violation", ""},
+	{schema.ErrSyntax, http.StatusBadRequest, "invalid_attribute_syntax", ""},
+	{schema.ErrSingleValue, http.StatusBadRequest, "single_value", ""},
 	{backend.ErrNotAllowedOnRDN, http.StatusBadRequest, "not_allowed_on_rdn", ""},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},
 	{engine.ErrEntryTooLarge, http.StatusRequestEntityTooLarge, "entry_too_large", ""},

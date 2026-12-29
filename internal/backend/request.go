@@ -9,6 +9,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 // entryChanges is the kind of the requests of this package.
@@ -25,6 +26,7 @@ const (
 	moveAction   action = "move"
 	unlockAction action = "unlock"
 	loginAction  action = "login"
+	schemaAction action = "schema"
 )
 
 // request is a change as the client asked for it. The leader checks the rights
@@ -39,6 +41,7 @@ type request struct {
 	Changes []Modification
 	Move    *ModifyDNRequest
 	Login   recentLogin
+	Schema  []byte // Own definitions, see AddDefinitions
 }
 
 // submit has the leader make the change and waits until this server shows it.
@@ -53,7 +56,7 @@ func (b *ObaBackend) submit(ctx context.Context, r request) error {
 // service makes the changes on the leader.
 func (b *ObaBackend) service() replica.Service {
 	// The callers of submit look for the errors with a result code and for these.
-	known := []error{ErrAccountDisabled, ErrStorageError}
+	known := []error{ErrAccountDisabled, ErrStorageError, schema.ErrDefinition}
 	for _, result := range ldapResults {
 		known = append(known, result.err)
 	}
@@ -74,13 +77,9 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 	if err != nil {
 		return err
 	}
-	allowed := func(string, string) error { return nil }
-	if !r.Own {
-		session := b.As(r.User)
-		if err := session.permit(&r); err != nil {
-			return err
-		}
-		allowed = session.permitMove
+	allowed, err := b.authorize(&r)
+	if err != nil {
+		return err
 	}
 
 	switch r.Action {
@@ -96,8 +95,20 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 		return b.unlock(ctx, w, r.DN, r.User)
 	case loginAction:
 		return b.addLogins(ctx, w, r.DN, r.Login)
+	case schemaAction:
+		return b.addDefinitions(ctx, w, r.Schema)
 	}
 	return fmt.Errorf("backend: unknown change %q", r.Action)
+}
+
+// authorize checks the rights of the user. A move needs the returned check for
+// each entry of the tree.
+func (b *ObaBackend) authorize(r *request) (func(oldDN, newDN string) error, error) {
+	if r.Own {
+		return func(string, string) error { return nil }, nil
+	}
+	session := b.As(r.User)
+	return session.permitMove, session.permit(r)
 }
 
 // permit checks a request against the rights of its user.

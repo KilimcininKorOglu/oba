@@ -182,6 +182,10 @@ func (db *ObaDB) Replace(image *Image) error {
 	if err != nil {
 		return err
 	}
+	own, _ := image.Value(SchemaValue)
+	if _, err := buildSchema(own); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
 	old := db.versionStore.CommittedEntries()
 	if err := db.wal.Rewrite(imageRecords(changes)); err != nil {
 		return fmt.Errorf("write WAL image: %w", err)
@@ -238,6 +242,14 @@ func (db *ObaDB) loadChanges(changes []walChange) error {
 	for _, change := range changes {
 		if change.op == changeSetValue {
 			db.values.load(change)
+		}
+	}
+	// The keys of the indexes depend on the schema.
+	if err := db.loadSchema(); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if change.op == changeSetValue {
 			continue
 		}
 		db.versionStore.LoadCommittedVersion(change.state.DN, change.state.Data, 0, 0)

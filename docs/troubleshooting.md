@@ -275,23 +275,27 @@ oba restore --input /backup/latest.bak --verify
 
 ### LDAP Result Codes
 
-| Code | Name                      | Description                       |
-|------|---------------------------|-----------------------------------|
-| 0    | SUCCESS                   | Operation completed successfully  |
-| 1    | OPERATIONS_ERROR          | Internal server error             |
-| 2    | PROTOCOL_ERROR            | Protocol violation                |
-| 3    | TIME_LIMIT_EXCEEDED       | Search time limit exceeded        |
-| 4    | SIZE_LIMIT_EXCEEDED       | Search size limit exceeded        |
-| 7    | AUTH_METHOD_NOT_SUPPORTED | Unsupported authentication method |
-| 8    | STRONGER_AUTH_REQUIRED    | The login is not valid any more   |
-| 13   | CONFIDENTIALITY_REQUIRED  | A password needs a TLS connection |
-| 32   | NO_SUCH_OBJECT            | Entry does not exist              |
-| 34   | INVALID_DN_SYNTAX         | Malformed DN                      |
-| 49   | INVALID_CREDENTIALS       | Wrong password or DN              |
-| 50   | INSUFFICIENT_ACCESS       | ACL denied access                 |
-| 53   | UNWILLING_TO_PERFORM      | Server refuses operation          |
-| 65   | OBJECT_CLASS_VIOLATION    | Schema violation                  |
-| 68   | ENTRY_ALREADY_EXISTS      | DN already exists                 |
+| Code | Name                         | Description                                                                          |
+|------|------------------------------|--------------------------------------------------------------------------------------|
+| 0    | SUCCESS                      | Operation completed successfully                                                     |
+| 1    | OPERATIONS_ERROR             | Internal server error                                                                |
+| 2    | PROTOCOL_ERROR               | Protocol violation                                                                   |
+| 3    | TIME_LIMIT_EXCEEDED          | Search time limit exceeded                                                           |
+| 4    | SIZE_LIMIT_EXCEEDED          | Search size limit exceeded                                                           |
+| 7    | AUTH_METHOD_NOT_SUPPORTED    | Unsupported authentication method                                                    |
+| 8    | STRONGER_AUTH_REQUIRED       | The login is not valid any more                                                      |
+| 13   | CONFIDENTIALITY_REQUIRED     | A password needs a TLS connection                                                    |
+| 17   | UNDEFINED_ATTRIBUTE_TYPE     | The schema does not know the attribute                                               |
+| 19   | CONSTRAINT_VIOLATION         | Second value of a single-valued attribute, or an attribute that only the server sets |
+| 21   | INVALID_ATTRIBUTE_SYNTAX     | The value has a wrong form                                                           |
+| 32   | NO_SUCH_OBJECT               | Entry does not exist                                                                 |
+| 34   | INVALID_DN_SYNTAX            | Malformed DN                                                                         |
+| 49   | INVALID_CREDENTIALS          | Wrong password or DN                                                                 |
+| 50   | INSUFFICIENT_ACCESS          | ACL denied access                                                                    |
+| 53   | UNWILLING_TO_PERFORM         | Server refuses operation                                                             |
+| 65   | OBJECT_CLASS_VIOLATION       | The object classes do not allow an attribute or require another one                  |
+| 68   | ENTRY_ALREADY_EXISTS         | DN already exists                                                                    |
+| 69   | OBJECT_CLASS_MODS_PROHIBITED | The structural object class of an entry cannot change                                |
 
 ### Common Error Messages
 

@@ -17,6 +17,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
+	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 const (
@@ -279,8 +280,10 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 		},
 	}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		entry := backend.NewEntry(dn)
-		entry.SetAttribute(objectClassAttr, "top", "person", "inetOrgPerson")
+		entry, err := newPerson(dn)
+		if err != nil {
+			return "", err
+		}
 		if askPassword {
 			password, err := u.promptNewPassword("Enter password: ", "Confirm password: ")
 			if err != nil {
@@ -292,6 +295,24 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 		}
 		return "User added: " + dn, u.addUser(dataDir, entry)
 	})
+}
+
+// newPerson returns the entry of a person. The class needs a name and a surname,
+// so both get the value that names the entry until someone sets the real ones.
+func newPerson(dn string) (*backend.Entry, error) {
+	rdn, err := radix.GetRDN(dn)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DN %q: %w", dn, err)
+	}
+	names, err := radix.ParseRDN(rdn)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DN %q: %w", dn, err)
+	}
+	entry := backend.NewEntry(dn)
+	entry.SetAttribute(objectClassAttr, "inetOrgPerson")
+	entry.SetAttribute("cn", names[0].Value)
+	entry.SetAttribute("sn", names[0].Value)
+	return entry, nil
 }
 
 // addUser stores the entry of a new user.

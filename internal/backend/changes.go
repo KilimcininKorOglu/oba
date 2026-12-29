@@ -71,15 +71,6 @@ func (b *ObaBackend) modifyEntry(ctx context.Context, w replica.Writer, name str
 	})
 }
 
-// checkEntry enforces the OU placement rules and, when a schema is set, the
-// schema.
-func (b *ObaBackend) checkEntry(entry *Entry) error {
-	if err := validateEntryPlacement(entry); err != nil {
-		return err
-	}
-	return b.validateEntry(entry)
-}
-
 // applyChanges applies the changes in their order. RFC 4511, 4.6: only the entry
 // after all of them must keep its naming values.
 func (b *ObaBackend) applyChanges(entry *Entry, changes []Modification) error {

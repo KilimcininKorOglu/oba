@@ -125,6 +125,7 @@ func applyDirectoryConfig(node *yamlNode, config *DirectoryConfig) error {
 		"baseDN":       setString(&config.BaseDN),
 		"rootDN":       setString(&config.RootDN),
 		"rootPassword": setString(&config.RootPassword),
+		"schemaFile":   setString(&config.SchemaFile),
 	})
 }
 

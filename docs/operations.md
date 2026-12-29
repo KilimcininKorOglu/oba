@@ -73,6 +73,8 @@ EOF
 
 The server stores only a hash of the password.
 
+A person needs a name (`cn`) and a surname (`sn`). `oba user add` sets both to the value that names the entry, here `alice`. Change them later over LDAP, the REST API or the web panel.
+
 ### Listing Users
 
 ```bash

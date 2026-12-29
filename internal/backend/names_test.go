@@ -135,7 +135,7 @@ func TestSelectReturnsStandardNames(t *testing.T) {
 	}))
 	entry := testutil.Must(b.As(testRootDN).Get(testAliceDN))(t)
 	user := []string{"cn", "cn;lang-tr", "givenName", "objectClass", "sn", "sn;lang-en-us", "uid", "userCertificate;binary"}
-	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "obaDisabled"}
+	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "obaDisabled", "structuralObjectClass"}
 	all := slices.Sorted(slices.Values(append(slices.Clone(user), operational...)))
 	for name, tt := range map[string]struct{ requested, want []string }{
 		"no list":            {nil, user},
@@ -214,6 +214,8 @@ func TestSearchesFollowTheMatchingRules(t *testing.T) {
 	}
 	user.Attributes["objectclass"] = append(user.Attributes["objectclass"], "posixAccount")
 	user.SetAttribute("uidNumber", "1000")
+	user.SetAttribute("gidNumber", "1000")
+	user.SetAttribute("homeDirectory", "/home/carol")
 	testutil.NoError(t, b.Add(user))
 	created := testutil.Must(b.getEntry(testCarolDN))(t).GetAttribute("createtimestamp")
 	testutil.Equal(t, "times", len(created), 1)

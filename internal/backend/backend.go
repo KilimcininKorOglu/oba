@@ -14,7 +14,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/password"
-	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
@@ -86,7 +85,6 @@ type Backend interface {
 type ObaBackend struct {
 	store        Store
 	data         storage.Reader
-	schema       *schema.Schema
 	rootDN       string
 	rootPW       string
 	changeStream *ChangeFeed
@@ -146,32 +144,31 @@ func organizationalUnit(name, base string) *Entry {
 	return entry
 }
 
-func baseEntry(base string) *Entry {
+// baseEntry returns the first entry of the directory. Its class depends on the
+// attribute that names it, which the entry gets later from its name.
+func (b *ObaBackend) baseEntry(base string) (*Entry, error) {
+	names, err := b.namingValues(base)
+	if err != nil {
+		return nil, err
+	}
 	entry := NewEntry(base)
-	entry.SetAttribute("objectClass", "organization", "dcObject", "top")
-	if dc := extractDCFromDN(base); dc != "" {
-		entry.SetAttribute("dc", dc)
-		entry.SetAttribute("o", dc)
+	switch names[0].Type {
+	case "ou":
+		entry.SetAttribute(attrObjectClass, "organizationalUnit")
+	case "c":
+		entry.SetAttribute(attrObjectClass, "country")
+	case "l", "st", "street":
+		entry.SetAttribute(attrObjectClass, "locality")
+	case "o":
+		entry.SetAttribute(attrObjectClass, "organization")
+	case "dc":
+		entry.SetAttribute(attrObjectClass, "organization", "dcObject")
+		entry.SetAttribute("o", names[0].Value)
+	default:
+		entry.SetAttribute(attrObjectClass, "organization", "extensibleObject")
+		entry.SetAttribute("o", names[0].Value)
 	}
-	return entry
-}
-
-// extractDCFromDN extracts the first dc component from a DN.
-// e.g., "dc=example,dc=com" -> "example"
-func extractDCFromDN(dn string) string {
-	parts := strings.SplitSeq(strings.ToLower(dn), ",")
-	for part := range parts {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "dc=") {
-			return part[3:]
-		}
-	}
-	return ""
-}
-
-// SetSchema sets the schema for entry validation.
-func (b *ObaBackend) SetSchema(s *schema.Schema) {
-	b.schema = s
+	return entry, nil
 }
 
 // Bind authenticates a user with the given DN and password.
@@ -347,30 +344,6 @@ func (b *ObaBackend) getStored(dn string) (*storage.Entry, error) {
 		return nil, err
 	}
 	return entry, nil
-}
-
-// validateEntry validates an entry against the schema.
-func (b *ObaBackend) validateEntry(entry *Entry) error {
-	if b.schema == nil {
-		return nil
-	}
-
-	// Convert to schema entry for validation
-	schemaEntry := &schema.Entry{
-		DN:         entry.DN,
-		Attributes: make(map[string][][]byte),
-	}
-
-	for name, values := range entry.Attributes {
-		byteValues := make([][]byte, len(values))
-		for i, v := range values {
-			byteValues[i] = []byte(v)
-		}
-		schemaEntry.Attributes[name] = byteValues
-	}
-
-	validator := schema.NewValidator(b.schema)
-	return validator.ValidateEntry(schemaEntry)
 }
 
 // convertToStorageEntry converts a backend Entry to a storage Entry.

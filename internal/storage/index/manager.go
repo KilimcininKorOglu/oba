@@ -58,8 +58,8 @@ type IndexManager struct {
 	// metadataPageID is the page ID where index metadata is stored.
 	metadataPageID storage.PageID
 
-	// schema gives the matching rules that make the keys.
-	schema *schema.Schema
+	// schema gives the matching rules that make the keys, see UseSchema.
+	schema func() *schema.Schema
 
 	// mu protects concurrent access to the index manager.
 	mu sync.RWMutex
@@ -74,12 +74,17 @@ func OpenIndexManager(pm *storage.PageManager) (*IndexManager, error) {
 	if pm == nil {
 		return nil, ErrInvalidPageManager
 	}
-	im := &IndexManager{indexes: make(map[string]*Index), pageManager: pm, schema: schema.Default()}
+	im := &IndexManager{indexes: make(map[string]*Index), pageManager: pm, schema: schema.Default}
 	if err := im.loadMetadata(); err != nil {
 		return nil, err
 	}
 	return im, nil
 }
+
+// UseSchema makes the manager ask source for the schema at each operation. Call
+// it before the first entry goes into an index. Without it the manager uses the
+// standard schema.
+func (im *IndexManager) UseSchema(source func() *schema.Schema) { im.schema = source }
 
 // NewIndexManager creates a new IndexManager with the given PageManager.
 // It initializes default indexes for commonly searched attributes.
@@ -91,7 +96,7 @@ func NewIndexManager(pm *storage.PageManager) (*IndexManager, error) {
 	im := &IndexManager{
 		indexes:     make(map[string]*Index),
 		pageManager: pm,
-		schema:      schema.Default(),
+		schema:      schema.Default,
 	}
 
 	// Try to load existing metadata

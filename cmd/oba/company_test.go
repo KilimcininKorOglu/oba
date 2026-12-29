@@ -194,7 +194,7 @@ func TestCompanyWriteRights(t *testing.T) {
 	for i, tt := range tests {
 		t.Run(fmt.Sprintf("%s writes %s of %s", tt.who, tt.attribute, tt.dn), func(t *testing.T) {
 			before := storedAttribute(t, srv, tt.dn, strings.ToLower(tt.attribute))
-			value := fmt.Sprintf("New-Value-%d!", i)
+			value := fmt.Sprintf("+90 555 100 00 %02d", i) // valid also as a title
 			testutil.Equal(t, "result", tt.client.replace(tt.dn, tt.attribute, value), tt.want)
 			if tt.want == ldap.ResultSuccess {
 				checkStored(t, srv, tt.dn, strings.ToLower(tt.attribute), value)

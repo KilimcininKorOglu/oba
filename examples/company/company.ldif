@@ -25,10 +25,10 @@ ou: locations
 description: Offices
 
 # Head office: İstanbul
-dn: l=istanbul,ou=locations,dc=example,dc=com
+dn: ou=istanbul,ou=locations,dc=example,dc=com
 objectClass: top
-objectClass: locality
-l: istanbul
+objectClass: organizationalUnit
+ou: istanbul
 l:: xLBzdGFuYnVs
 description: Head office
 street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIENhZGRlc2kgTm86IDE=
@@ -36,9 +36,10 @@ postalCode: 34000
 telephoneNumber: +90 212 555 01 00
 
 # Engineering office: Ankara
-dn: l=ankara,ou=locations,dc=example,dc=com
+dn: ou=ankara,ou=locations,dc=example,dc=com
 objectClass: top
-objectClass: locality
+objectClass: organizationalUnit
+ou: ankara
 l: Ankara
 description: Engineering office
 street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIFNva2FrIE5vOiAy
@@ -46,10 +47,10 @@ postalCode: 06000
 telephoneNumber: +90 312 555 01 00
 
 # Support office: İzmir
-dn: l=izmir,ou=locations,dc=example,dc=com
+dn: ou=izmir,ou=locations,dc=example,dc=com
 objectClass: top
-objectClass: locality
-l: izmir
+objectClass: organizationalUnit
+ou: izmir
 l:: xLB6bWly
 description: Support office
 street:: w5ZybmVrIE1haGFsbGVzaSwgRGVuZW1lIEJ1bHZhcsSxIE5vOiAz
@@ -1210,10 +1211,8 @@ owner: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
 dn: cn=management,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: management
 description:: WcO2bmV0aW0=
-gidNumber: 2001
 member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
 member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
 member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
@@ -1222,10 +1221,8 @@ member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
 dn: cn=engineering,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: engineering
 description:: WWF6xLFsxLFtIEdlbGnFn3Rpcm1l
-gidNumber: 2002
 member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
 member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
 member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
@@ -1239,10 +1236,8 @@ member: uid=ece.polat,ou=engineering,ou=users,dc=example,dc=com
 dn: cn=information-technology,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: information-technology
 description: Bilgi Teknolojileri
-gidNumber: 2003
 member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
 member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
 member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
@@ -1251,10 +1246,8 @@ member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
 dn: cn=human-resources,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: human-resources
 description:: xLBuc2FuIEtheW5ha2xhcsSx
-gidNumber: 2004
 member: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
 member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
 
@@ -1262,10 +1255,8 @@ member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
 dn: cn=finance,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: finance
 description: Finans ve Muhasebe
-gidNumber: 2005
 member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
 member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
 
@@ -1273,10 +1264,8 @@ member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
 dn: cn=sales,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: sales
 description:: U2F0xLHFnw==
-gidNumber: 2006
 member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
 member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
 member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
@@ -1286,10 +1275,8 @@ member: uid=irem.dogan,ou=sales,ou=users,dc=example,dc=com
 dn: cn=marketing,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: marketing
 description: Pazarlama
-gidNumber: 2007
 member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
 member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
 
@@ -1297,10 +1284,8 @@ member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
 dn: cn=support,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: support
 description:: TcO8xZ90ZXJpIERlc3Rlaw==
-gidNumber: 2008
 member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
 member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
 member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
@@ -1309,12 +1294,101 @@ member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
 dn: cn=operations,ou=groups,dc=example,dc=com
 objectClass: top
 objectClass: groupOfNames
-objectClass: posixGroup
 cn: operations
 description: Operasyon ve Lojistik
-gidNumber: 2009
 member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
 member: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
+
+# File permissions on the Linux servers. RFC 2307: a group of this kind has a
+# number and login names, so it is another entry than the group of the department.
+dn: ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: unix
+description: Groups of the Linux servers
+
+dn: cn=management,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: management
+gidNumber: 2001
+memberUid: elif.aydin
+memberUid: murat.kaya
+memberUid: zeynep.demir
+
+dn: cn=engineering,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: engineering
+gidNumber: 2002
+memberUid: can.yildiz
+memberUid: ayse.celik
+memberUid: emre.sahin
+memberUid: deniz.arslan
+memberUid: burak.koc
+memberUid: selin.ozturk
+memberUid: kaan.aksoy
+memberUid: ece.polat
+
+dn: cn=information-technology,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: information-technology
+gidNumber: 2003
+memberUid: onur.tekin
+memberUid: gizem.kurt
+memberUid: tolga.acar
+
+dn: cn=human-resources,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: human-resources
+gidNumber: 2004
+memberUid: pinar.erdem
+memberUid: berk.gunes
+
+dn: cn=finance,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: finance
+gidNumber: 2005
+memberUid: hakan.bulut
+memberUid: nazli.ucar
+
+dn: cn=sales,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: sales
+gidNumber: 2006
+memberUid: serkan.toprak
+memberUid: derya.ates
+memberUid: umut.cetin
+memberUid: irem.dogan
+
+dn: cn=marketing,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: marketing
+gidNumber: 2007
+memberUid: melis.kaplan
+memberUid: arda.yalcin
+
+dn: cn=support,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: support
+gidNumber: 2008
+memberUid: cem.ozkan
+memberUid: buse.keskin
+memberUid: okan.sari
+
+dn: cn=operations,ou=unix,ou=groups,dc=example,dc=com
+objectClass: top
+objectClass: posixGroup
+cn: operations
+gidNumber: 2009
+memberUid: levent.duman
+memberUid: sibel.tas
 
 # Every active employee
 dn: cn=all-staff,ou=groups,dc=example,dc=com

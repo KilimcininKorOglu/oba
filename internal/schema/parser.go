@@ -16,7 +16,16 @@ var (
 
 	errInvalidMatchingRule = errors.New("invalid matching rule definition")
 	errInvalidSyntax       = errors.New("invalid syntax definition")
+	errInvalidRule         = errors.New("invalid rule definition")
 )
+
+// checkOID checks the OID of a definition that parseDefinition read.
+func checkOID(err error, invalid error, oid string) error {
+	if err == nil && !isNumericOID(oid) {
+		return fmt.Errorf("%w: %q is no OID", invalid, oid)
+	}
+	return err
+}
 
 // keyword is a word of a definition, such as NAME or OBSOLETE.
 type keyword struct {
@@ -77,12 +86,19 @@ func parseDefinition(s string, invalid error, oid *string, keywords map[string]k
 		return ErrMissingOID
 	}
 	*oid = tokens[0]
+	return applyKeywords(tokens, invalid, keywords)
+}
 
+// applyKeywords applies the words after the OID, each of which comes once.
+func applyKeywords(tokens []string, invalid error, keywords map[string]keyword) error {
+	seen := make(map[string]bool)
 	for i := 1; i < len(tokens); i++ {
 		word, known := keywordFor(tokens[i], keywords)
-		if !known {
-			return fmt.Errorf("%w: %s has the unknown word %q", invalid, *oid, tokens[i])
+		name := strings.ToUpper(tokens[i])
+		if !known || seen[name] {
+			return fmt.Errorf("%w: %s has the unknown or repeated word %q", invalid, tokens[0], tokens[i])
 		}
+		seen[name] = true
 		value := ""
 		if word.takesValue {
 			i++
@@ -112,14 +128,14 @@ func parseObjectClass(s string) (*ObjectClass, error) {
 		"NAME":       nameKeyword(&oc.Name, &oc.Names),
 		"DESC":       textKeyword(&oc.Desc),
 		"OBSOLETE":   flagKeyword(&oc.Obsolete),
-		"SUP":        textKeyword(&oc.Superior),
+		"SUP":        attributesKeyword(&oc.Superiors),
 		"ABSTRACT":   kind(ObjectClassAbstract),
 		"STRUCTURAL": kind(ObjectClassStructural),
 		"AUXILIARY":  kind(ObjectClassAuxiliary),
 		"MUST":       attributesKeyword(&oc.Must),
 		"MAY":        attributesKeyword(&oc.May),
 	})
-	if err != nil {
+	if err := checkOID(err, ErrInvalidObjectClass, oc.OID); err != nil {
 		return nil, err
 	}
 	return oc, nil
@@ -129,6 +145,7 @@ func parseObjectClass(s string) (*ObjectClass, error) {
 // Format: ( OID NAME 'name' SYNTAX syntaxOID SINGLE-VALUE ... )
 func parseAttributeType(s string) (*AttributeType, error) {
 	at := &AttributeType{Usage: UserApplications} // Default usage
+	usageKnown := true
 
 	err := parseDefinition(s, ErrInvalidAttributeType, &at.OID, map[string]keyword{
 		"NAME":                 nameKeyword(&at.Name, &at.Names),
@@ -143,11 +160,14 @@ func parseAttributeType(s string) (*AttributeType, error) {
 		"COLLECTIVE":           flagKeyword(&at.Collective),
 		"NO-USER-MODIFICATION": flagKeyword(&at.NoUserMod),
 		"USAGE": {takesValue: true, apply: func(value string) {
-			at.Usage = parseUsage(value)
+			at.Usage, usageKnown = parseUsage(value)
 		}},
 	})
-	if err != nil {
+	if err := checkOID(err, ErrInvalidAttributeType, at.OID); err != nil {
 		return nil, err
+	}
+	if !usageKnown {
+		return nil, fmt.Errorf("%w: %s has an unknown usage", ErrInvalidAttributeType, at.OID)
 	}
 	return at, nil
 }
@@ -165,6 +185,9 @@ func tokenize(s string) ([]string, error) {
 	var t tokenizer
 	for i := range len(s) {
 		t.read(s[i])
+		if t.depth < 0 {
+			return nil, ErrUnterminatedParens
+		}
 	}
 	if t.inQuote {
 		return nil, ErrUnterminatedString
@@ -282,19 +305,19 @@ func parseSyntaxOID(s string) string {
 	return oid
 }
 
-// parseUsage parses an attribute usage value.
-func parseUsage(s string) AttributeUsage {
-	switch strings.ToLower(unquote(s)) {
+// parseUsage parses an attribute usage value and tells if it is a known one.
+func parseUsage(s string) (AttributeUsage, bool) {
+	switch strings.ToLower(s) {
 	case "userapplications":
-		return UserApplications
+		return UserApplications, true
 	case "directoryoperation":
-		return DirectoryOperation
+		return DirectoryOperation, true
 	case "distributedoperation":
-		return DistributedOperation
+		return DistributedOperation, true
 	case "dsaoperation":
-		return DSAOperation
+		return DSAOperation, true
 	default:
-		return UserApplications
+		return UserApplications, false
 	}
 }
 

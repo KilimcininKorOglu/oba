@@ -22,6 +22,10 @@ const (
 	requestPrefix = "request/"
 )
 
+// SchemaName is the name of the value from which the database builds its schema.
+// It takes effect with the command that sets it.
+var SchemaName = strings.TrimPrefix(engine.SchemaValue, setPrefix)
+
 // Changes are what one command changed.
 type Changes struct {
 	Entries []stream.ChangeEvent

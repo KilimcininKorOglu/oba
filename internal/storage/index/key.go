@@ -16,7 +16,8 @@ import (
 // cannot compare: no equality filter finds it. The values of an attribute without
 // a rule are compared by their bytes.
 func (im *IndexManager) key(attr string, value []byte) []byte {
-	comparison, found := im.schema.Equality(im.schema.GetAttributeType(attr))
+	s := im.schema()
+	comparison, found := s.Equality(s.GetAttributeType(attr))
 	if !found {
 		return cut(value)
 	}
@@ -31,13 +32,14 @@ func (im *IndexManager) key(attr string, value []byte) []byte {
 // with prefix the start of the keys of all values that start with it. Known is
 // false when the index cannot tell. A known key that is empty matches nothing.
 func (im *IndexManager) wantedKey(attr string, value []byte, prefix bool) (key []byte, known bool) {
-	at := im.schema.GetAttributeType(attr)
-	comparison, found := im.schema.Equality(at)
+	s := im.schema()
+	at := s.GetAttributeType(attr)
+	comparison, found := s.Equality(at)
 	if !found {
 		return cut(value), len(value) > 0
 	}
 	if prefix {
-		return im.wantedPrefix(at, value)
+		return wantedPrefix(s, at, value)
 	}
 	prepared, valid := comparison.Assertion(value)
 	if !valid {
@@ -47,8 +49,8 @@ func (im *IndexManager) wantedKey(attr string, value []byte, prefix bool) (key [
 	return cut([]byte(prepared)), prepared != ""
 }
 
-func (im *IndexManager) wantedPrefix(at *schema.AttributeType, value []byte) (key []byte, known bool) {
-	substrings, found := im.schema.Substrings(at)
+func wantedPrefix(s *schema.Schema, at *schema.AttributeType, value []byte) (key []byte, known bool) {
+	substrings, found := s.Substrings(at)
 	if !found {
 		return nil, false
 	}

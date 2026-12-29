@@ -10,6 +10,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -29,6 +30,7 @@ type looseStore struct {
 }
 
 func (s *looseStore) Data() storage.Reader                     { return s }
+func (s *looseStore) Schema() *schema.Schema                   { return schema.Default() }
 func (s *looseStore) Handle(_ string, service replica.Service) { s.service = service }
 
 func (s *looseStore) Submit(ctx context.Context, _ string, change []byte) error {
@@ -101,21 +103,27 @@ func newRepairBackend(t *testing.T) *ObaBackend {
 		// A uid is only valid below ou=users.
 		{"cn=staff" + repairGroups, "staff", "groupofnames"},
 		// The uid does not match the RDN.
-		{"uid=bob" + repairUsers, "robert", "person"},
+		{"uid=bob" + repairUsers, "robert", "inetorgperson"},
 		// Two entries have the uid alice, and one has it in its RDN.
-		{"uid=alice" + repairUsers, "alice", "person"},
-		{"cn=alice" + repairUsers, "alice", "person"},
+		{"uid=alice" + repairUsers, "alice", "inetorgperson"},
+		{"cn=alice" + repairUsers, "alice", "inetorgperson"},
 		// The uid of the first entry must become carol, but the second entry has
 		// that uid, so the repair deletes the first. The third entry then is the
 		// only one with the uid dave.
-		{"uid=carol" + repairUsers, "dave", "person"},
-		{"cn=carol" + repairUsers, "carol", "person"},
-		{"cn=dave" + repairUsers, "dave", "account"},
+		{"uid=carol" + repairUsers, "dave", "inetorgperson"},
+		{"cn=carol" + repairUsers, "carol", "inetorgperson"},
+		{"cn=dave" + repairUsers, "dave", "inetorgperson"},
 	}
 	for _, e := range entries {
 		entry := storage.NewEntry(e.dn)
 		entry.SetStringAttribute("uid", e.uid)
 		entry.SetStringAttribute("objectclass", e.class)
+		entry.SetStringAttribute("cn", e.uid)
+		if e.class == "groupofnames" {
+			entry.SetStringAttribute("member", "uid=alice"+repairUsers)
+		} else {
+			entry.SetStringAttribute("sn", e.uid)
+		}
 		db.entries[e.dn] = entry
 	}
 	return NewBackend(db, NewChangeFeed(), nil)

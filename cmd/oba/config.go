@@ -189,6 +189,7 @@ func applyEnvOverrides(cfg *config.Config) error {
 		"OBA_DIRECTORY_BASE_DN":       &cfg.Directory.BaseDN,
 		"OBA_DIRECTORY_ROOT_DN":       &cfg.Directory.RootDN,
 		"OBA_DIRECTORY_ROOT_PASSWORD": &cfg.Directory.RootPassword,
+		"OBA_DIRECTORY_SCHEMA_FILE":   &cfg.Directory.SchemaFile,
 		"OBA_STORAGE_DATA_DIR":        &cfg.Storage.DataDir,
 		"OBA_STORAGE_WAL_DIR":         &cfg.Storage.WALDir,
 		"OBA_LOGGING_LEVEL":           &cfg.Logging.Level,

@@ -215,7 +215,7 @@ func textPiece(foldCase bool) func([]byte, textprep.Position) (string, bool) {
 func asciiPiece(foldCase bool) func([]byte, textprep.Position) (string, bool) {
 	return func(text []byte, position textprep.Position) (string, bool) {
 		piece, ok := textprep.Piece(string(text), foldCase, position)
-		return piece, ok && ValidateIA5String(text)
+		return piece, ok && isIA5(string(text))
 	}
 }
 

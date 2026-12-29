@@ -17,7 +17,7 @@ func textForm(foldCase bool) form {
 func asciiForm(foldCase bool) form {
 	return func(_ *Schema, value []byte) (string, bool) {
 		prepared, ok := textprep.Value(string(value), foldCase)
-		return prepared, ok && ValidateIA5String(value)
+		return prepared, ok && isIA5(string(value))
 	}
 }
 
@@ -46,18 +46,19 @@ func unescapeLine(line string) (string, bool) {
 
 func numericForm(_ *Schema, value []byte) (string, bool) {
 	prepared, ok := textprep.Numeric(string(value))
-	return prepared, ok && len(value) > 0 && ValidateNumericString(value)
+	return prepared, ok && isNumeric(string(value))
 }
 
 func telephoneForm(_ *Schema, value []byte) (string, bool) {
 	prepared, ok := textprep.Telephone(string(value))
-	return prepared, ok && len(value) > 0 && ValidatePrintableString(value)
+	return prepared, ok && isPrintable(string(value))
 }
 
 func octetForm(_ *Schema, value []byte) (string, bool) { return string(value), true }
 
 func booleanForm(_ *Schema, value []byte) (string, bool) {
-	return string(value), ValidateBoolean(value)
+	text := string(value)
+	return text, text == "TRUE" || text == "FALSE"
 }
 
 // bitStringForm reads a value such as '0101'B (RFC 4517, 3.3.2).

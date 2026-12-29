@@ -69,7 +69,7 @@ func TestLoginSpellingsNameOneAccount(t *testing.T) {
 
 	// A stored entry with the DN of the root account must not log in as root.
 	fake := NewEntry(testRootDN)
-	fake.SetAttribute("objectClass", "device")
+	fake.SetAttribute("objectClass", "device", "simpleSecurityObject")
 	fake.SetAttribute("userPassword", "fake-secret")
 	testutil.NoError(t, b.Add(fake))
 	for _, dn := range []string{testRootDN, spacedRootDN} {

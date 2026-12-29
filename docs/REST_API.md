@@ -2315,44 +2315,47 @@ All errors are returned as JSON with consistent structure.
 
 ### Error Codes
 
-| Error Code                 | HTTP Status | Description                              |
-|----------------------------|-------------|------------------------------------------|
-| `invalid_request`          | 400         | Malformed JSON or missing required field |
-| `missing_dn`               | 400         | DN parameter is required                 |
-| `missing_base_dn`          | 400         | baseDN query parameter is required       |
-| `invalid_dn`               | 400         | Invalid DN syntax or encoding            |
-| `invalid_scope`            | 400         | Invalid search scope                     |
-| `invalid_filter`           | 400         | Invalid search filter syntax             |
-| `invalid_parameter`        | 400         | Query parameter has a wrong format       |
-| `invalid_operation`        | 400         | Invalid modify operation                 |
-| `missing_new_rdn`          | 400         | newRDN is required for modifyDN          |
-| `empty_operations`         | 400         | Bulk request has no operations           |
-| `unauthorized`             | 401         | Missing or invalid authentication        |
-| `invalid_credentials`      | 401         | Invalid DN or password                   |
-| `account_disabled`         | 401         | Account has been disabled                |
-| `account_locked`           | 401         | Account is locked                        |
-| `password_refused`         | 400         | New password breaks the password policy  |
-| `insufficient_access`      | 403         | No ACL rule allows the operation         |
-| `forbidden`                | 403         | Endpoint is only for the administrator   |
-| `below_itself`             | 400         | An entry cannot move below itself        |
-| `undefined_attribute_type` | 400         | The schema does not know the attribute   |
-| `no_such_attribute`        | 400         | The entry lacks the attribute or value   |
-| `inappropriate_matching`   | 400         | The attribute has no equality rule       |
-| `invalid_attribute_syntax` | 400         | The value has a wrong syntax             |
-| `read_only_attribute`      | 400         | Only the server sets this attribute      |
-| `not_allowed_on_rdn`       | 400         | Only a rename can remove an RDN value    |
-| `value_exists`             | 409         | The attribute already has the value      |
-| `not_found`                | 404         | Entry not found                          |
-| `parent_not_found`         | 404         | Parent of the new entry does not exist   |
-| `new_superior_not_found`   | 404         | New parent of the move does not exist    |
-| `entry_exists`             | 409         | Entry already exists                     |
-| `not_allowed_on_non_leaf`  | 409         | Cannot delete entry with children        |
-| `entry_too_large`          | 413         | DN over 1024 bytes or entry over 64 MB   |
-| `time_limit_exceeded`      | 408         | Search time limit exceeded               |
-| `rate_limited`             | 429         | Too many requests                        |
-| `internal_error`           | 500         | Internal server error                    |
-| `unavailable`              | 503         | No majority, nothing was changed         |
-| `result_unknown`           | 503         | The change can still take effect         |
+| Error Code                     | HTTP Status | Description                                                          |
+|--------------------------------|-------------|----------------------------------------------------------------------|
+| `invalid_request`              | 400         | Malformed JSON or missing required field                             |
+| `missing_dn`                   | 400         | DN parameter is required                                             |
+| `missing_base_dn`              | 400         | baseDN query parameter is required                                   |
+| `invalid_dn`                   | 400         | Invalid DN syntax or encoding                                        |
+| `invalid_scope`                | 400         | Invalid search scope                                                 |
+| `invalid_filter`               | 400         | Invalid search filter syntax                                         |
+| `invalid_parameter`            | 400         | Query parameter has a wrong format                                   |
+| `invalid_operation`            | 400         | Invalid modify operation                                             |
+| `missing_new_rdn`              | 400         | newRDN is required for modifyDN                                      |
+| `empty_operations`             | 400         | Bulk request has no operations                                       |
+| `unauthorized`                 | 401         | Missing or invalid authentication                                    |
+| `invalid_credentials`          | 401         | Invalid DN or password                                               |
+| `account_disabled`             | 401         | Account has been disabled                                            |
+| `account_locked`               | 401         | Account is locked                                                    |
+| `password_refused`             | 400         | New password breaks the password policy                              |
+| `insufficient_access`          | 403         | No ACL rule allows the operation                                     |
+| `forbidden`                    | 403         | Endpoint is only for the administrator                               |
+| `below_itself`                 | 400         | An entry cannot move below itself                                    |
+| `undefined_attribute_type`     | 400         | The schema does not know the attribute                               |
+| `no_such_attribute`            | 400         | The entry lacks the attribute or value                               |
+| `inappropriate_matching`       | 400         | The attribute has no equality rule                                   |
+| `invalid_attribute_syntax`     | 400         | The value has a wrong syntax                                         |
+| `object_class_violation`       | 400         | The object classes do not allow the attribute or require another one |
+| `object_class_mods_prohibited` | 400         | The structural object class of an entry cannot change                |
+| `single_value`                 | 400         | The attribute takes only one value                                   |
+| `read_only_attribute`          | 400         | Only the server sets this attribute                                  |
+| `not_allowed_on_rdn`           | 400         | Only a rename can remove an RDN value                                |
+| `value_exists`                 | 409         | The attribute already has the value                                  |
+| `not_found`                    | 404         | Entry not found                                                      |
+| `parent_not_found`             | 404         | Parent of the new entry does not exist                               |
+| `new_superior_not_found`       | 404         | New parent of the move does not exist                                |
+| `entry_exists`                 | 409         | Entry already exists                                                 |
+| `not_allowed_on_non_leaf`      | 409         | Cannot delete entry with children                                    |
+| `entry_too_large`              | 413         | DN over 1024 bytes or entry over 64 MB                               |
+| `time_limit_exceeded`          | 408         | Search time limit exceeded                                           |
+| `rate_limited`                 | 429         | Too many requests                                                    |
+| `internal_error`               | 500         | Internal server error                                                |
+| `unavailable`                  | 503         | No majority, nothing was changed                                     |
+| `result_unknown`               | 503         | The change can still take effect                                     |
 
 ### LDAP Result Code to HTTP Status Mapping
 

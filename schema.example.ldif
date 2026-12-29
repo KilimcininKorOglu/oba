@@ -1,0 +1,17 @@
+# Own attribute types and object classes. Name this file in directory.schemaFile.
+# The form is the one of RFC 4512, 4.2.
+#
+# Each definition needs an object identifier (OID) that nobody else uses. Your
+# organization gets its own number from IANA for free:
+# https://www.iana.org/assignments/enterprise-numbers/
+# The number 99999 below is only an example.
+dn: cn=schema
+objectClass: subschema
+cn: schema
+attributeTypes: ( 1.3.6.1.4.1.99999.1.1 NAME 'sicilNo'
+  DESC 'Personnel number' EQUALITY caseIgnoreMatch
+  SUBSTR caseIgnoreSubstringsMatch
+  SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+objectClasses: ( 1.3.6.1.4.1.99999.2.1 NAME 'companyEmployee'
+  DESC 'Adds the attributes of the company to a person' SUP top AUXILIARY
+  MAY sicilNo )

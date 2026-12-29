@@ -16,7 +16,4 @@ func TestNamesAreFoundInAnyCase(t *testing.T) {
 	if mr := s.GetMatchingRule("CASEIGNOREMATCH"); mr == nil || mr.Name != "caseIgnoreMatch" {
 		t.Errorf("matching rule = %v, want caseIgnoreMatch", mr)
 	}
-	if rule := s.GetEffectiveEqualityMatch("MEMBER"); rule != "distinguishedNameMatch" {
-		t.Errorf("equality rule of member = %q, want distinguishedNameMatch", rule)
-	}
 }
