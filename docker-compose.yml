@@ -35,7 +35,6 @@ services:
     volumes:
       - ./docker-single:/var/lib/oba
     environment:
-      - OBA_LOG_LEVEL=debug
       - TZ=Europe/Istanbul
     command: ["serve", "--config", "/var/lib/oba/config.yaml"]
     depends_on:
@@ -70,7 +69,7 @@ services:
       - .:/app
       - ./docker-data/dev:/var/lib/oba
     environment:
-      - OBA_LOG_LEVEL=debug
+      - OBA_LOGGING_LEVEL=debug
       - TZ=Europe/Istanbul
     entrypoint: ["/bin/sh", "-ec"]
     command:

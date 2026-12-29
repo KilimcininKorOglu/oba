@@ -42,7 +42,7 @@
 // the pattern OBA_<SECTION>_<KEY>:
 //
 //	OBA_SERVER_ADDRESS=:1389
-//	OBA_DIRECTORY_ROOTPASSWORD=secret
+//	OBA_DIRECTORY_ROOT_PASSWORD=secret
 //	OBA_LOGGING_LEVEL=debug
 //
 // # Example Configuration

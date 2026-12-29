@@ -556,9 +556,9 @@ logging:
   output: "/var/log/oba/oba.log"
   store:
     enabled: true
-    path: "/var/lib/oba/log.oba"
-    maxSize: 100000
-    maxAge: "7d"
+    dbPath: "/var/lib/oba/log"
+    maxEntries: 100000
+    archiveDir: "/var/lib/oba/log/archive"
 ```
 
 #### Logged Operations

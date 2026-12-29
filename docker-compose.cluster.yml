@@ -13,7 +13,6 @@ x-build: &build
 x-node: &node
   build: *build
   environment:
-    - OBA_LOG_LEVEL=info
     - TZ=Europe/Istanbul
   command: ["serve", "--config", "/var/lib/oba/config.yaml"]
   networks:

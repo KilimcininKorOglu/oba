@@ -212,12 +212,15 @@ logging:
 
 Oba supports persistent log storage using ObaDB for querying and exporting logs via REST API.
 
-| Parameter             | Type   | Default | Description                              |
-|-----------------------|--------|---------|------------------------------------------|
-| logging.store.enabled | bool   | false   | Enable persistent log storage            |
-| logging.store.path    | string | ""      | Path to log database file (e.g. log.oba) |
-| logging.store.maxSize | int    | 100000  | Maximum number of log entries to retain  |
-| logging.store.maxAge  | string | "7d"    | Maximum age of log entries               |
+| Parameter                | Type     | Default | Description                                                                       |
+|--------------------------|----------|---------|-----------------------------------------------------------------------------------|
+| logging.store.enabled    | bool     | false   | Enable persistent log storage                                                     |
+| logging.store.dbPath     | string   | ""      | Directory of the log database. Without it the storage stays off                   |
+| logging.store.maxEntries | int      | 100000  | Entries that stay in the database. Older ones move to the archive in groups       |
+| logging.store.maxAge     | duration | 0       | Accepted, but not applied: only `maxEntries` moves entries to the archive         |
+| logging.store.archiveDir | string   | ""      | Directory of the archive files. Without it the older entries are deleted          |
+| logging.store.compress   | bool     | false   | Compress the archive files with gzip                                              |
+| logging.store.retainDays | int      | 0       | `POST /api/v1/logs/archives/cleanup` deletes archives older than this (0 = never) |
 
 Example:
 
@@ -228,9 +231,11 @@ logging:
   output: "stdout"
   store:
     enabled: true
-    path: "/var/lib/oba/log.oba"
-    maxSize: 100000
-    maxAge: "7d"
+    dbPath: "/var/lib/oba/log"
+    maxEntries: 100000
+    archiveDir: "/var/lib/oba/log/archive"
+    compress: true
+    retainDays: 30
 ```
 
 When enabled, logs can be queried and exported via REST API endpoints:
