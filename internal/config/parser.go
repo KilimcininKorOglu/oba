@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/yamltext"
 )
 
 // Parser errors.
@@ -47,7 +49,7 @@ func LoadConfig(path string) (*Config, error) {
 // It substitutes environment variables and applies defaults for missing values.
 func ParseConfig(data []byte) (*Config, error) {
 	config := DefaultConfig()
-	if err := parseYAML(substituteEnvVars(data), config); err != nil {
+	if err := parseYAML(substituteEnvVars(yamltext.StripComments(data)), config); err != nil {
 		return nil, err
 	}
 	return config, nil

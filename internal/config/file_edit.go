@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+	"github.com/KilimcininKorOglu/oba/internal/yamltext"
 )
 
 // ErrNotSaved reports a change that is active and stored, but not in the config
@@ -77,7 +78,8 @@ func setValue(lines, path []string, value string) []string {
 			indent += 2
 		}
 	}
-	return slices.Replace(lines, start, end, newLines(path[len(path)-1:], value, indent)...)
+	_, comment := yamltext.CutComment(lines[start])
+	return slices.Replace(lines, start, end, newLines(path[len(path)-1:], value+comment, indent)...)
 }
 
 // newLines returns one line for each key of path, and the value in the last.
