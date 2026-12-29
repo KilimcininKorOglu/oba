@@ -6,13 +6,14 @@ import Header from '../components/Header';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { useToast } from '../context/ToastContext';
+import { firstValueChanges } from '../utils/changes';
 import { entryName, escapeDNValue, sameDN, splitDN } from '../utils/dn';
 
 export default function Users() {
   const { showToast } = useToast();
   const [users, setUsers] = useState([]);
-  const [allGroups, setAllGroups] = useState([]);
   const [total, setTotal] = useState(0); // Also those that the page does not show
+  const [allGroups, setAllGroups] = useState([]);
   const [allOUs, setAllOUs] = useState([]);
   const [lockedUsers, setLockedUsers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -55,8 +56,8 @@ export default function Users() {
       ]);
 
       setUsers(usersData.entries || []);
-      setAllGroups(groupsData.entries || []);
       setTotal(usersData.totalCount || 0);
+      setAllGroups(groupsData.entries || []);
       setAllOUs(ousData.entries || []);
 
       // Check lock status for each user
@@ -173,22 +174,29 @@ export default function Users() {
   };
 
   const openEditModal = (user) => {
-    const getAttrVal = (name) => {
-      const attrs = user.attributes || {};
-      // Check lowercase first (server normalizes to lowercase)
-      const val = attrs[name.toLowerCase()] || attrs[name];
-      return Array.isArray(val) ? val[0] : val || '';
-    };
+    const firstValue = (name) => getAttr(user, name)[0] || '';
     setEditUser(user);
     setForm({
-      uid: getAttrVal('uid') || entryName(user.dn),
-      givenName: getAttrVal('givenName'),
-      sn: getAttrVal('sn'),
-      mail: getAttrVal('mail'),
+      uid: firstValue('uid') || entryName(user.dn),
+      givenName: firstValue('givenName'),
+      sn: firstValue('sn'),
+      mail: firstValue('mail'),
       password: '',
       groups: getUserGroups(user.dn)
     });
     setShowModal(true);
+  };
+
+  const userChanges = (fullName) => {
+    const change = (name, value) => firstValueChanges(name, getAttr(editUser, name), value);
+    const nameChanges = [...change('givenName', form.givenName), ...change('sn', form.sn)];
+    return [
+      ...nameChanges,
+      // A full name that somebody wrote by hand stays until the name changes.
+      ...(nameChanges.length > 0 ? change('cn', fullName) : []),
+      ...change('mail', form.mail),
+      ...(form.password ? [{ operation: 'replace', attribute: 'userPassword', values: [form.password] }] : [])
+    ];
   };
 
   const handleSubmit = async (e) => {
@@ -198,22 +206,24 @@ export default function Users() {
       return;
     }
 
+    const currentGroups = editUser ? getUserGroups(editUser.dn) : [];
+    const leftGroups = currentGroups.filter(dn => !form.groups.includes(dn));
+    const joinedGroups = form.groups.filter(dn => !currentGroups.includes(dn));
+    const emptied = allGroups.find(g => leftGroups.includes(g.dn) && getAttr(g, 'member').length === 1);
+    if (emptied) {
+      showToast(`The group ${entryName(emptied.dn)} has no other member. Add one to it first.`, 'error');
+      return;
+    }
+
     const fullName = `${form.givenName} ${form.sn}`;
     setFormLoading(true);
     try {
       let userDN;
-      
+
       if (editUser) {
         userDN = editUser.dn;
-        const modifications = [];
-        modifications.push({ operation: 'replace', attribute: 'givenName', values: [form.givenName] });
-        modifications.push({ operation: 'replace', attribute: 'sn', values: [form.sn] });
-        modifications.push({ operation: 'replace', attribute: 'cn', values: [fullName] });
-        // A replace without values removes the attribute and allows that it is missing.
-        modifications.push({ operation: 'replace', attribute: 'mail', values: form.mail ? [form.mail] : [] });
-        if (form.password) modifications.push({ operation: 'replace', attribute: 'userPassword', values: [form.password] });
-
-        await api.modifyEntry(editUser.dn, modifications);
+        const changes = userChanges(fullName);
+        if (changes.length > 0) await api.modifyEntry(userDN, changes);
       } else {
         if (!form.uid) {
           showToast('UID is required', 'error');
@@ -232,29 +242,11 @@ export default function Users() {
         });
       }
 
-      const currentGroups = editUser ? getUserGroups(editUser.dn) : [];
-      const newGroups = form.groups;
-
-      for (const groupDN of currentGroups) {
-        if (!newGroups.includes(groupDN)) {
-          const group = allGroups.find(g => g.dn === groupDN);
-          if (group) {
-            const members = getAttr(group, 'member').filter(m => !sameDN(m, userDN));
-            if (members.length > 0) {
-              await api.modifyEntry(groupDN, [{ operation: 'replace', attribute: 'member', values: members }]);
-            }
-          }
-        }
+      for (const groupDN of leftGroups) {
+        await api.modifyEntry(groupDN, [{ operation: 'delete', attribute: 'member', values: [userDN] }]);
       }
-
-      for (const groupDN of newGroups) {
-        if (!currentGroups.includes(groupDN)) {
-          const group = allGroups.find(g => g.dn === groupDN);
-          if (group) {
-            const members = [...getAttr(group, 'member'), userDN];
-            await api.modifyEntry(groupDN, [{ operation: 'replace', attribute: 'member', values: members }]);
-          }
-        }
+      for (const groupDN of joinedGroups) {
+        await api.modifyEntry(groupDN, [{ operation: 'add', attribute: 'member', values: [userDN] }]);
       }
 
       showToast(editUser ? 'User updated' : 'User created', 'success');
@@ -388,11 +380,6 @@ export default function Users() {
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-      {!loading && total > users.length && (
-        <p className="mt-4 text-sm text-zinc-400">
-          The first {users.length} of {total} users. Find the others with <Link to="/search" className="text-blue-500 hover:text-blue-400">Search</Link>.
-        </p>
-      )}
                     </td>
                   </tr>
                 );
@@ -400,6 +387,11 @@ export default function Users() {
             </tbody>
           </table>
         </div>
+      )}
+      {!loading && total > users.length && (
+        <p className="mt-4 text-sm text-zinc-400">
+          The first {users.length} of {total} users. Find the others with <Link to="/search" className="text-blue-500 hover:text-blue-400">Search</Link>.
+        </p>
       )}
 
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title={editUser ? 'Edit User' : 'Add User'}>

@@ -6,13 +6,14 @@ import Header from '../components/Header';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { useToast } from '../context/ToastContext';
+import { firstValueChanges, valueChanges } from '../utils/changes';
 import { entryName, escapeDNValue, sameDN, splitDN } from '../utils/dn';
 
 export default function Groups() {
   const { showToast } = useToast();
   const [groups, setGroups] = useState([]);
-  const [allUsers, setAllUsers] = useState([]);
   const [total, setTotal] = useState(0); // Also those that the page does not show
+  const [allUsers, setAllUsers] = useState([]);
   const [allOUs, setAllOUs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [baseDN, setBaseDN] = useState('');
@@ -54,8 +55,8 @@ export default function Groups() {
       ]);
 
       setGroups(groupsData.entries || []);
-      setAllUsers(usersData.entries || []);
       setTotal(groupsData.totalCount || 0);
+      setAllUsers(usersData.entries || []);
       setAllOUs(ousData.entries || []);
     } catch (err) {
       showToast(err.message, 'error');
@@ -140,13 +141,11 @@ export default function Groups() {
       const members = form.members.length > 0 ? form.members : [`cn=admin,${baseDN}`];
 
       if (editGroup) {
-        const modifications = [
-          // A replace without values removes the attribute and allows that it is missing.
-          { operation: 'replace', attribute: 'description', values: form.description ? [form.description] : [] },
-          { operation: 'replace', attribute: 'member', values: members },
+        const changes = [
+          ...firstValueChanges('description', getAttr(editGroup, 'description'), form.description),
+          ...valueChanges('member', memberDNs(editGroup), members)
         ];
-
-        await api.modifyEntry(editGroup.dn, modifications);
+        if (changes.length > 0) await api.modifyEntry(editGroup.dn, changes);
         showToast('Group updated', 'success');
       } else {
         const dn = `cn=${escapeDNValue(form.cn)},ou=groups,${baseDN}`;
@@ -250,11 +249,11 @@ export default function Groups() {
             </tbody>
           </table>
         </div>
+      )}
       {!loading && total > groups.length && (
         <p className="mt-4 text-sm text-zinc-400">
           The first {groups.length} of {total} groups. Find the others with <Link to="/search" className="text-blue-500 hover:text-blue-400">Search</Link>.
         </p>
-      )}
       )}
 
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title={editGroup ? 'Edit Group' : 'Add Group'}>
