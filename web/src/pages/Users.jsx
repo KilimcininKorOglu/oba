@@ -319,7 +319,7 @@ export default function Users() {
       </Modal>
 
       {moveUser && (
-        <MoveEntryModal entry={moveUser} kind="User" baseDN={baseDN} onClose={() => setMoveUser(null)} onMoved={reload} />
+        <MoveEntryModal entry={moveUser} kind="User" base={`ou=users,${baseDN}`} onClose={() => setMoveUser(null)} onMoved={reload} />
       )}
     </div>
   );

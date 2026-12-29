@@ -4,17 +4,21 @@ import Modal from './Modal';
 import { useToast } from '../context/ToastContext';
 import { splitDN } from '../utils/dn';
 
-/** Moves an entry to another organizational unit. Render it only while it is open. */
-export default function MoveEntryModal({ entry, kind, baseDN, onClose, onMoved }) {
+/**
+ * Moves an entry to another organizational unit at or below `base`, because the
+ * server refuses a user or a group in another place. Render it only while it is
+ * open.
+ */
+export default function MoveEntryModal({ entry, kind, base, onClose, onMoved }) {
   const { showToast } = useToast();
   const [units, setUnits] = useState([]);
   const [target, setTarget] = useState('');
   const [moving, setMoving] = useState(false);
 
   useEffect(() => {
-    api.searchEntries({ baseDN, scope: 'sub', filter: '(objectClass=organizationalUnit)', attributes: 'ou' })
+    api.searchEntries({ baseDN: base, scope: 'sub', filter: '(objectClass=organizationalUnit)', attributes: 'ou' })
       .then(data => setUnits(data.entries), err => showToast(err.message, 'error'));
-  }, [baseDN, showToast]);
+  }, [base, showToast]);
 
   const handleMove = async () => {
     setMoving(true);

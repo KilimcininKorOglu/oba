@@ -227,7 +227,7 @@ export default function Groups() {
       </Modal>
 
       {moveGroup && (
-        <MoveEntryModal entry={moveGroup} kind="Group" baseDN={baseDN} onClose={() => setMoveGroup(null)} onMoved={reload} />
+        <MoveEntryModal entry={moveGroup} kind="Group" base={`ou=groups,${baseDN}`} onClose={() => setMoveGroup(null)} onMoved={reload} />
       )}
     </div>
   );
