@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -42,6 +43,7 @@ type LogStore struct {
 	archive    *LogArchive
 	nextID     uint64
 	maxEntries int
+	maxAge     time.Duration
 	stored     int // entries in the database
 }
 
@@ -50,7 +52,7 @@ type LogStoreConfig struct {
 	Enabled    bool
 	DBPath     string
 	MaxEntries int
-	MaxAge     time.Duration // Max age before archiving
+	MaxAge     time.Duration // Max age before archiving (0 = no limit)
 	ArchiveDir string        // Directory for archives (empty = no archiving)
 	Compress   bool          // Compress archives
 	RetainDays int           // Days to retain archives (0 = forever)
@@ -80,6 +82,7 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 	store := &LogStore{
 		db:         db,
 		maxEntries: maxEntries,
+		maxAge:     cfg.MaxAge,
 		nextID:     1,
 	}
 
@@ -88,7 +91,6 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 		store.archive, err = NewLogArchive(ArchiveConfig{
 			Enabled:    true,
 			ArchiveDir: cfg.ArchiveDir,
-			MaxAge:     cfg.MaxAge,
 			Compress:   cfg.Compress,
 			RetainDays: cfg.RetainDays,
 		})
@@ -184,18 +186,10 @@ func (s *LogStore) trimAt() int {
 // trimOldEntries archives and removes the oldest entries above maxEntries.
 // The caller holds s.mu.
 func (s *LogStore) trimOldEntries() error {
-	type storedEntry struct {
-		dn    string
-		entry LogEntry
-	}
-	var stored []storedEntry
-	err := s.forEachEntry(func(dn string, entry LogEntry) {
-		stored = append(stored, storedEntry{dn: dn, entry: entry})
-	})
+	stored, err := s.storedEntries()
 	if err != nil {
 		return err
 	}
-
 	deleteCount := len(stored) - s.maxEntries
 	if deleteCount <= 0 {
 		return nil
@@ -205,21 +199,75 @@ func (s *LogStore) trimOldEntries() error {
 	sort.Slice(stored, func(i, j int) bool {
 		return stored[i].entry.ID < stored[j].entry.ID
 	})
+	_, err = s.moveToArchive(stored[:deleteCount])
+	return err
+}
 
-	entries := make([]LogEntry, 0, deleteCount)
-	dns := make([]string, 0, deleteCount)
-	for _, old := range stored[:deleteCount] {
-		entries = append(entries, old.entry)
-		dns = append(dns, old.dn)
+// ApplyRetention moves the entries that are older than the maximum age to the
+// archive, and deletes the archives beyond the retention period.
+func (s *LogStore) ApplyRetention(now time.Time) error {
+	err := s.moveAgedEntries(now)
+	if s.archive != nil {
+		_, cleanupErr := s.archive.cleanup(now)
+		err = errors.Join(err, cleanupErr)
+	}
+	return err
+}
+
+func (s *LogStore) moveAgedEntries(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.db == nil || s.maxAge <= 0 {
+		return nil
+	}
+	stored, err := s.storedEntries()
+	if err != nil {
+		return err
+	}
+	oldest := now.Add(-s.maxAge)
+	aged := slices.DeleteFunc(stored, func(e storedEntry) bool { return !e.entry.Timestamp.Before(oldest) })
+	_, err = s.moveToArchive(aged)
+	return err
+}
+
+// storedEntry is a log entry with its place in the database.
+type storedEntry struct {
+	dn    string
+	entry LogEntry
+}
+
+// storedEntries returns all entries of the database. The caller holds s.mu.
+func (s *LogStore) storedEntries() ([]storedEntry, error) {
+	var stored []storedEntry
+	err := s.forEachEntry(func(dn string, entry LogEntry) {
+		stored = append(stored, storedEntry{dn: dn, entry: entry})
+	})
+	return stored, err
+}
+
+// moveToArchive writes the entries to one archive file and then deletes them
+// from the database. Without an archive it only deletes them. The caller holds
+// s.mu.
+func (s *LogStore) moveToArchive(old []storedEntry) (*ArchiveFile, error) {
+	if len(old) == 0 {
+		return nil, nil
+	}
+	entries := make([]LogEntry, len(old))
+	dns := make([]string, len(old))
+	for i, e := range old {
+		entries[i], dns[i] = e.entry, e.dn
 	}
 
 	// Without a written archive the entries stay in the database.
+	var file *ArchiveFile
 	if s.archive != nil {
-		if _, err := s.archive.Archive(entries); err != nil {
-			return fmt.Errorf("archive old log entries: %w", err)
+		var err error
+		if file, err = s.archive.Archive(entries); err != nil {
+			return nil, fmt.Errorf("archive old log entries: %w", err)
 		}
 	}
-	return s.deleteLocal(dns)
+	return file, s.deleteLocal(dns)
 }
 
 // deleteLocal deletes the entries in one transaction. The caller holds s.mu.
@@ -271,21 +319,11 @@ func (s *LogStore) ArchiveNow() (*ArchiveFile, error) {
 		return nil, nil
 	}
 
-	var entries []LogEntry
-	var dns []string
-	err := s.forEachEntry(func(dn string, entry LogEntry) {
-		entries = append(entries, entry)
-		dns = append(dns, dn)
-	})
-	if err != nil || len(entries) == 0 {
-		return nil, err
-	}
-
-	archiveFile, err := s.archive.Archive(entries)
+	stored, err := s.storedEntries()
 	if err != nil {
 		return nil, err
 	}
-	return archiveFile, s.deleteLocal(dns)
+	return s.moveToArchive(stored)
 }
 
 // Close closes the log store and releases resources.

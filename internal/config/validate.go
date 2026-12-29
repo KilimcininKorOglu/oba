@@ -325,6 +325,17 @@ func validateLogConfig(config *LogConfig) []error {
 		}
 	}
 
+	return append(errs, validateLogStoreConfig(&config.Store)...)
+}
+
+func validateLogStoreConfig(config *LogStoreConfig) []error {
+	var errs []error
+	if config.MaxAge < 0 {
+		errs = append(errs, ValidationError{Field: "logging.store.maxAge", Message: "must not be negative"})
+	}
+	if config.RetainDays < 0 {
+		errs = append(errs, ValidationError{Field: "logging.store.retainDays", Message: "must not be negative"})
+	}
 	return errs
 }
 

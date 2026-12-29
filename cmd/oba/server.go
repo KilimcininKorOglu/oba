@@ -114,6 +114,7 @@ func (s *LDAPServer) startServices() error {
 		s.configWatcher.Start()
 		s.logger.WithSource("system").Info("config file watcher started", "file", s.configManager.GetConfigFile())
 	}
+	s.workers.Go(s.applyLogRetention)
 	s.workers.Go(s.followLeadership)
 	s.workers.Go(func() {
 		if s.store.SoleServer() == 0 {

@@ -86,6 +86,31 @@ func newServerLogger(cfg *config.Config) logging.Logger {
 	return logger
 }
 
+// logRetentionInterval is the time between two checks for old log entries and
+// archives.
+const logRetentionInterval = time.Hour
+
+// applyLogRetention removes old log entries and archives of this server, at the
+// start and then at each interval.
+func (s *LDAPServer) applyLogRetention() {
+	store := s.logger.GetStore()
+	if store == nil {
+		return
+	}
+	ticker := time.NewTicker(logRetentionInterval)
+	defer ticker.Stop()
+	for {
+		if err := store.ApplyRetention(time.Now()); err != nil {
+			s.logger.WithSource("system").Error("old logs not removed", "error", err)
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // setupStorage opens the database and its replicated log.
 func (s *LDAPServer) setupStorage() error {
 	opts := storageOptions(s.config)

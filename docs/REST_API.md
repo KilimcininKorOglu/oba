@@ -2348,7 +2348,7 @@ Force immediate archiving of all current logs.
 POST /api/v1/logs/archives/cleanup
 ```
 
-Remove archives older than configured `retainDays`.
+Remove archives older than configured `retainDays` at once. Each server also does this itself every hour.
 
 ```json
 {

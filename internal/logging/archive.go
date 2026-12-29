@@ -28,23 +28,10 @@ const (
 
 // ArchiveConfig holds configuration for log archiving.
 type ArchiveConfig struct {
-	Enabled    bool          // Enable archiving
-	ArchiveDir string        // Directory for archive files
-	MaxAge     time.Duration // Max age before archiving (e.g., 7 days)
-	MaxSize    int64         // Max active log size in bytes before archiving
-	Compress   bool          // Compress archive files with gzip
-	RetainDays int           // Days to retain archives (0 = forever)
-}
-
-// DefaultArchiveConfig returns default archive configuration.
-func DefaultArchiveConfig() ArchiveConfig {
-	return ArchiveConfig{
-		Enabled:    false,
-		MaxAge:     7 * 24 * time.Hour, // 7 days
-		MaxSize:    100 * 1024 * 1024,  // 100MB
-		Compress:   true,
-		RetainDays: 0, // Keep forever
-	}
+	Enabled    bool   // Enable archiving
+	ArchiveDir string // Directory for archive files
+	Compress   bool   // Compress archive files with gzip
+	RetainDays int    // Days to retain archives (0 = forever)
 }
 
 // LogArchive manages archived log files.
@@ -349,6 +336,10 @@ func (f ArchiveFile) overlaps(opts QueryOptions) bool {
 
 // CleanupOldArchives removes archives older than retention period.
 func (a *LogArchive) CleanupOldArchives() (int, error) {
+	return a.cleanup(time.Now())
+}
+
+func (a *LogArchive) cleanup(now time.Time) (int, error) {
 	if a.config.RetainDays <= 0 {
 		return 0, nil // Keep forever
 	}
@@ -361,7 +352,7 @@ func (a *LogArchive) CleanupOldArchives() (int, error) {
 		return 0, err
 	}
 
-	cutoff := time.Now().AddDate(0, 0, -a.config.RetainDays)
+	cutoff := now.AddDate(0, 0, -a.config.RetainDays)
 	deleted := 0
 	var errs []error
 	for _, archive := range archives {

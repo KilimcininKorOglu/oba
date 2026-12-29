@@ -220,15 +220,17 @@ logging:
 
 Oba supports persistent log storage using ObaDB for querying and exporting logs via REST API.
 
-| Parameter                | Type     | Default | Description                                                                       |
-|--------------------------|----------|---------|-----------------------------------------------------------------------------------|
-| logging.store.enabled    | bool     | false   | Enable persistent log storage                                                     |
-| logging.store.dbPath     | string   | ""      | Directory of the log database. Without it the storage stays off                   |
-| logging.store.maxEntries | int      | 100000  | Entries that stay in the database. Older ones move to the archive in groups       |
-| logging.store.maxAge     | duration | 0       | Accepted, but not applied: only `maxEntries` moves entries to the archive         |
-| logging.store.archiveDir | string   | ""      | Directory of the archive files. Without it the older entries are deleted          |
-| logging.store.compress   | bool     | false   | Compress the archive files with gzip                                              |
-| logging.store.retainDays | int      | 0       | `POST /api/v1/logs/archives/cleanup` deletes archives older than this (0 = never) |
+| Parameter                | Type     | Default | Description                                                                 |
+|--------------------------|----------|---------|-----------------------------------------------------------------------------|
+| logging.store.enabled    | bool     | false   | Enable persistent log storage                                               |
+| logging.store.dbPath     | string   | ""      | Directory of the log database. Without it the storage stays off             |
+| logging.store.maxEntries | int      | 100000  | Entries that stay in the database. Older ones move to the archive in groups |
+| logging.store.maxAge     | duration | 0       | Older entries move to the archive (0 = no limit)                            |
+| logging.store.archiveDir | string   | ""      | Directory of the archive files. Without it the older entries are deleted    |
+| logging.store.compress   | bool     | false   | Compress the archive files with gzip                                        |
+| logging.store.retainDays | int      | 0       | Archives older than this many days are deleted (0 = never)                  |
+
+The server applies `maxAge` and `retainDays` at its start and then every hour. The age of an archive is the age of its newest entry. With a `maxAge` that is longer than `retainDays`, an archive is deleted as soon as it is written. A change of these settings needs a restart.
 
 Example:
 
@@ -241,6 +243,7 @@ logging:
     enabled: true
     dbPath: "/var/lib/oba/log"
     maxEntries: 100000
+    maxAge: 7d
     archiveDir: "/var/lib/oba/log/archive"
     compress: true
     retainDays: 30
@@ -565,6 +568,7 @@ Oba supports hot reload for many configuration settings without server restart. 
 | `storage`   | `dataDir`, `pageSize`, `bufferPoolSize`          | Storage engine init       |
 | `rest`      | `enabled`, `address`, `jwtSecret`                | Server binding / security |
 | `security`  | `allowPlaintextBind`, `encryption`               | LDAP logins, storage      |
+| `logging`   | `output`, `store`                                | Log file and log database |
 | `cluster`   | All (a renewed certificate needs none)           | Cluster port              |
 
 ### Automatic File Watcher

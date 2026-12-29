@@ -65,13 +65,13 @@ logging:
     dbPath: "./data/log"
     # Maximum number of log entries to keep in active database
     maxEntries: 100000
-    # Not applied: only maxEntries moves entries to the archive
+    # Move older entries to the archive, for example 7d (0 = no limit)
     maxAge: 0
     # Directory for archived logs (empty = no archiving)
     archiveDir: "./data/log/archive"
     # Compress archive files with gzip
     compress: true
-    # Days to retain archives (0 = keep forever)
+    # Delete archives older than this many days (0 = keep forever)
     retainDays: 0
 
 # Security configuration
