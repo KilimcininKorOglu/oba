@@ -242,8 +242,8 @@ func TestExtendedOperationsOfTheServer(t *testing.T) {
 		options []func(*config.Config)
 		want    []string
 	}{
-		"without a certificate": {nil, []string{passwordModify, whoAmI}},
-		"with a certificate":    {[]func(*config.Config){withCertificate(t)}, []string{startTLS, passwordModify, whoAmI}},
+		"without a certificate": {nil, []string{cancelOID, passwordModify, whoAmI}},
+		"with a certificate":    {[]func(*config.Config){withCertificate(t)}, []string{cancelOID, startTLS, passwordModify, whoAmI}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := connect(t, newDirectoryServer(t, nil, tt.options...))

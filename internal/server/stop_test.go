@@ -17,6 +17,7 @@ func TestStopCompletesARunningChange(t *testing.T) {
 	s.send(t, createAddRequestMessage(1, "cn=first,dc=example,dc=com"))
 	wait(t, "the first add runs", s.started)
 	s.send(t, createAddRequestMessage(2, "cn=second,dc=example,dc=com"))
+	s.send(t, abandonMessage(t, 4, 99)) // The server reads it when the second add waits.
 	s.stop()
 	// A request that comes now must not cost the client the answer to the first.
 	s.send(t, createAddRequestMessage(3, "cn=third,dc=example,dc=com"))
