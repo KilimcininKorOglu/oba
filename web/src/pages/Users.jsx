@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Trash2, Pencil, UserX, UserCheck, Unlock, MoveRight } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -11,6 +12,7 @@ export default function Users() {
   const { showToast } = useToast();
   const [users, setUsers] = useState([]);
   const [allGroups, setAllGroups] = useState([]);
+  const [total, setTotal] = useState(0); // Also those that the page does not show
   const [allOUs, setAllOUs] = useState([]);
   const [lockedUsers, setLockedUsers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -54,6 +56,7 @@ export default function Users() {
 
       setUsers(usersData.entries || []);
       setAllGroups(groupsData.entries || []);
+      setTotal(usersData.totalCount || 0);
       setAllOUs(ousData.entries || []);
 
       // Check lock status for each user
@@ -385,6 +388,11 @@ export default function Users() {
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
+      {!loading && total > users.length && (
+        <p className="mt-4 text-sm text-zinc-400">
+          The first {users.length} of {total} users. Find the others with <Link to="/search" className="text-blue-500 hover:text-blue-400">Search</Link>.
+        </p>
+      )}
                     </td>
                   </tr>
                 );

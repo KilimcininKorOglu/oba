@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Trash2, Users, Pencil, MoveRight } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -11,6 +12,7 @@ export default function Groups() {
   const { showToast } = useToast();
   const [groups, setGroups] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
+  const [total, setTotal] = useState(0); // Also those that the page does not show
   const [allOUs, setAllOUs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [baseDN, setBaseDN] = useState('');
@@ -53,6 +55,7 @@ export default function Groups() {
 
       setGroups(groupsData.entries || []);
       setAllUsers(usersData.entries || []);
+      setTotal(groupsData.totalCount || 0);
       setAllOUs(ousData.entries || []);
     } catch (err) {
       showToast(err.message, 'error');
@@ -247,6 +250,11 @@ export default function Groups() {
             </tbody>
           </table>
         </div>
+      {!loading && total > groups.length && (
+        <p className="mt-4 text-sm text-zinc-400">
+          The first {groups.length} of {total} groups. Find the others with <Link to="/search" className="text-blue-500 hover:text-blue-400">Search</Link>.
+        </p>
+      )}
       )}
 
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title={editGroup ? 'Edit Group' : 'Add Group'}>
