@@ -57,7 +57,13 @@ func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig, options ...f
 		option(cfg)
 	}
 	srv := testutil.Must(newOfflineServer(cfg, t.TempDir()))(t)
-	t.Cleanup(func() { testutil.NoError(t, srv.discard()) })
+	// As in a started server: it wakes an open search after new rules are in use.
+	srv.workers.Go(srv.followValues)
+	t.Cleanup(func() {
+		srv.cancel()
+		srv.workers.Wait() // Before the database closes
+		testutil.NoError(t, srv.discard())
+	})
 
 	root := connectAs(t, srv, rootDN, rootPW)
 	testutil.Equal(t, "add alice", root.add(aliceDN, userAttributes("alice")), ldap.ResultSuccess)

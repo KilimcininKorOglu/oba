@@ -213,8 +213,10 @@ type syncSearch struct {
 func (s *syncSearch) run() {
 	content := s.conn.syncBackend.Open(s.req, s.control)
 	changed := s.conn.syncBackend.Changed() // From before the read, so no change is missed
-	changes, result := content.Next(s.msg.ctx)
-	err := s.send(changes, false)
+	changes, result, err := s.next(content)
+	if err == nil {
+		err = s.send(changes, false)
+	}
 	if err == nil && result == nil && s.control.Persist {
 		if err = s.sendInfo(refreshDone(changes)); err == nil {
 			changes, result, err = s.follow(content, changed)
@@ -226,6 +228,20 @@ func (s *syncSearch) run() {
 	s.finish(changes, result)
 }
 
+// next reads the next changes and then checks that the client may still have them. A
+// check before the read would miss a right that ends in between, and the client would
+// get the result of the read instead of the refusal.
+func (s *syncSearch) next(content SyncContent) (*SyncChanges, *OperationResult, error) {
+	changes, result := content.Next(s.msg.ctx)
+	if s.conn.endClosedAccount() {
+		return nil, nil, ErrConnectionClosed
+	}
+	if _, refused := s.conn.userFor(s.req.Options.Proxy); refused != nil {
+		return nil, refused, nil
+	}
+	return changes, result, nil
+}
+
 // follow sends the changes until the search ends.
 func (s *syncSearch) follow(content SyncContent, changed <-chan struct{}) (*SyncChanges, *OperationResult, error) {
 	for {
@@ -234,16 +250,10 @@ func (s *syncSearch) follow(content SyncContent, changed <-chan struct{}) (*Sync
 			return nil, nil, s.msg.ctx.Err()
 		case <-changed:
 		}
-		if s.conn.endClosedAccount() {
-			return nil, nil, ErrConnectionClosed
-		}
-		if _, refused := s.conn.userFor(s.req.Options.Proxy); refused != nil {
-			return nil, refused, nil
-		}
 		changed = s.conn.syncBackend.Changed()
-		changes, result := content.Next(s.msg.ctx)
-		if result != nil {
-			return changes, result, nil
+		changes, result, err := s.next(content)
+		if err != nil || result != nil {
+			return changes, result, err
 		}
 		if err := s.send(changes, true); err != nil {
 			return nil, nil, err
