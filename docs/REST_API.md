@@ -612,6 +612,7 @@ The filter parameter supports RFC 4515 LDAP filter syntax:
 | Greater/Eq  | `(attr>=value)`         | `(uidNumber>=1000)`              |
 | Less/Eq     | `(attr<=value)`         | `(uidNumber<=2000)`              |
 | Approx      | `(attr~=value)`         | `(cn~=jon)`                      |
+| Extensible  | `(attr:dn:rule:=value)` | `(cn:caseExactMatch:=John)`      |
 | AND         | `(&(filter1)(filter2))` | `(&(objectClass=person)(cn=j*))` |
 | OR          | `(|(filter1)(filter2))` | `(|(cn=john)(cn=jane))`          |
 | NOT         | `(!(filter))`           | `(!(objectClass=groupOfNames))`  |
@@ -621,6 +622,7 @@ Each attribute has its own rule for the comparison (RFC 4517):
 - For names such as `cn`, `uid` and `mail` the case and the number of spaces do not count. For `labeledURI` and `homeDirectory` the case counts. A telephone number matches with and without spaces and hyphens.
 - `>=` and `<=` need an attribute with an order: numbers such as `uidNumber`, times such as `createTimestamp`, `entryUUID` and `dnQualifier`. Numbers compare by their value.
 - `~=` gives the same result as `=`.
+- `:=` compares by the matching rule that the filter names, by its name or its OID. `(cn:caseExactMatch:=John)` finds `John` but not `john`. Without an attribute, as in `(:caseExactMatch:=John)`, it looks at every attribute that the rule fits. With `:dn`, as in `(ou:dn:=sales)`, it also looks at the names in the DN, so it finds `ou=sales` and every entry below it. An unknown rule, or one that does not fit the attribute, makes the part undefined.
 - `(&)` is always true and `(|)` is always false (RFC 4526).
 - A value must write `*`, `(`, `)` and `\` as `\2a`, `\28`, `\29` and `\5c`. A filter with one of them in another place gives `invalid_filter`.
 - A part of a filter is undefined when the server does not know the attribute or the object class, when the value has a wrong syntax, or when the attribute has no rule for the comparison. An undefined part finds nothing, and `!` of it finds nothing either.

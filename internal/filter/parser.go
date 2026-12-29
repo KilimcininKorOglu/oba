@@ -23,6 +23,7 @@ var (
 //   - (attr>=value)    - greater or equal
 //   - (attr<=value)    - less or equal
 //   - (attr~=value)    - approximate match
+//   - (attr:dn:rule:=value) - extensible match, each part before := can be absent
 //   - (&(f1)(f2)...)   - AND
 //   - (|(f1)(f2)...)   - OR
 //   - (!(filter))      - NOT
@@ -151,6 +152,15 @@ func parseSimpleFilter(s string) (*Filter, error) {
 		return nil, ErrInvalidFilter // A value must escape these characters.
 	}
 
+	if names, extensible := strings.CutSuffix(attr, ":"); extensible {
+		return parseExtensibleFilter(names, text)
+	}
+	return parseComparison(attr, text)
+}
+
+// parseComparison parses a filter with one of the operators =, >=, <= and ~=.
+// The attribute still has the first character of the operator.
+func parseComparison(attr, text string) (*Filter, error) {
 	newFilter := NewEqualityFilter
 	switch attr[len(attr)-1] {
 	case '>':
@@ -174,6 +184,27 @@ func parseSimpleFilter(s string) (*Filter, error) {
 		return nil, err
 	}
 	return newFilter(attr, value), nil
+}
+
+// parseExtensibleFilter parses attr[:dn][:rule]:=value, in which the attribute or
+// the rule can be absent.
+func parseExtensibleFilter(names, text string) (*Filter, error) {
+	attr, rest, hasMore := strings.Cut(strings.TrimSpace(names), ":")
+	dnAttributes := false
+	if name, after, more := strings.Cut(rest, ":"); strings.EqualFold(name, "dn") {
+		dnAttributes, rest, hasMore = true, after, more
+	}
+	switch {
+	case hasMore && rest == "", strings.Contains(rest, ":"), strings.Contains(text, "*"):
+		return nil, ErrInvalidFilter
+	case attr == "" && rest == "":
+		return nil, ErrMissingAttribute
+	}
+	value, err := unescape(text)
+	if err != nil {
+		return nil, err
+	}
+	return NewExtensibleFilter(attr, rest, dnAttributes, value), nil
 }
 
 // parseWildcardFilter parses a presence filter (attr=*) or a substring filter.

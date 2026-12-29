@@ -1,6 +1,9 @@
 package schema
 
 import (
+	"cmp"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +17,7 @@ const (
 	// standardModified is the time of the present version. Clients keep the
 	// schema until this time changes, so set it with each change of a built-in
 	// definition. A test compares it with the definitions.
-	standardModified = "20261229000000Z"
+	standardModified = "20261229103000Z"
 
 	timeLayout = "20060102150405Z"
 
@@ -35,7 +38,32 @@ func (s *Schema) Definitions() map[string][]string {
 	for _, d := range s.own {
 		published[d.attribute()] = append(published[d.attribute()], d.text)
 	}
+	published["matchingRuleUse"] = s.ruleUses()
 	return published
+}
+
+// ruleUses returns for each rule that the server has the types that a client can
+// use it with in an extensible filter (RFC 4512, 4.1.4).
+func (s *Schema) ruleUses() []string {
+	types := slices.SortedFunc(maps.Values(s.AttributeTypes), func(a, b *AttributeType) int {
+		return cmp.Compare(a.CanonicalName(), b.CanonicalName())
+	})
+	types = slices.Compact(types) // A type stands under each of its names.
+	rules := slices.SortedFunc(maps.Values(s.MatchingRules), func(a, b *MatchingRule) int { return cmp.Compare(a.OID, b.OID) })
+	var uses []string
+	for _, definition := range slices.Compact(rules) {
+		rule, known := s.Rule(definition.OID)
+		var names []string
+		for _, at := range types {
+			if known && rule.Suits(at) {
+				names = append(names, at.CanonicalName())
+			}
+		}
+		if len(names) > 0 {
+			uses = append(uses, fmt.Sprintf("( %s NAME '%s' APPLIES ( %s ) )", definition.OID, definition.Name, strings.Join(names, " $ ")))
+		}
+	}
+	return uses
 }
 
 // Created returns the time of the first version of the schema.

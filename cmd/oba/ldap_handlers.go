@@ -370,6 +370,9 @@ func convertSearchFilter(sf *ldap.SearchFilter) *filter.Filter {
 	if sf == nil {
 		return nil
 	}
+	if m := sf.ExtensibleMatch; m != nil {
+		return filter.NewExtensibleFilter(m.Type, m.MatchingRule, m.DNAttributes, m.MatchValue)
+	}
 
 	f := &filter.Filter{
 		Type:      filter.FilterType(sf.Type),

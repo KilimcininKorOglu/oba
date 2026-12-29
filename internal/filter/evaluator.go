@@ -82,7 +82,7 @@ func (e *Evaluator) evaluate(filter *Filter, entry *Entry) result {
 // that the rule of the attribute cannot compare, also when the entry does not
 // have the attribute.
 func (e *Evaluator) evaluateItem(filter *Filter, entry *Entry) result {
-	wanted, known := e.schema.Describe(attributeOf(filter))
+	wanted, known := e.wantedBy(filter)
 	if !known {
 		return isUndefined
 	}
@@ -91,9 +91,48 @@ func (e *Evaluator) evaluateItem(filter *Filter, entry *Entry) result {
 		found = isUndefined
 	}
 	for name, values := range entry.Attributes {
-		description, known := e.schema.Describe(name)
-		if known && e.schema.Covers(wanted, description) {
-			found = max(found, testValues(e.test(filter, description.Type), values))
+		found = max(found, e.evaluateAttribute(filter, wanted, name, values))
+	}
+	if filter.DNAttributes {
+		found = max(found, e.evaluateName(filter, wanted, entry.DN))
+	}
+	return found
+}
+
+// wantedBy returns the attribute of the filter. It has no type when the filter
+// names only a rule.
+func (e *Evaluator) wantedBy(filter *Filter) (schema.Description, bool) {
+	if filter.Type == FilterExtensibleMatch && filter.Attribute == "" && filter.Rule != "" {
+		return schema.Description{}, true
+	}
+	return e.schema.Describe(attributeOf(filter))
+}
+
+func (e *Evaluator) evaluateAttribute(filter *Filter, wanted schema.Description, name string, values [][]byte) result {
+	description, known := e.schema.Describe(name)
+	if !known {
+		return isFalse
+	}
+	if wanted.Type == nil {
+		if e.test(filter, description.Type) == nil {
+			return isFalse // The rule does not suit this attribute.
+		}
+	} else if !e.schema.Covers(wanted, description) {
+		return isFalse
+	}
+	return testValues(e.test(filter, description.Type), values)
+}
+
+// evaluateName compares the values in the DN of the entry and of those above it.
+func (e *Evaluator) evaluateName(filter *Filter, wanted schema.Description, text string) result {
+	dn, err := e.schema.ParseDN(text)
+	if err != nil {
+		return isUndefined
+	}
+	found := isFalse
+	for level := range dn.Depth() {
+		for _, value := range dn.Above(level).Name().Values {
+			found = max(found, e.evaluateAttribute(filter, wanted, value.Type, [][]byte{[]byte(value.Value)}))
 		}
 	}
 	return found

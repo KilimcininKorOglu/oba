@@ -30,8 +30,28 @@ func (e *Evaluator) newTest(filter *Filter, at *schema.AttributeType) valueTest 
 		return compareWith(comparison, found, filter.Value, func(value, wanted string) bool { return value <= wanted })
 	case FilterSubstring:
 		return e.newSubstringTest(filter.Substring, at)
+	case FilterExtensibleMatch:
+		return e.newExtensibleTest(filter, at)
 	}
 	return nil
+}
+
+// newExtensibleTest compares by the rule of the filter, or for equality when it
+// names none. Without a type it only tells if the rule can read the value.
+func (e *Evaluator) newExtensibleTest(filter *Filter, at *schema.AttributeType) valueTest {
+	if filter.Rule == "" {
+		comparison, found := e.schema.Equality(at)
+		return compareWith(comparison, found, filter.Value, func(value, wanted string) bool { return value == wanted })
+	}
+	rule, known := e.schema.Rule(filter.Rule)
+	if !known || at != nil && !rule.Suits(at) {
+		return nil
+	}
+	comparison, matches, valid := rule.Test(filter.Value)
+	if !valid {
+		return nil
+	}
+	return testForms(comparison, matches)
 }
 
 // compareWith returns the test that compares the forms of the values.

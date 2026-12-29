@@ -19,7 +19,7 @@ func publishedSchema(t *testing.T) (*Schema, map[string][]string) {
 // RFC 4512, 4.2 gives the attributes and RFC 4517 their syntaxes.
 func TestPublishedDefinitionsHaveTheirSyntax(t *testing.T) {
 	s, published := publishedSchema(t)
-	want := []string{"attributeTypes", "ldapSyntaxes", "matchingRules", "objectClasses"}
+	want := []string{"attributeTypes", "ldapSyntaxes", "matchingRuleUse", "matchingRules", "objectClasses"}
 	if got := slices.Sorted(maps.Keys(published)); !slices.Equal(got, want) {
 		t.Fatalf("attributes = %q, want %q", got, want)
 	}
@@ -94,6 +94,40 @@ func TestPublishedSchemaIsComplete(t *testing.T) {
 	}
 }
 
+// RFC 4512, 4.1.4: a rule use names the types that an extensible filter can use
+// the rule with. The types come from RFC 4519 and RFC 2307.
+func TestPublishedRuleUses(t *testing.T) {
+	_, published := publishedSchema(t)
+	uses := make(map[string][]string)
+	for _, text := range published["matchingRuleUse"] {
+		tokens, err := tokenize(strings.TrimSpace(text[1 : len(text)-1]))
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		_, types, _ := strings.Cut(text, "APPLIES")
+		uses[tokens[0]] = strings.Fields(strings.NewReplacer("(", "", ")", "", "$", "").Replace(types))
+	}
+	for oid, want := range map[string]struct{ has, lacks []string }{
+		"2.5.13.5":  {[]string{"cn", "sn", "description", "sicilNo"}, []string{"uidNumber", "manager", "jpegPhoto"}},
+		"2.5.13.14": {[]string{"uidNumber", "gidNumber"}, []string{"cn"}},
+		"2.5.13.1":  {[]string{"manager", "member"}, []string{"cn", "uniqueMember"}},
+	} {
+		for _, name := range want.has {
+			if !slices.Contains(uses[oid], name) {
+				t.Errorf("rule %s does not apply to %s", oid, name)
+			}
+		}
+		for _, name := range want.lacks {
+			if slices.Contains(uses[oid], name) {
+				t.Errorf("rule %s applies to %s", oid, name)
+			}
+		}
+	}
+	if _, found := uses["2.5.13.32"]; found {
+		t.Error("wordMatch has a use, but the server does not have the rule")
+	}
+}
+
 func TestPublishedDefinitionsDoNotChangeTheStandardOnes(t *testing.T) {
 	before := len(Default().Definitions()["attributeTypes"])
 	_, published := publishedSchema(t)
@@ -131,7 +165,7 @@ func TestEachChangeGetsALaterTime(t *testing.T) {
 // Clients see a changed built-in definition only with a new standardModified. When
 // this fails, set standardModified to the present time and the sum to the new one.
 func TestStandardTimeBelongsToTheDefinitions(t *testing.T) {
-	const wantTime, wantSum = "20261229000000Z", "5454ba466e6ba11b"
+	const wantTime, wantSum = "20261229103000Z", "b5faf25f1feeedc8"
 	published := Default().Definitions()
 	hash := sha256.New()
 	for _, attribute := range slices.Sorted(maps.Keys(published)) {

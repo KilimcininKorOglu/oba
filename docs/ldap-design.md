@@ -192,6 +192,16 @@ An index key is the comparison form of the equality rule, cut to a fixed length.
 
 A filter has three results: true, false and undefined (RFC 4511, 4.5.1.7). Only true returns an entry. `not` of undefined stays undefined.
 
+An extensible filter names the matching rule itself (RFC 4511, 4.5.1.7.7):
+
+- With only an attribute it is an equality filter, and it uses the index. All other forms read the scope.
+- With a rule the server compares by this rule in place of the one of the attribute. The rule must fit the syntax of the attribute, or the definition of the attribute must name it. Otherwise the item is undefined, as for an unknown rule.
+- With only a rule the server compares every attribute of the entry that the rule fits and that the user may search. Passwords are never among them.
+- With `:dn` it also compares the values in the DN of the entry. The user sees this DN with each found entry, so no attribute right applies to it.
+- An ordering rule finds the values before the given one. A substring rule reads a Substring Assertion, such as `Al*th` (RFC 4517, 3.3.30).
+
+`matchingRuleUse` in the subschema names the attributes that each rule fits. The server computes it from the definitions.
+
 ### Names of Entries
 
 One parser reads DNs by RFC 4514. It gives a list of names, each with a set of types and values. From this list come two texts:
@@ -242,7 +252,7 @@ The servers that apply the change do not check the schema again, so an entry tha
 
 A client reads the schema at `cn=subschema`, which `subschemaSubentry` names in the root DSE and in each entry (RFC 4512, 4.2 and 5.1). The server makes this entry and the value of `subschemaSubentry` for each request and stores neither.
 
-- The entry has the classes `subentry` and `subschema` and holds `attributeTypes`, `objectClasses`, `matchingRules` and `ldapSyntaxes`. The texts are those of the definitions, the own ones included.
+- The entry has the classes `subentry` and `subschema` and holds `attributeTypes`, `objectClasses`, `matchingRules`, `matchingRuleUse` and `ldapSyntaxes`. The texts are those of the definitions, the own ones included.
 - It is no part of the directory tree. Only a search with the entry as base and the scope `base` finds it.
 - Every user who is logged in can read it, without a rule. An anonymous client needs a rule for `cn=subschema`, because the names of the own attributes can tell something about the company.
 - Nobody can change, delete, rename or add it. The result is `unwillingToPerform`.

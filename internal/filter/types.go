@@ -56,6 +56,11 @@ type Filter struct {
 	Children  []*Filter        // For AND/OR filters
 	Child     *Filter          // For NOT filter
 	Substring *SubstringFilter // For substring filters
+
+	// For extensible match filters. Without an attribute the rule is compared
+	// with every attribute that it suits.
+	Rule         string // The name or OID of the matching rule, or ""
+	DNAttributes bool   // Compare the values in the DN too
 }
 
 // SubstringFilter represents the components of a substring filter.
@@ -140,6 +145,22 @@ func NewApproxMatchFilter(attribute string, value []byte) *Filter {
 		Type:      FilterApproxMatch,
 		Attribute: attribute,
 		Value:     value,
+	}
+}
+
+// NewExtensibleFilter creates a new extensible match filter (RFC 4511,
+// 4.5.1.7.7). The attribute or the rule can be empty, but not both. With only an
+// attribute it is an equality filter.
+func NewExtensibleFilter(attribute, rule string, dnAttributes bool, value []byte) *Filter {
+	if rule == "" && !dnAttributes {
+		return NewEqualityFilter(attribute, value)
+	}
+	return &Filter{
+		Type:         FilterExtensibleMatch,
+		Attribute:    attribute,
+		Value:        value,
+		Rule:         rule,
+		DNAttributes: dnAttributes,
 	}
 }
 

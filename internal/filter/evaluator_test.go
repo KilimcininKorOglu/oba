@@ -36,7 +36,7 @@ func TestUndefinedItems(t *testing.T) {
 		"stored value without a form": NewEqualityFilter("title", []byte("Boss")),
 		"unknown object class":        NewEqualityFilter("objectClass", []byte("unknownClass")),
 		"rule that is not there":      NewEqualityFilter("userCertificate", []byte("a")),
-		"extensible match":            {Type: FilterExtensibleMatch, Attribute: "cn"},
+		"no attribute and no rule":    {Type: FilterExtensibleMatch, DNAttributes: true},
 	} {
 		e := NewEvaluator(nil)
 		for combination, tt := range map[string]struct {

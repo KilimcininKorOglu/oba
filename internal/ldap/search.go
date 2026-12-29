@@ -445,30 +445,35 @@ const (
 	ExtMatchDNAttributes = 4 // [4] dnAttributes
 )
 
-// parseExtensibleMatch parses an extensible match filter
+// parseExtensibleMatch parses an extensible match filter. It has a value and at
+// least one of the type and the rule (RFC 4511, 4.5.1.7.7).
 func parseExtensibleMatch(decoder *ber.BERDecoder) (*ExtensibleMatchComponents, error) {
-	components := &ExtensibleMatchComponents{}
-
-	for decoder.Remaining() > 0 {
+	parts := make(map[int][]byte)
+	for last := 0; decoder.Remaining() > 0; {
 		tagNum, _, value, err := decoder.ReadTaggedValue()
 		if err != nil {
 			return nil, NewParseError(decoder.Offset(), "failed to read extensible match component", err)
 		}
-
-		switch tagNum {
-		case ExtMatchMatchingRule:
-			components.MatchingRule = string(value)
-		case ExtMatchType:
-			components.Type = string(value)
-		case ExtMatchMatchValue:
-			components.MatchValue = value
-		case ExtMatchDNAttributes:
-			// Boolean encoded as single byte
-			if len(value) > 0 && value[0] != 0 {
-				components.DNAttributes = true
-			}
+		if tagNum <= last {
+			return nil, NewParseError(decoder.Offset(), "wrong order of the extensible match components", ErrInvalidFilter)
 		}
+		last, parts[tagNum] = tagNum, value
 	}
 
+	value, hasValue := parts[ExtMatchMatchValue]
+	components := &ExtensibleMatchComponents{
+		MatchingRule: string(parts[ExtMatchMatchingRule]),
+		Type:         string(parts[ExtMatchType]),
+		MatchValue:   value,
+	}
+	if !hasValue || components.MatchingRule == "" && components.Type == "" {
+		return nil, NewParseError(decoder.Offset(), "an extensible match needs a value and a type or a rule", ErrInvalidFilter)
+	}
+	if inName, present := parts[ExtMatchDNAttributes]; present {
+		if len(inName) != 1 {
+			return nil, NewParseError(decoder.Offset(), "dnAttributes is no boolean", ErrInvalidFilter)
+		}
+		components.DNAttributes = inName[0] != 0
+	}
 	return components, nil
 }
