@@ -136,7 +136,7 @@ export default function Users() {
     setFormLoading(true);
     try {
       const rdn = splitDN(moveUser.dn)[0];
-      await api.moveEntry(moveUser.dn, rdn, moveTarget);
+      await api.moveEntry(moveUser.dn, rdn, true, moveTarget);
       showToast('User moved successfully', 'success');
       setShowMoveModal(false);
       setMoveUser(null);

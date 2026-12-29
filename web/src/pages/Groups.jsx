@@ -91,7 +91,7 @@ export default function Groups() {
     setFormLoading(true);
     try {
       const rdn = splitDN(moveGroup.dn)[0];
-      await api.moveEntry(moveGroup.dn, rdn, moveTarget);
+      await api.moveEntry(moveGroup.dn, rdn, true, moveTarget);
       showToast('Group moved successfully', 'success');
       setShowMoveModal(false);
       setMoveGroup(null);
