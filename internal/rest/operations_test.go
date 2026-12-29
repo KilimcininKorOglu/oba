@@ -159,6 +159,27 @@ func TestLogExportFormats(t *testing.T) {
 	}
 }
 
+// RFC 4180, 2: each line ends with CRLF. docs/REST_API.md: the export names the user
+// and all fields, and a spreadsheet runs no text of a stranger as a formula.
+func TestLogExportCSV(t *testing.T) {
+	root, store := newLogServer(t)
+	testutil.NoError(t, store.Write("warn", "login failed", "rest", "=HYPERLINK(1)", "", nil))
+	testutil.NoError(t, store.Write("warn", "m", "ldap", "cn=ayşe", "r-3", map[string]any{"dn": "ou=a,b"}))
+
+	_, text := root.send(http.MethodGet, "/api/v1/logs/export?format=csv", "")
+	testutil.Equal(t, "lines without CR", strings.Count(text, "\n")-strings.Count(text, "\r\n"), 0)
+	rows := testutil.Must(csv.NewReader(strings.NewReader(text)).ReadAll())(t)
+	testutil.Equal(t, "columns", strings.Join(rows[0], ","), "id,timestamp,level,message,request_id,node,source,user,fields")
+	cells := make(map[string]string)
+	for _, row := range rows[1:] {
+		cells[row[7]] = row[8]
+	}
+	testutil.Equal(t, "fields", cells["cn=ayşe"], `{"dn":"ou=a,b"}`)
+	_, harmless := cells["'=HYPERLINK(1)"]
+	_, formula := cells["=HYPERLINK(1)"]
+	testutil.Equal(t, "user of the failed login as text", harmless && !formula, true)
+}
+
 // exportedMessages reads an export with a standard reader of its format.
 func exportedMessages(t *testing.T, format, text string) []string {
 	t.Helper()

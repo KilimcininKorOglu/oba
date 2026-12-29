@@ -2096,6 +2096,8 @@ Returns logs in the requested format with appropriate Content-Type header:
 - `csv`: `text/csv`
 - `jsonl`: `application/x-ndjson`
 
+The CSV has the columns `id`, `timestamp`, `level`, `message`, `request_id`, `node`, `source`, `user` and `fields`. The last one holds JSON. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front of it, because a spreadsheet would run it as a formula. The JSON formats hold the exact text.
+
 The header `X-Missing-Nodes` names the servers that did not answer.
 
 #### Examples

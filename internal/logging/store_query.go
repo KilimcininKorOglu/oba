@@ -180,23 +180,49 @@ func encodeJSONLines(entries []LogEntry) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// encodeCSV encodes the entries as RFC 4180 CSV with a header line.
+// encodeCSV encodes the entries as RFC 4180 CSV with a header line. The last column
+// holds the other fields as JSON.
 func encodeCSV(entries []LogEntry) ([]byte, error) {
-	records := [][]string{{"id", "timestamp", "level", "message", "request_id", "node"}}
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	w.UseCRLF = true // RFC 4180, 2.1
+	records := [][]string{{"id", "timestamp", "level", "message", "request_id", "node", "source", "user", "fields"}}
 	for _, entry := range entries {
+		fields, err := csvFields(entry.Fields)
+		if err != nil {
+			return nil, err
+		}
 		records = append(records, []string{
 			strconv.FormatUint(entry.ID, 10),
 			entry.Timestamp.Format(time.RFC3339),
 			entry.Level,
-			entry.Message,
-			entry.RequestID,
+			csvText(entry.Message),
+			csvText(entry.RequestID),
 			strconv.FormatUint(entry.Node, 10),
+			csvText(entry.Source),
+			csvText(entry.User),
+			fields,
 		})
 	}
-
-	var buf bytes.Buffer
-	if err := csv.NewWriter(&buf).WriteAll(records); err != nil {
+	if err := w.WriteAll(records); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func csvFields(fields map[string]any) (string, error) {
+	if len(fields) == 0 {
+		return "", nil
+	}
+	data, err := json.Marshal(fields)
+	return string(data), err
+}
+
+// csvText keeps a spreadsheet from running a text as a formula. Everybody can put
+// a text into the log, for example as the user of a failed login.
+func csvText(text string) string {
+	if text != "" && strings.ContainsRune("=+-@\t\r", rune(text[0])) {
+		return "'" + text
+	}
+	return text
 }
