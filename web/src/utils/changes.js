@@ -5,9 +5,14 @@
  * stay, also those that somebody else added since the page loaded.
  */
 export function valueChanges(attribute, before, after) {
+  // A binary value is an object, so the values are compared as text.
+  const missingIn = (values) => {
+    const known = new Set(values.map((value) => JSON.stringify(value)));
+    return (value) => !known.has(JSON.stringify(value));
+  };
   const changes = [];
-  const removed = before.filter((value) => !after.includes(value));
-  const added = after.filter((value) => !before.includes(value));
+  const removed = before.filter(missingIn(after));
+  const added = after.filter(missingIn(before));
   if (removed.length > 0) changes.push({ operation: 'delete', attribute, values: removed });
   if (added.length > 0) changes.push({ operation: 'add', attribute, values: added });
   return changes;

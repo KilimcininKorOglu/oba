@@ -92,6 +92,24 @@ class ObaAPI {
     return this.request('GET', `/search?${query}`);
   }
 
+  /**
+   * Returns the lowercase names of the attributes without an equality rule, such as
+   * jpegPhoto. The server cannot delete a single value of them (RFC 4512, 2.5.1).
+   */
+  async getAttributesWithoutEquality() {
+    const { entries } = await this.searchEntries({
+      baseDN: 'cn=subschema',
+      scope: 'base',
+      filter: '(objectClass=subschema)',
+      attributes: 'attributeTypes'
+    });
+    const definitions = entries[0]?.attributes.attributeTypes ?? [];
+    const names = definitions
+      .filter(definition => !/ (EQUALITY|SUP) /.test(definition))
+      .flatMap(definition => definition.match(/ NAME (\([^)]*\)|'[^']*')/)?.[1].match(/[\w-]+/g) ?? []);
+    return new Set(names.map(name => name.toLowerCase()));
+  }
+
   addEntry(dn, attributes) {
     return this.request('POST', '/entries', { dn, attributes });
   }
@@ -196,7 +214,7 @@ class ObaAPI {
     const query = new URLSearchParams(params).toString();
     const response = await this.send('GET', `/logs?${query}`);
 
-    const answer = await response.json().catch(() => ({}));
+    const answer = await response.json();
     if (answer.error === 'log_store_disabled') {
       return { entries: [], total_count: 0, disabled: true };
     }

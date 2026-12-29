@@ -8,6 +8,7 @@ import BinaryValue from '../components/BinaryValue';
 import { useToast } from '../context/ToastContext';
 import { useEntryDN } from '../hooks/useEntryDN';
 import { isBinary } from '../utils/attributeValue';
+import { valueChanges } from '../utils/changes';
 
 export default function EntryForm() {
   const { dn } = useParams();
@@ -21,12 +22,14 @@ export default function EntryForm() {
   const [formDN, setFormDN] = useState('');
   const [attributes, setAttributes] = useState([{ key: 'objectClass', values: [''] }]);
   const [loaded, setLoaded] = useState({}); // The attributes before the edit
+  const [wholeOnly, setWholeOnly] = useState(new Set()); // Attributes that change only as a whole
 
   useEffect(() => {
     if (isEdit) {
       const fetchEntry = async () => {
         try {
-          const data = await api.getEntry(decodedDN);
+          const [data, names] = await Promise.all([api.getEntry(decodedDN), api.getAttributesWithoutEquality()]);
+          setWholeOnly(names);
           setFormDN(data.dn);
           setLoaded(data.attributes || {});
           const attrs = Object.entries(data.attributes || {}).map(([key, values]) => ({ key, values: [...values] }));
@@ -92,18 +95,16 @@ export default function EntryForm() {
   // entryChanges compares the form with what it showed at the start. So it takes back
   // no change that somebody else made meanwhile.
   const entryChanges = (current) => {
-    const changes = [];
-    for (const [attribute, values] of Object.entries(current)) {
-      if (!loaded[attribute]) {
-        changes.push({ operation: 'add', attribute, values });
-      } else if (JSON.stringify(loaded[attribute]) !== JSON.stringify(values)) {
-        changes.push({ operation: 'replace', attribute, values });
+    const names = new Set([...Object.keys(loaded), ...Object.keys(current)]);
+    return [...names].flatMap(attribute => {
+      const values = current[attribute] ?? [];
+      const changes = valueChanges(attribute, loaded[attribute] ?? [], values);
+      const removes = changes.some(change => change.operation === 'delete');
+      if (removes && wholeOnly.has(attribute.split(';')[0].toLowerCase())) {
+        return [{ operation: 'replace', attribute, values }];
       }
-    }
-    for (const attribute of Object.keys(loaded)) {
-      if (!current[attribute]) changes.push({ operation: 'delete', attribute, values: [] });
-    }
-    return changes;
+      return changes;
+    });
   };
 
   const handleSubmit = async (e) => {
