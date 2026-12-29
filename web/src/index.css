@@ -113,6 +113,85 @@
   }
 }
 
+/*
+ * The organization chart. A team stands below its manager with a line on its left,
+ * or with enough width on the right of its manager. So the top stays in view and
+ * the chart grows down, not to the side.
+ */
+.org-chart {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 32px;
+}
+
+.org-chart li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.org-chart ul {
+  margin-left: 32px;
+}
+
+.org-chart ul > li {
+  padding-top: 12px;
+}
+
+.org-chart ul > li::before,
+.org-chart ul > li::after {
+  position: absolute;
+  background: var(--color-edge);
+  content: "";
+}
+
+.org-chart ul > li::before {
+  top: 0;
+  left: -16px;
+  width: 2px;
+  height: 100%;
+}
+
+.org-chart ul > li:last-child::before {
+  height: 52px;
+}
+
+.org-chart ul > li::after {
+  top: 51px;
+  left: -16px;
+  width: 16px;
+  height: 2px;
+}
+
+@media (width >= 64rem) {
+  .org-chart li {
+    flex-direction: row;
+  }
+
+  /* The first of a team stands at the height of the manager. */
+  .org-chart ul > li:first-child {
+    padding-top: 0;
+  }
+
+  .org-chart ul > li:first-child::before {
+    top: 39px;
+    height: calc(100% - 39px);
+  }
+
+  .org-chart ul > li:only-child::before {
+    display: none;
+  }
+
+  /* This line starts at the manager. */
+  .org-chart ul > li:first-child::after {
+    top: 39px;
+    left: -32px;
+    width: 32px;
+  }
+}
+
 @keyframes pane-in {
   from {
     transform: translateX(24px);

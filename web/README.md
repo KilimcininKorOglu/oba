@@ -6,6 +6,8 @@ Web-based administration panel for Oba LDAP Server built with React, Vite, and T
 
 - Dashboard with server, storage, security and cluster state (refreshes every 5 seconds)
 - Users and groups: add, edit, move and delete, set a password, disable or unlock an account
+- Contact, work, address, photo and Linux account (RFC 2307) of a user, with the manager chosen from the users and the department from the groups
+- Organization chart from the managers of the users, with their photos
 - Directory entries: browse, search, compare and edit, also many at once
 - ACL rules, own schema attributes and settings
 - Logs of all servers, with filters and export

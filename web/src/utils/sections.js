@@ -5,7 +5,8 @@ export const sections = [
     items: [
       { to: '/', label: 'Dashboard' },
       { to: '/users', label: 'Users' },
-      { to: '/groups', label: 'Groups' }
+      { to: '/groups', label: 'Groups' },
+      { to: '/org-chart', label: 'Organization chart' }
     ]
   },
   {

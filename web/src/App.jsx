@@ -8,6 +8,7 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Users from './pages/Users';
 import Groups from './pages/Groups';
+import OrgChart from './pages/OrgChart';
 import Entries from './pages/Entries';
 import EntryDetail from './pages/EntryDetail';
 import EntryForm from './pages/EntryForm';
@@ -41,6 +42,7 @@ function AppRoutes() {
         <Route index element={<Dashboard />} />
         <Route path="users" element={<Users />} />
         <Route path="groups" element={<Groups />} />
+        <Route path="org-chart" element={<OrgChart />} />
         <Route path="entries" element={<Entries />} />
         <Route path="entries/new" element={<EntryForm />} />
         <Route path="entries/:dn" element={<EntryDetail />} />

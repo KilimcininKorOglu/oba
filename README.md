@@ -153,6 +153,7 @@ oba version     Show the version
 
 - Dashboard with server, storage, security and cluster state
 - Users and groups: add, edit and move, and disable or unlock a user
+- Organization chart: everybody who has a manager (`manager`) or is one. A group with the box **This group is a department** (`businessCategory: department`) is in the list of departments, and a user who gets this department becomes a member of the group
 - Browse, search, compare and edit all entries, also many at once
 - Access rules, schema and settings
 - Logs of all servers, with filters and export
