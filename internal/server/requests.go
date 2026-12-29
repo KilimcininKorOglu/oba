@@ -196,29 +196,32 @@ func (req *request) stop() {
 	req.cancel()
 }
 
-// read takes the messages of the client until the connection ends.
+// read takes the messages of the client until the connection ends. When the client
+// ends it, what still runs is stopped or completed without a response (RFC 4511,
+// 3.1).
 func (c *Connection) read() {
 	for {
 		msg, err := c.ReadMessage()
 		if err != nil {
 			c.logReadError(err)
-			break
+			c.closeAndLog()
+			return
 		}
 		if !c.accept(msg) {
-			break
+			return
 		}
 	}
-	// RFC 4511, 3.1: what still runs is stopped or completed without a response.
-	c.closeAndLog()
 }
 
 // accept handles a message that arrives. It returns false when the client ends the
-// connection or when it has ended.
+// connection. It also returns false when the server ends it, and then the worker
+// still sends the last messages.
 func (c *Connection) accept(msg *ldap.LDAPMessage) bool {
 	req := newRequest(msg)
 	switch msg.OperationType() {
 	case ldap.ApplicationUnbindRequest:
 		c.Logger().Debug("unbind request received", "message_id", msg.MessageID)
+		c.closeAndLog()
 		return false
 	case ldap.ApplicationAbandonRequest:
 		c.abandon(req)

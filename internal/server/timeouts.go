@@ -51,8 +51,47 @@ func (c *Connection) AcceptTLS() error {
 	return nil
 }
 
+// stopWriteLimit is the longest time in which a client must take the last messages
+// when the server stops.
+const stopWriteLimit = 5 * time.Second
+
+// stopping returns the context that ends when the server stops.
+func (c *Connection) stopping() context.Context {
+	if c.server == nil || c.server.Stopping == nil {
+		return context.Background()
+	}
+	return c.server.Stopping
+}
+
+// stop ends the work of the connection because the server stops. A change that
+// runs is completed and answered. Handle then sends the notice.
+func (c *Connection) stop() {
+	c.requests.end(true)
+
+	c.mu.Lock()
+	c.lastWrite = time.Now().Add(stopWriteLimit)
+	c.mu.Unlock()
+	// A write that already waits for the client must end too.
+	if err := c.setWriteDeadline(); err != nil {
+		c.Logger().Debug("write deadline not set", "error", err.Error())
+	}
+}
+
+// setWriteDeadline limits the message that is written now.
+func (c *Connection) setWriteDeadline() error {
+	limit := c.timeouts().Write
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	end := deadline(limit)
+	if !c.lastWrite.IsZero() && (end.IsZero() || c.lastWrite.Before(end)) {
+		end = c.lastWrite
+	}
+	return c.conn.SetWriteDeadline(end)
+}
+
+// handshake ends early when the server stops.
 func (c *Connection) handshake(conn *tls.Conn) error {
-	ctx := context.Background()
+	ctx := c.stopping()
 	if limit := c.timeouts().Read; limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)

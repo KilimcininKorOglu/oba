@@ -289,8 +289,9 @@ func (s *LDAPServer) refuseConnection(conn net.Conn, isTLS bool) {
 
 func (s *LDAPServer) newConnection(conn net.Conn) *server.Connection {
 	return server.NewConnection(conn, &server.Server{
-		Handler: s.handler,
-		Logger:  s.logger,
+		Handler:  s.handler,
+		Logger:   s.logger,
+		Stopping: s.ctx,
 		Timeouts: func() server.Timeouts {
 			return server.Timeouts{Read: s.GetReadTimeout(), Write: s.GetWriteTimeout()}
 		},

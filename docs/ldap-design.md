@@ -48,7 +48,7 @@ When the server ends a connection on its own, it sends a Notice of Disconnection
 
 An LDAPS client above the limit gets no notice, because the server does not start a handshake for it.
 
-At a stop, the server closes the listeners, tells each connection to end and waits only for running writes. An idle client does not delay the stop.
+At a stop, the server closes the listeners, tells each connection to end and waits only for running writes. An idle client does not delay the stop. A client that takes no data delays it by at most 5 seconds. An open TLS handshake is ended.
 
 ### Limits
 

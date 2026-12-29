@@ -3,6 +3,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -73,6 +74,8 @@ type Connection struct {
 	requests *requests
 	// persistent waits for the persistent searches, which run beside the worker
 	persistent sync.WaitGroup
+	// lastWrite is the end of every write when the server stops, else zero
+	lastWrite time.Time
 }
 
 // Server represents the LDAP server (placeholder for now).
@@ -84,6 +87,9 @@ type Server struct {
 	Logger logging.Logger
 	// Timeouts returns the current limits. Without it there are none.
 	Timeouts func() Timeouts
+	// Stopping ends when the server stops. Then each connection ends after the
+	// change that it runs. Without it the connections do not follow the server.
+	Stopping context.Context
 }
 
 // NewConnection creates a new Connection for the given network connection.
@@ -125,6 +131,9 @@ func NewConnection(conn net.Conn, server *Server) *Connection {
 // this one runs the operations, so a client can stop a search that still runs. No
 // work for the connection is left when Handle returns.
 func (c *Connection) Handle() {
+	// This runs at once when the server already stops.
+	defer context.AfterFunc(c.stopping(), c.stop)()
+
 	// Log connection established (debug level - not audit relevant)
 	c.logger.Debug("connection established",
 		"client", c.conn.RemoteAddr().String(),
@@ -134,6 +143,9 @@ func (c *Connection) Handle() {
 	reader.Go(c.read)
 	c.work()
 	c.persistent.Wait()
+	if c.stopping().Err() != nil && !c.isClosed() {
+		c.Disconnect(ldap.ResultUnavailable, "the server stops")
+	}
 	c.finish()
 	reader.Wait()
 }
@@ -718,7 +730,7 @@ func (c *Connection) write(msg *ldap.LDAPMessage, allowed func() bool) error {
 	if c.isClosed() {
 		return ErrConnectionClosed
 	}
-	if err = c.conn.SetWriteDeadline(deadline(c.timeouts().Write)); err == nil {
+	if err = c.setWriteDeadline(); err == nil {
 		_, err = c.conn.Write(data)
 	}
 	if err != nil {

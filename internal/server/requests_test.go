@@ -20,6 +20,7 @@ type slowServer struct {
 	added    chan struct{}
 	ended    chan struct{} // Handle has returned.
 	client   net.Conn
+	stop     context.CancelFunc // stops the server
 }
 
 func startSlowServer(t *testing.T) *slowServer {
@@ -44,9 +45,12 @@ func startSlowServer(t *testing.T) *slowServer {
 	client, server := net.Pipe()
 	s.client = client
 	testutil.NoError(t, client.SetDeadline(time.Now().Add(10*time.Second)))
+	stopping, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	s.stop = stop
 	go func() {
 		defer close(s.ended)
-		NewConnection(server, &Server{Handler: handler}).Handle()
+		NewConnection(server, &Server{Handler: handler, Stopping: stopping}).Handle()
 	}()
 	t.Cleanup(func() { testutil.Close(t, client) })
 	return s
@@ -59,7 +63,18 @@ func (s *slowServer) send(t *testing.T, message []byte) {
 
 func (s *slowServer) receive(t *testing.T) *ldap.LDAPMessage {
 	t.Helper()
-	return testutil.Must(NewConnection(s.client, nil).ReadMessage())(t)
+	return receiveMessage(t, s.client)
+}
+
+// fixedDeadline keeps the deadline of the test. A pipe also refuses a new one when
+// the other end has closed.
+type fixedDeadline struct{ net.Conn }
+
+func (fixedDeadline) SetReadDeadline(time.Time) error { return nil }
+
+func receiveMessage(t *testing.T, client net.Conn) *ldap.LDAPMessage {
+	t.Helper()
+	return testutil.Must(NewConnection(fixedDeadline{client}, nil).ReadMessage())(t)
 }
 
 func abandonMessage(t *testing.T, messageID, target int) []byte {

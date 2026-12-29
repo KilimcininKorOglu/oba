@@ -30,6 +30,8 @@ sudo systemctl stop oba
 kill -TERM $(pidof oba)
 ```
 
+A change that already runs is completed and answered. Searches stop and waiting requests are dropped. Each LDAP client gets a Notice of Disconnection with the result `unavailable`, so idle clients do not delay the stop.
+
 ### Checking Server Status
 
 ```bash
