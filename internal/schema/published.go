@@ -17,7 +17,7 @@ const (
 	// standardModified is the time of the present version. Clients keep the
 	// schema until this time changes, so set it with each change of a built-in
 	// definition. A test compares it with the definitions.
-	standardModified = "20261229122000Z"
+	standardModified = "20261229150700Z"
 
 	timeLayout = "20060102150405Z"
 

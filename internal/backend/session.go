@@ -275,7 +275,7 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 		}
 	}
 	for name, values := range stored.Attributes {
-		if !isPasswordAttribute(name) {
+		if !isSecret(name) {
 			add(name, values...)
 		}
 	}
@@ -527,12 +527,12 @@ func (b *ObaBackend) equalTo(name, value string) func(stored string) bool {
 }
 
 // comparable returns the names of the attributes of the entry that the wanted
-// one covers and that the user may compare.
+// one covers and that the user may compare. Nobody can compare an old password.
 func (s *Session) comparable(entry *Entry, key schema.Key, wanted schema.Description) []string {
 	types := s.backend.attributeTypes()
 	return slices.DeleteFunc(entry.AttributeNames(), func(name string) bool {
 		description, known := types.Describe(name)
-		return !known || !types.Covers(wanted, description) || !entry.HasAttribute(name) ||
+		return !known || isPasswordHistory(name) || !types.Covers(wanted, description) || !entry.HasAttribute(name) ||
 			s.require(acl.Compare, key, name) != nil
 	})
 }
@@ -549,7 +549,7 @@ func (b *ObaBackend) comparePassword(entry *Entry, names []string, value string)
 	if !matches {
 		b.RecordAuthFailure(entry.DN)
 	}
-	return matches, nil
+	return matches && b.passwordExpired(entry) == nil, nil
 }
 
 // UnlockAccount unlocks an account. The user needs the write right on the

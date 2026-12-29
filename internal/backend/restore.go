@@ -32,6 +32,7 @@ var restoredAttributes = []string{
 	strings.ToLower(AttrEntryUUID),
 	strings.ToLower(AttrCreateTimestamp), strings.ToLower(AttrCreatorsName),
 	strings.ToLower(AttrModifyTimestamp), strings.ToLower(AttrModifiersName),
+	attrPasswordChanged, attrPasswordHistory,
 }
 
 // derivedAttributes are the attributes that the server finds itself. What a backup says
@@ -136,7 +137,8 @@ func (r *Restore) prepare(entry *Entry) (add replica.Add, err error) {
 	if entry, err = b.completeEntry(entry, name); err != nil {
 		return add, err
 	}
-	if err := b.protectEntry(entry, ""); err != nil {
+	// The policy holds for a user who chooses a password, not for a backup.
+	if err := b.protectEntry(entry, b.rootDN); err != nil {
 		return add, err
 	}
 	if err := b.checkEntry(entry); err != nil {
@@ -169,16 +171,33 @@ func (b *ObaBackend) restoreOwnValues(entry *Entry) error {
 		case !at.IsReadOnly():
 		case !slices.Contains(restoredAttributes, name):
 			return fmt.Errorf("%w: %s", ErrReadOnlyAttribute, at.Name)
-		case len(entry.Attributes[name]) != 1 || !b.attributeTypes().HasSyntax(at, []byte(entry.Attributes[name][0])):
+		case !b.isOwnValue(at, name, entry.Attributes[name]):
 			return fmt.Errorf("%w: %s", ErrInvalidValue, at.Name)
 		}
 	}
 	created := NewEntry(entry.DN)
 	SetOperationalAttrs(created, OpAdd, "")
+	if len(passwordsOf(entry)) > 0 {
+		created.SetAttribute(attrPasswordChanged, FormatTimestamp(b.now()))
+	}
 	for name, values := range created.Attributes {
 		if _, given := entry.Attributes[name]; !given {
 			entry.Attributes[name] = values
 		}
 	}
 	return nil
+}
+
+// isOwnValue tells if a server can have written the values.
+func (b *ObaBackend) isOwnValue(at *schema.AttributeType, name string, values []string) bool {
+	if name == attrPasswordHistory {
+		return !slices.ContainsFunc(values, func(value string) bool {
+			_, valid := historyHash(value)
+			return !valid
+		})
+	}
+	if len(values) != 1 || !b.attributeTypes().HasSyntax(at, []byte(values[0])) {
+		return false
+	}
+	return name != attrPasswordChanged || !ParseTimestamp(values[0]).IsZero()
 }

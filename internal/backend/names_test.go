@@ -135,7 +135,7 @@ func TestSelectReturnsStandardNames(t *testing.T) {
 	}))
 	entry := testutil.Must(b.As(testRootDN).Get(testAliceDN))(t)
 	user := []string{"cn", "cn;lang-tr", "givenName", "objectClass", "sn", "sn;lang-en-us", "uid", "userCertificate;binary"}
-	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "obaChangeIndex", "obaDisabled", "structuralObjectClass", "subschemaSubentry"}
+	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "obaChangeIndex", "obaDisabled", "pwdChangedTime", "structuralObjectClass", "subschemaSubentry"}
 	all := slices.Sorted(slices.Values(append(slices.Clone(user), operational...)))
 	for name, tt := range map[string]struct{ requested, want []string }{
 		"no list":            {nil, user},

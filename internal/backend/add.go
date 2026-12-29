@@ -105,6 +105,7 @@ func (b *ObaBackend) newEntry(entry *Entry, bindDN string) (*storage.Entry, erro
 	if err := b.protectEntry(entry, bindDN); err != nil {
 		return nil, err
 	}
+	b.notePasswordChange(nil, entry)
 	if err := b.checkEntry(entry); err != nil {
 		return nil, err
 	}

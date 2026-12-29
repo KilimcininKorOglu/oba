@@ -61,7 +61,11 @@ func (h *ldapHandlers) login(name, password string) *server.BindResult {
 	if h.backend.IsAccountLocked(name) {
 		return refuseLogin(name, "account is locked due to too many failed attempts")
 	}
-	if err := h.backend.Bind(name, password); err != nil {
+	err := h.backend.Bind(name, password)
+	if errors.Is(err, backend.ErrPasswordExpired) {
+		return refuseLogin(name, "the password has expired") // It is no wrong password.
+	}
+	if err != nil {
 		h.backend.RecordAuthFailure(name)
 		return refuseLogin(name, "invalid credentials")
 	}

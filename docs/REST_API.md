@@ -480,6 +480,8 @@ If the password is correct but the account is disabled:
 
 A locked account gets the error `account_locked`. Too many failed logins or `oba user lock` lock an account.
 
+A correct password that is older than `security.passwordPolicy.maxAge` gets the error `password_expired`. See [Expired Passwords](security.md#expired-passwords).
+
 #### Example
 
 ```bash
@@ -2368,7 +2370,8 @@ All errors are returned as JSON with consistent structure.
 | `invalid_credentials`          | 401         | Invalid DN or password                                               |
 | `account_disabled`             | 401         | Account has been disabled                                            |
 | `account_locked`               | 401         | Account is locked                                                    |
-| `password_refused`             | 400         | New password breaks the password policy                              |
+| `password_expired`             | 401         | Password is older than the policy allows                             |
+| `password_refused`             | 400         | New password breaks the password policy or was used before           |
 | `insufficient_access`          | 403         | No ACL rule allows the operation                                     |
 | `forbidden`                    | 403         | Endpoint is only for the administrator                               |
 | `read_only_entry`              | 403         | Only the server changes the entry `cn=subschema`                     |

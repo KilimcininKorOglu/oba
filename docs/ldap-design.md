@@ -64,6 +64,22 @@ A connection without a request stays open, because connection pools and persiste
 
 The server refuses a bind with a password on a connection without TLS with `confidentialityRequired`, before it looks at the password (RFC 4513, 2 and 6.3.3). `security.allowPlaintextBind: true` turns this off. The Docker files for tests set it, because they have no certificate for LDAP.
 
+### Age and History of Passwords
+
+The entry holds the state of its password in two attributes of draft-behera-ldap-password-policy-11 (5.3.2 and 5.3.5). Only the server sets them.
+
+| Attribute        | Content                                                                 |
+|------------------|-------------------------------------------------------------------------|
+| `pwdChangedTime` | Time of the last change of the password                                 |
+| `pwdHistory`     | Hashes of the passwords before, oldest first, with the time of each end |
+
+- **Writing**: the leader compares `userPassword` before and after each change, so every way to change a password has the same effect. It always sets `pwdChangedTime`, also without a policy, so a later `maxAge` works for passwords from before. It keeps `historyCount` old hashes and drops the others at the next change of the password.
+- **Secret**: `pwdHistory` is protected like `userPassword`. No search, filter, compare, copy or stream shows or tests it, not even for the administrator.
+- **Reuse**: with a `historyCount` above 0, the present password and the `historyCount` passwords before it are refused with `constraintViolation`. The check comes last, so the answer to a wrong old password tells nothing about the new one. `rootDN` is exempt, as from the other rules of the policy.
+- **Work outside the lock**: a comparison with a hash is slow on purpose. The leader makes the comparisons before it locks the entry. In the lock it repeats only those with hashes that it has not seen.
+- **Expiry**: a login with a password that is older than `maxAge` gets `invalidCredentials` with the message `the password has expired`. The server says this only after the right password, and it does not count as a failed login. A compare with an expired password is false. A login with a certificate or a REST token uses no password, so it has no expiry. `rootDN` has its password in the configuration, so it does not expire. An entry without `pwdChangedTime` does not expire.
+- **New password after the expiry**: the Password Modify operation (RFC 3062) also works on a TLS connection without a login, when the request names the user and holds the old password. The server checks that password like a login, with the lock and the count of failed logins, and all wrong requests get the same answer. The change then has the rights of the named user. This is no way around a closed account.
+
 ### SASL
 
 The bind handler decides which user is logged in. The name in a SASL bind request has no effect (RFC 4513, 5.2.1.2). The server supports two mechanisms and shows in `supportedSASLMechanisms` only those that the present connection can use:
@@ -199,7 +215,7 @@ A program can keep a copy of a part of the directory and ask only for what chang
 - **Reading**: a line that the reader does not understand stops it with the number of the line. A file without a version line is accepted, and so is a value in UTF-8 without base64, because many programs write such files.
 - **Changes**: a record with `changetype` or `control` is refused. A change needs a running server, so `ldapmodify` is the program for such a file, also for the `increment` of RFC 4525.
 - **Values in other files**: a value such as `jpegPhoto:< file:///photo.jpg` is refused. A file from somebody else could name a file with secrets, which would then be readable in the directory. The operator can allow it with `--file-urls`, for file URLs with a full path.
-- **Restore**: the entries go through the schema check and the replicated log of a single server, like new ones. They keep `entryUUID`, the times and the names of their authors. What is missing gets a new value, and what the server finds itself, such as `structuralObjectClass`, is not taken from the file. Two entries with one `entryUUID` are refused. A password in plain text is stored as a hash.
+- **Restore**: the entries go through the schema check and the replicated log of a single server, like new ones. They keep `entryUUID`, the times, the names of their authors and the age and history of their passwords. The password policy does not check the passwords of a backup. What is missing gets a new value, and what the server finds itself, such as `structuralObjectClass`, is not taken from the file. Two entries with one `entryUUID` are refused. A password in plain text is stored as a hash.
 - **All or nothing**: the restore builds the database in a directory of its own and moves it to its place at the end. It refuses a data directory that already holds a database.
 - The file does not hold the settings, the access rules, the own schema and the failed logins. The own schema comes from `directory.schemaFile`.
 

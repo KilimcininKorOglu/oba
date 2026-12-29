@@ -198,7 +198,12 @@ func TestRefusedPasswordChanges(t *testing.T) {
 		want   ldap.ResultCode
 	}{
 		{"no TLS", connectAs(t, srv, aliceDN, userSecret), passwordRequest(nil, userSecret, newSecret), ldap.ResultConfidentialityRequired},
-		{"no login", anonymous, passwordRequest(aliceDN, userSecret, newSecret), ldap.ResultUnwillingToPerform},
+		{"no login and no TLS", connect(t, srv), passwordRequest(aliceDN, userSecret, newSecret), ldap.ResultConfidentialityRequired},
+		{"no login and no user", anonymous, passwordRequest(nil, userSecret, newSecret), ldap.ResultUnwillingToPerform},
+		{"no login and no old password", anonymous, passwordRequest(aliceDN, nil, newSecret), ldap.ResultUnwillingToPerform},
+		{"no login and a wrong old password", anonymous, passwordRequest(aliceDN, "wrong", newSecret), ldap.ResultInvalidCredentials},
+		{"no login and an unknown user", anonymous, passwordRequest(carolDN, userSecret, newSecret), ldap.ResultInvalidCredentials},
+		{"no login and a password against the policy", anonymous, passwordRequest(aliceDN, userSecret, "short"), ldap.ResultConstraintViolation},
 		{"wrong old password", alice, passwordRequest(nil, "wrong", newSecret), ldap.ResultInvalidCredentials},
 		{"empty old password", alice, passwordRequest(nil, "", newSecret), ldap.ResultInvalidCredentials},
 		{"stored hash as the old password", alice, passwordRequest(nil, string(stored[0]), newSecret), ldap.ResultInvalidCredentials},

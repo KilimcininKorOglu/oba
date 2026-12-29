@@ -82,12 +82,15 @@ func (t *Transaction) receive(reply []byte) error {
 // commit makes the changes of a transaction on the leader. Each one is checked
 // against the result of those before it.
 func (b *ObaBackend) commit(ctx context.Context, w replica.Writer, r *request) error {
-	hashes := b.hashPasswords(r)
-	err := w.WriteTree(ctx, func() (replica.Operation, error) {
+	hashes, tests, err := b.hashPasswords(r)
+	if err != nil {
+		return err
+	}
+	err = w.WriteTree(ctx, func() (replica.Operation, error) {
 		t := &trial{}
 		err := b.store.Try(func(txn any, do func(replica.Operation) error) error {
 			t.do = do
-			inside := &ObaBackend{shared: b.shared, txn: txn, hashes: hashes}
+			inside := &ObaBackend{shared: b.shared, txn: txn, hashes: hashes, tests: tests}
 			return t.run(ctx, inside.As(r.User), r.Updates)
 		})
 		if err != nil {
@@ -101,11 +104,12 @@ func (b *ObaBackend) commit(ctx context.Context, w replica.Writer, r *request) e
 	return backendError(err)
 }
 
-// hashPasswords returns hashes for the new passwords of a transaction. A hash takes
-// long, and no other change can run during the trial. It hashes only what the user
-// may write. Everything else fails in the trial, or gets its hash there.
-func (b *ObaBackend) hashPasswords(r *request) map[string][]string {
-	hashes := make(map[string][]string)
+// hashPasswords returns hashes for the new passwords of a transaction and compares
+// them with the used ones. Both take long, and no other change can run during the
+// trial. It works only on what the user may write. Everything else fails in the
+// trial, or gets its hash and its comparison there.
+func (b *ObaBackend) hashPasswords(r *request) (hashes map[string][]string, tests passwordTests, err error) {
+	hashes, tests = make(map[string][]string), make(passwordTests)
 	user := b.As(r.User)
 	for i := range r.Updates {
 		if user.permit(&r.Updates[i]) != nil {
@@ -119,8 +123,24 @@ func (b *ObaBackend) hashPasswords(r *request) map[string][]string {
 				hashes[value] = append(hashes[value], hash)
 			}
 		}
+		if err := b.testPasswords(&r.Updates[i], r.User, tests); err != nil {
+			return nil, nil, err
+		}
 	}
-	return hashes
+	return hashes, tests, nil
+}
+
+// testPasswords compares the new passwords of a modify with the used ones.
+func (b *ObaBackend) testPasswords(r *request, bindDN string, tests passwordTests) error {
+	if r.Action != modifyAction {
+		return nil
+	}
+	name, err := b.entryName(r.DN)
+	if err != nil {
+		return err
+	}
+	early := &ObaBackend{shared: b.shared, tests: tests}
+	return early.policedPasswords(r.Changes, bindDN).prepare(early, name.Key())
 }
 
 // newPasswords returns the passwords that a change stores.

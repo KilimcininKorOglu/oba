@@ -165,7 +165,7 @@ func TestEachChangeGetsALaterTime(t *testing.T) {
 // Clients see a changed built-in definition only with a new standardModified. When
 // this fails, set standardModified to the present time and the sum to the new one.
 func TestStandardTimeBelongsToTheDefinitions(t *testing.T) {
-	const wantTime, wantSum = "20261229122000Z", "8b625f7d7991f8e9"
+	const wantTime, wantSum = "20261229150700Z", "ecfc7071267e37bf"
 	published := Default().Definitions()
 	hash := sha256.New()
 	for _, attribute := range slices.Sorted(maps.Keys(published)) {

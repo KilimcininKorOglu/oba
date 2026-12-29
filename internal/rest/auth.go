@@ -92,12 +92,14 @@ func (a *Authenticator) checkPassword(dn, password string) error {
 	if a.backend.IsAccountLocked(dn) {
 		return backend.ErrAccountLocked
 	}
-	if err := a.backend.Bind(dn, password); err != nil {
+	err := a.backend.Bind(dn, password)
+	switch {
+	case err == nil:
+		a.backend.RecordAuthSuccess(dn)
+	case !errors.Is(err, backend.ErrPasswordExpired): // An expired password is no wrong one.
 		a.backend.RecordAuthFailure(dn)
-		return err
 	}
-	a.backend.RecordAuthSuccess(dn)
-	return nil
+	return err
 }
 
 // credentials returns the scheme of the request in lower case (RFC 9110, 11.1)
@@ -153,11 +155,14 @@ func refuseLogin(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, status, code, message)
 		return
 	}
-	message = err.Error()
-	switch scheme, _ := credentials(r); scheme {
-	case "bearer":
+	expired := errors.Is(err, backend.ErrPasswordExpired) // Only its owner learns it.
+	if !expired {
+		message = err.Error()
+	}
+	switch scheme, _ := credentials(r); {
+	case scheme == "bearer":
 		w.Header().Set("WWW-Authenticate", bearerChallenge+`, error="invalid_token"`)
-	case "basic":
+	case scheme == "basic" && !expired:
 		message = "invalid credentials" // It does not tell if the account exists.
 	}
 	writeError(w, http.StatusUnauthorized, "unauthorized", message)

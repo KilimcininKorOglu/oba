@@ -181,9 +181,14 @@ ldappasswd -x -H ldap://localhost:389 -ZZ \
 ldappasswd -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   "uid=alice,ou=users,dc=example,dc=com"
+
+# Change an expired password. There is no login, so the old password is required
+ldappasswd -x -H ldap://localhost:389 -ZZ \
+  -A -S "uid=alice,ou=users,dc=example,dc=com"
 ```
 
 - The user needs the `write` right on `userPassword`, and the password policy applies.
+- Without a login the request must name the user and hold the old password. The change then has the rights of that user.
 - When the client sends the old password, it must be right. A wrong one counts as a failed login.
 - The new password replaces all passwords of the user.
 - `rootDN` has its password in the configuration file, so this operation cannot change it.

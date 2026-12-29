@@ -18,13 +18,19 @@ var ErrPasswordRefused = errors.New("backend: password refused")
 
 var errHashNotAllowed = errors.New("the password policy cannot check a hash")
 
-// isPasswordAttribute tells if the attribute holds passwords, by any name of its
+// isPasswordAttribute tells if the attribute holds passwords.
+func isPasswordAttribute(name string) bool { return standardType(name) == PasswordAttribute }
+
+// standardType returns the type of an attribute in lower case, for any name of the
 // type. An option, such as ";x-old", does not change the type (RFC 4512, 2.5).
 // It asks the standard schema, so no other schema can turn the protection off.
-func isPasswordAttribute(name string) bool {
+func standardType(name string) string {
 	base, _, _ := strings.Cut(name, ";")
 	at := schema.Default().GetAttributeType(strings.TrimSpace(base))
-	return at != nil && strings.EqualFold(at.Name, PasswordAttribute)
+	if at == nil {
+		return ""
+	}
+	return strings.ToLower(at.Name)
 }
 
 // protectPasswords checks new passwords against the password policy and returns

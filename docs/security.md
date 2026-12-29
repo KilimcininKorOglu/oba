@@ -210,6 +210,20 @@ Run the commands as the user of the server, so that it can read the new files. T
 | maxAge           | 90d               | Password expiration period        |
 | historyCount     | 5                 | Prevent reuse of recent passwords |
 
+The policy holds for users. `rootDN` can set every password, and its own password in the configuration does not expire.
+
+### Expired Passwords
+
+A password that is older than `maxAge` no longer logs in. The LDAP answer is `invalidCredentials` with the message `the password has expired`, and the REST API answers with `password_expired`. Only a client with the right password gets this reason, and it does not count as a failed login.
+
+- The user sets a new password with `ldappasswd` and the old password, without a login. See [Password Modify](operations.md#password-modify-rfc-3062). An administrator can also reset it.
+- The age counts from the last change of the password, also when the policy was off at that time. `pwdChangedTime` of the entry shows it. A password that was set before the server kept this time does not expire until its next change.
+- Open LDAP connections and REST tokens keep working until they end. A login with a certificate does not expire.
+
+### Password History
+
+With `historyCount: 5` a user cannot take the present password or one of the 5 before it. The server keeps the hashes of the old passwords in `pwdHistory`, which nobody can read or search. Old passwords count only from the time when the setting was on.
+
 ### Password Storage
 
 Write a password to `userPassword` in plain text, over TLS. Oba stores its PBKDF2-SHA512 hash with 210,000 iterations and a random salt (`{PBKDF2-SHA512}210000$...`). A search, a filter or the REST API never returns or matches `userPassword`, not even for the administrator.

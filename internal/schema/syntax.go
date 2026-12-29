@@ -25,6 +25,7 @@ const (
 	SyntaxInteger         = "1.3.6.1.4.1.1466.115.121.1.27"
 	SyntaxBoolean         = "1.3.6.1.4.1.1466.115.121.1.7"
 	SyntaxGeneralizedTime = "1.3.6.1.4.1.1466.115.121.1.24"
+	SyntaxOctetString     = "1.3.6.1.4.1.1466.115.121.1.40"
 )
 
 // syntaxCheck tells if a value has the form of a syntax.
@@ -59,7 +60,7 @@ var syntaxChecks = map[string]syntaxCheck{
 	"1.3.6.1.4.1.1466.115.121.1.37": isDefinition(parseObjectClass),
 	"1.3.6.1.4.1.1466.115.121.1.38": hasForm(identifierForm),
 	"1.3.6.1.4.1.1466.115.121.1.39": isOtherMailbox,
-	"1.3.6.1.4.1.1466.115.121.1.40": isAnything,
+	SyntaxOctetString:               isAnything,
 	"1.3.6.1.4.1.1466.115.121.1.41": isPostalAddress,
 	"1.3.6.1.4.1.1466.115.121.1.44": plain(isPrintable),
 	"1.3.6.1.4.1.1466.115.121.1.50": plain(isTelephoneNumber),

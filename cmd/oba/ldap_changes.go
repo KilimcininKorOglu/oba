@@ -109,14 +109,17 @@ func (h *ldapHandlers) changeResult(session *backend.Session, options ldap.Optio
 
 // changePassword serves the Password Modify operation (RFC 3062).
 func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.ExtendedRequest) (*server.ExtendedResponse, error) {
-	if refused := refusePasswordChange(conn, req.User); refused != nil {
-		return &server.ExtendedResponse{Result: *refused}, nil
+	if !conn.IsTLS() {
+		return server.RefuseExtended(ldap.ResultConfidentialityRequired, "a password change needs a TLS connection"), nil
 	}
 	change, err := server.ParsePasswordModifyRequest(req.Value)
 	if err != nil {
 		return server.RefuseExtended(ldap.ResultProtocolError, "invalid password modify request"), nil
 	}
-	generated, err := setPassword(sessionOf(h.backend, ldap.Options{User: req.User}), req.User, change)
+	if req.User == "" && (change.UserIdentity == nil || change.OldPassword == nil) {
+		return server.RefuseExtended(ldap.ResultUnwillingToPerform, "a password change needs a login, or the user and the old password"), nil
+	}
+	generated, err := h.newPassword(req.User, change)
 	if err != nil {
 		return &server.ExtendedResponse{Result: *operationResult(err)}, nil
 	}
@@ -127,9 +130,18 @@ func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.Exten
 	return response, err
 }
 
-// refusePasswordChange returns the reason why the user cannot change a password on
-// the connection, or nil. The operation does not protect the passwords by itself, so
-// it needs TLS.
+// newPassword changes a password. Without a login the old password proves who the
+// client is, so a user with an expired one can still change it.
+func (h *ldapHandlers) newPassword(user string, change *server.PasswordModifyRequest) (generated string, err error) {
+	if user == "" {
+		return h.backend.ChangePasswordOf(string(change.UserIdentity), string(change.OldPassword), optional(change.NewPassword))
+	}
+	return setPassword(sessionOf(h.backend, ldap.Options{User: user}), user, change)
+}
+
+// refusePasswordChange returns the reason why a transaction cannot change a password
+// on the connection, or nil. The operation does not protect the passwords by itself,
+// so it needs TLS.
 func refusePasswordChange(conn *server.Connection, user string) *server.OperationResult {
 	switch {
 	case !conn.IsTLS():

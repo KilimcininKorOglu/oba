@@ -282,6 +282,8 @@ security:
     historyCount: 5
 ```
 
+See [Expired Passwords](security.md#expired-passwords) and [Password History](security.md#password-history) for the effect of `maxAge` and `historyCount`.
+
 ### Rate Limiting
 
 | Parameter                          | Type     | Default | Description                        |

@@ -4,6 +4,7 @@
 package backend
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -93,6 +94,9 @@ type Backend interface {
 
 	// RecordAuthSuccess records a successful authentication and clears failure history.
 	RecordAuthSuccess(dn string)
+
+	// ChangePasswordOf changes the password of a user who is not logged in.
+	ChangePasswordOf(dn, oldPassword string, newPassword *string) (generated string, err error)
 }
 
 // ObaBackend implements the Backend interface on a replicated database.
@@ -100,9 +104,11 @@ type ObaBackend struct {
 	*shared
 
 	// Only the changes of a Transaction have these. The backend reads through txn,
-	// which shows the changes before, and takes new hashes from hashes.
+	// which shows the changes before, and takes new hashes from hashes and the
+	// results of comparisons from tests.
 	txn    any
 	hashes map[string][]string
+	tests  passwordTests
 }
 
 // shared is the state of a backend.
@@ -115,6 +121,7 @@ type shared struct {
 	accessPolicy AccessPolicy
 	recent       recentLogins
 	loginWriter  sync.WaitGroup
+	now          func() time.Time // For the age of the passwords
 
 	// Security settings (hot-reloadable)
 	rateLimitEnabled  bool
@@ -132,6 +139,7 @@ func NewBackend(store Store, feed *ChangeFeed, cfg *config.Config) *ObaBackend {
 		data:         store.Data(),
 		changeStream: feed,
 		recent:       newRecentLogins(),
+		now:          time.Now,
 	}}
 
 	if cfg != nil {
@@ -222,7 +230,7 @@ func (b *ObaBackend) Bind(dn, password string) error {
 	if err := verifyEntryPassword(entry, password); err != nil {
 		return err
 	}
-	return b.accountClosed(entry)
+	return cmp.Or(b.accountClosed(entry), b.passwordExpired(entry))
 }
 
 // accountEntry returns the entry of a user. An entry that another server holds is

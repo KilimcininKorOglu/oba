@@ -48,8 +48,11 @@ func (s *Session) modify(ctx context.Context, w replica.Writer, dn string, chang
 	if err != nil {
 		return err
 	}
-	changes, err = s.backend.protectChanges(changes, bindDN)
-	if err != nil {
+	passwords := s.backend.policedPasswords(changes, bindDN)
+	if changes, err = s.backend.protectChanges(changes, bindDN); err != nil {
+		return err
+	}
+	if err := passwords.prepare(s.backend, name.Key()); err != nil {
 		return err
 	}
 	return write(ctx, w, name.Key(), func() (replica.Operation, error) {
@@ -57,19 +60,28 @@ func (s *Session) modify(ctx context.Context, w replica.Writer, dn string, chang
 		if err != nil {
 			return nil, err
 		}
-		if err := s.begin(stored); err != nil {
-			return nil, err
-		}
-		if len(changes) == 0 {
-			return s.finishUnchanged(stored)
-		}
-		entry := convertFromStorageEntry(stored)
-		if err := s.backend.change(entry, changes, bindDN); err != nil {
-			return nil, err
-		}
-		after := convertToStorageEntry(entry)
-		return s.finish(replica.Modify{Entry: after}, after)
+		return s.modified(stored, changes, passwords, bindDN)
 	})
+}
+
+// modified returns the operation that makes the changes to the stored entry.
+func (s *Session) modified(stored *storage.Entry, changes []Modification, passwords newPasswords, bindDN string) (replica.Operation, error) {
+	if err := s.begin(stored); err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return s.finishUnchanged(stored)
+	}
+	entry := convertFromStorageEntry(stored)
+	used := s.backend.usedPasswords(entry)
+	if err := s.backend.change(entry, changes, bindDN); err != nil {
+		return nil, err
+	}
+	if err := passwords.checkReuse(used); err != nil {
+		return nil, err
+	}
+	after := convertToStorageEntry(entry)
+	return s.finish(replica.Modify{Entry: after}, after)
 }
 
 // finishUnchanged ends a modify without changes. Only the copies need a place in
@@ -83,9 +95,11 @@ func (s *Session) finishUnchanged(stored *storage.Entry) (replica.Operation, err
 
 // change makes the changes of the user bindDN to an entry and checks the result.
 func (b *ObaBackend) change(entry *Entry, changes []Modification, bindDN string) error {
+	before := passwordsOf(entry)
 	if err := b.applyChanges(entry, changes); err != nil {
 		return err
 	}
+	b.notePasswordChange(before, entry)
 	SetOperationalAttrs(entry, OpModify, bindDN)
 	return b.checkEntry(entry)
 }

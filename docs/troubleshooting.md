@@ -138,14 +138,14 @@ ldapwhoami -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W -v
 
 #### Common Causes
 
-| Cause              | Solution                              |
-|--------------------|---------------------------------------|
-| Wrong password     | Verify password, reset if necessary   |
-| Wrong DN format    | Check DN syntax and case sensitivity  |
-| Account locked     | Unlock with `oba user unlock`         |
-| No TLS (code 13)   | Use LDAPS or StartTLS (`-ZZ`)         |
-| Password expired   | Reset password with `oba user passwd` |
-| ACL denying access | Review ACL configuration              |
+| Cause              | Solution                             |
+|--------------------|--------------------------------------|
+| Wrong password     | Verify password, reset if necessary  |
+| Wrong DN format    | Check DN syntax and case sensitivity |
+| Account locked     | Unlock with `oba user unlock`        |
+| No TLS (code 13)   | Use LDAPS or StartTLS (`-ZZ`)        |
+| Password expired   | Set a new one with `ldappasswd`      |
+| ACL denying access | Review ACL configuration             |
 
 ### Account Locked Out
 

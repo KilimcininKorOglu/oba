@@ -20,6 +20,7 @@ var ldapResults = []struct {
 	{ErrInsufficientAccess, ldap.ResultInsufficientAccessRights, "insufficient access rights"},
 	{ErrMayNotActAs, ldap.ResultAuthorizationDenied, "the user may not work in the name of the other one"},
 	{ErrInvalidCredentials, ldap.ResultInvalidCredentials, "invalid credentials"},
+	{ErrPasswordExpired, ldap.ResultInvalidCredentials, "the password has expired"},
 	{ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
 	{ErrNoParent, ldap.ResultNoSuchObject, "the parent entry does not exist"},
 	{ErrNewSuperiorNotFound, ldap.ResultNoSuchObject, "the new superior does not exist"},

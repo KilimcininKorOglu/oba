@@ -65,8 +65,8 @@ logging:
     dbPath: "./data/log"
     # Maximum number of log entries to keep in active database
     maxEntries: 100000
-    # Maximum age of logs before archiving (e.g., 7d, 24h)
-    maxAge: 7d
+    # Not applied: only maxEntries moves entries to the archive
+    maxAge: 0
     # Directory for archived logs (empty = no archiving)
     archiveDir: "./data/log/archive"
     # Compress archive files with gzip
@@ -94,9 +94,9 @@ security:
     requireDigit: true
     # Require at least one special character
     requireSpecial: false
-    # Password expiration (0 = never expires)
+    # Longest age of a password, such as 90d (0 = never expires)
     maxAge: 0
-    # Number of old passwords to remember (0 = no history)
+    # Number of old passwords that a user cannot take again (0 = no history)
     historyCount: 0
 
   # Rate limiting / account lockout settings (hot-reloadable)
