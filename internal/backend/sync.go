@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -87,17 +88,25 @@ type syncCookie struct {
 	content  []byte // A hash of what decides about the content
 }
 
+// cookieText makes a cookie text without a slash, so that it can be an argument of
+// a command such as ldapsearch.
+var cookieText = base64.RawURLEncoding.Strict()
+
 func (c syncCookie) encode() []byte {
 	w := &wire.Writer{}
 	w.Byte(syncCookieVersion)
 	w.Bytes(c.origin[:])
 	w.Uint(c.position)
 	w.Bytes(c.content)
-	return w.Data()
+	return cookieText.AppendEncode(nil, w.Data())
 }
 
 // decodeSyncCookie returns false for a cookie that this server does not know.
-func decodeSyncCookie(data []byte) (cookie syncCookie, valid bool) {
+func decodeSyncCookie(text []byte) (cookie syncCookie, valid bool) {
+	data, err := cookieText.AppendDecode(nil, text)
+	if err != nil {
+		return cookie, false
+	}
 	r := wire.NewReader(data)
 	version := r.Byte()
 	valid = copy(cookie.origin[:], r.Bytes()) == len(cookie.origin)

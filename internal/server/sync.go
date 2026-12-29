@@ -407,6 +407,5 @@ func (s *syncSearch) finish(changes *SyncChanges, result *OperationResult) {
 	s.conn.logger.Info("synchronization ended",
 		"base_dn", s.req.BaseObject,
 		"result_code", result.ResultCode.String(),
-		"changed", len(changes.Changed),
 		"error", errors.Join(err, s.msg.ctx.Err()))
 }

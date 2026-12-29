@@ -1,11 +1,12 @@
 package main
 
 import (
-	"bytes"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -102,9 +103,9 @@ func (d *directoryCopy) mustPoll(controls ...ldap.Control) {
 }
 
 // persist starts a search that stays open and reads the refresh.
-func (d *directoryCopy) persist() {
+func (d *directoryCopy) persist(controls ...ldap.Control) {
 	d.t.Helper()
-	d.send(refreshAndPersist, false)
+	d.send(refreshAndPersist, false, controls...)
 	for !d.persisting {
 		if code, over := d.read(); over {
 			d.t.Fatalf("the search ended with %v", code)
@@ -409,6 +410,13 @@ func TestLongAbsenceSendsNoEntryAgain(t *testing.T) {
 	d.checkReceived("after that")
 }
 
+// changeCookie changes the data in a cookie, which is base64 text.
+func changeCookie(t *testing.T, cookie []byte, change func([]byte) []byte) []byte {
+	t.Helper()
+	data := testutil.Must(base64.RawURLEncoding.DecodeString(string(cookie)))(t)
+	return []byte(base64.RawURLEncoding.EncodeToString(change(data)))
+}
+
 // docs/ldap-design.md: a cookie of other content or other data says nothing.
 func TestCookieOfOtherContentIsRefused(t *testing.T) {
 	srv := newDirectoryServer(t, exampleRules())
@@ -416,7 +424,7 @@ func TestCookieOfOtherContentIsRefused(t *testing.T) {
 	d := newCopy(connectAs(t, srv, aliceDN, userSecret), options)
 	d.mustPoll()
 	cookie := d.cookie
-	forged := func(change func([]byte) []byte) []byte { return change(bytes.Clone(cookie)) }
+	forged := func(change func([]byte) []byte) []byte { return changeCookie(t, cookie, change) }
 	refused := func(what string, dn, password string, options searchOptions, cookie []byte) {
 		t.Helper()
 		other := newCopy(connectAs(t, srv, dn, password), options)
@@ -460,9 +468,16 @@ func TestServerBehindTheCookieIsBusy(t *testing.T) {
 	d := newCopy(connectAs(t, srv, rootDN, rootPW), searchOptions{base: usersDN, timeLimit: 1})
 	d.mustPoll()
 	// Version, length and origin come before the position, which is still one byte.
-	d.cookie[18] += 2
+	ahead := func(steps byte) []byte {
+		return changeCookie(t, d.cookie, func(c []byte) []byte { c[18] += steps; return c })
+	}
+	good := d.cookie
+	d.cookie = ahead(50)
 	testutil.Equal(t, "position ahead", d.poll(), ldap.ResultBusy)
 
+	d.cookie = good
+	d.mustPoll()
+	d.cookie = ahead(2)
 	d.send(refreshOnly, false)
 	root.do(replaceStep(bobDN, "mail", "one@example.com"))
 	root.do(replaceStep(bobDN, "mail", "two@example.com"))
@@ -526,6 +541,9 @@ func TestOpenSearchEnds(t *testing.T) {
 		"other rules": {func(srv *LDAPServer, _ *ldapClient) {
 			testutil.NoError(t, srv.aclManager.Change(acl.InsertRule(acl.NewACL(bobDN, aliceDN, acl.Read).WithDeny(true), 0)))
 		}, syncRefreshRequired},
+		"other schema": {func(srv *LDAPServer, _ *ldapClient) {
+			testutil.NoError(t, srv.backend.AddDefinitions(t.Context(), testutil.Must(os.ReadFile(exampleSchemaFile))(t)))
+		}, syncRefreshRequired},
 		"renamed base": {func(_ *LDAPServer, root *ldapClient) { root.do(renameStep(groupsDN, "ou=teams")) }, ldap.ResultNoSuchObject},
 		"deleted base": {func(_ *LDAPServer, root *ldapClient) { root.do(deleteStep(groupsDN)) }, ldap.ResultNoSuchObject},
 	} {
@@ -538,6 +556,23 @@ func TestOpenSearchEnds(t *testing.T) {
 			d.checkReceived("before the end")
 		})
 	}
+}
+
+// An administrator closes the account of the client, or takes back its right to work
+// for a user. The open search must send nothing after that.
+func TestOpenSearchEndsWithItsRights(t *testing.T) {
+	srv := newDirectoryServer(t, proxyRules())
+	root := connectAs(t, srv, rootDN, rootPW)
+	program := newCopy(connectAs(t, srv, bobDN, userSecret), searchOptions{base: usersDN})
+	program.persist(actingAs(aliceDN))
+	testutil.NoError(t, srv.aclManager.Change(acl.RemoveRule(0)))
+	testutil.Equal(t, "result without the right", program.readEnd(), ldap.ResultAuthorizationDenied)
+	program.checkReceived("without the right")
+
+	user := newCopy(connectAs(t, srv, aliceDN, userSecret), searchOptions{base: usersDN})
+	user.persist()
+	root.do(replaceStep(aliceDN, "obaDisabled", "TRUE"))
+	user.client.checkDisconnected()
 }
 
 // The ID of an entry that the user could never find must stay hidden.

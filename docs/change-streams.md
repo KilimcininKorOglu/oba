@@ -179,6 +179,13 @@ ldapsearch -H ldap://localhost:1389 \
   -E '!sync=ro' \
   "(objectClass=*)"
 
+# Next request: only the changes since that cookie
+ldapsearch -H ldap://localhost:1389 \
+  -x -D "cn=admin,dc=example,dc=com" -w admin \
+  -b "ou=users,dc=example,dc=com" \
+  -E '!sync=ro/<cookie>' \
+  "(objectClass=*)"
+
 # The search stays open and shows each change
 ldapsearch -H ldap://localhost:1389 \
   -x -D "cn=admin,dc=example,dc=com" -w admin \
