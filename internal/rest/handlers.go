@@ -231,6 +231,13 @@ func (h *Handlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
+// HandleWhoAmI handles GET /api/v1/auth/whoami. A page that was loaded again has
+// only the cookie, which it cannot read.
+func (h *Handlers) HandleWhoAmI(w http.ResponseWriter, r *http.Request) {
+	h.requestCount.Add(1)
+	writeJSON(w, http.StatusOK, map[string]string{"dn": BindDN(r)})
+}
+
 // entryDN returns the DN in the path of the request. The router has decoded it.
 // Without a DN it writes the error and returns false.
 func entryDN(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -556,6 +563,46 @@ func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"dn": dn, "locked": locked})
+}
+
+// maxLockStatuses limits the accounts of one request.
+const maxLockStatuses = 1000
+
+// AccountLock is the lock status of one account, or the reason why it is not known.
+type AccountLock struct {
+	DN     string `json:"dn"`
+	Locked bool   `json:"locked"`
+	Error  string `json:"error,omitempty"`
+}
+
+// HandleGetLockStatuses handles POST /api/v1/lock-status. It changes nothing: the
+// DNs of many accounts do not fit in a URL.
+func (h *Handlers) HandleGetLockStatuses(w http.ResponseWriter, r *http.Request) {
+	h.requestCount.Add(1)
+
+	var body struct {
+		DNs []string `json:"dns"`
+	}
+	if !readBody(w, r, maxBodySize, &body) {
+		return
+	}
+	if len(body.DNs) == 0 || len(body.DNs) > maxLockStatuses {
+		writeError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("dns must have 1 to %d values", maxLockStatuses))
+		return
+	}
+
+	session := h.session(r)
+	accounts := make([]AccountLock, len(body.DNs))
+	for i, dn := range body.DNs {
+		accounts[i].DN = dn
+		locked, err := session.LockStatus(dn)
+		if err != nil {
+			_, accounts[i].Error, _ = mapBackendError(err)
+			continue
+		}
+		accounts[i].Locked = locked
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts})
 }
 
 // HandleModifyDN handles POST /api/v1/entries/{dn}/move

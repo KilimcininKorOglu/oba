@@ -99,6 +99,7 @@ func (s *Server) setupRoutes() {
 
 	s.router.POST("/api/v1/auth/bind", s.handlers.HandleBind)
 	s.router.POST("/api/v1/auth/logout", s.handlers.HandleLogout)
+	s.router.GET("/api/v1/auth/whoami", s.handlers.HandleWhoAmI)
 
 	s.router.GET("/api/v1/entries/{dn}", s.handlers.HandleGetEntry)
 	s.router.POST("/api/v1/entries", s.handlers.HandleAddEntry)
@@ -109,6 +110,8 @@ func (s *Server) setupRoutes() {
 	s.router.POST("/api/v1/entries/{dn}/enable", s.handlers.HandleEnableEntry)
 	s.router.POST("/api/v1/entries/{dn}/unlock", s.handlers.HandleUnlockEntry)
 	s.router.GET("/api/v1/entries/{dn}/lock-status", s.handlers.HandleGetLockStatus)
+
+	s.router.POST("/api/v1/lock-status", s.handlers.HandleGetLockStatuses)
 
 	s.router.GET("/api/v1/search", s.handlers.HandleSearch)
 	s.router.GET("/api/v1/search/stream", s.handlers.HandleStreamSearch)

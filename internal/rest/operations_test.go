@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
@@ -121,6 +122,62 @@ func TestLockStatusFollowsTheLockout(t *testing.T) {
 
 	status, _ := anonymous.send(http.MethodGet, entryPath(accessTestBob)+"/lock-status", "")
 	testutil.Equal(t, "lock status without a login", status, http.StatusUnauthorized)
+}
+
+// Each account follows the rules of its own request, so one that the caller may not
+// read tells nothing about itself and does not stop the others.
+func TestLockStatusOfManyAccounts(t *testing.T) {
+	const path = "/api/v1/lock-status"
+	s := newAccessTestServer(t)
+	s.backend.SetRateLimitConfig(true, 1, time.Hour)
+	root, bob, anonymous := requestsOf(t, s, cookieTestRootDN), requestsOf(t, s, accessTestBob), &accessTest{t: t, server: s}
+	anonymous.send(http.MethodPost, "/api/v1/auth/bind", loginBody(accessTestBob, "wrong"))
+	rules := acl.NewConfig()
+	rules.Rules = []*acl.ACL{acl.NewACL("ou=users,dc=example,dc=com", "self", acl.Read)}
+	s.backend.SetAccessPolicy(testutil.Must(acl.NewManager(&acl.ManagerConfig{EmbeddedConfig: rules}))(t))
+
+	missing := "uid=none,ou=users,dc=example,dc=com"
+	body := string(testutil.Must(json.Marshal(map[string][]string{"dns": {accessTestBob, bulkTestDN, "x", missing}}))(t))
+	for name, tt := range map[string]struct {
+		client *accessTest
+		want   []AccountLock
+	}{
+		"administrator": {root, []AccountLock{{DN: accessTestBob, Locked: true}, {DN: bulkTestDN}, {DN: "x", Error: "invalid_dn"}, {DN: missing}}},
+		"user": {bob, []AccountLock{{DN: accessTestBob, Locked: true}, {DN: bulkTestDN, Error: "insufficient_access"},
+			{DN: "x", Error: "invalid_dn"}, {DN: missing, Error: "insufficient_access"}}},
+	} {
+		status, answer := tt.client.send(http.MethodPost, path, body)
+		testutil.Equal(t, name+": status", status, http.StatusOK)
+		var got struct{ Accounts []AccountLock }
+		testutil.NoError(t, json.Unmarshal([]byte(answer), &got))
+		if !slices.Equal(got.Accounts, tt.want) {
+			t.Errorf("%s: accounts = %+v, want %+v", name, got.Accounts, tt.want)
+		}
+	}
+
+	many := string(testutil.Must(json.Marshal(map[string][]string{"dns": make([]string, 1001)}))(t))
+	for _, wrong := range []string{"{}", `{"dns":"x"}`, many} {
+		status, _ := root.send(http.MethodPost, path, wrong)
+		testutil.Equal(t, "status of a wrong request", status, http.StatusBadRequest)
+	}
+	status, _ := anonymous.send(http.MethodPost, path, body)
+	testutil.Equal(t, "status without a login", status, http.StatusUnauthorized)
+}
+
+// The panel shows the owner of the session, and only the server can read the cookie.
+func TestWhoAmIReadsTheSession(t *testing.T) {
+	s := newAccessTestServer(t)
+	const path = "/api/v1/auth/whoami"
+	testutil.Equal(t, "owner", requestsOf(t, s, accessTestBob).decode(http.MethodGet, path, "")["dn"], any(accessTestBob))
+
+	token := requestsOf(t, s, accessTestBob).token
+	for value, want := range map[string]int{token: http.StatusOK, token + "x": http.StatusUnauthorized, "": http.StatusUnauthorized} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.AddCookie(&http.Cookie{Name: "oba_token", Value: value})
+		rec := httptest.NewRecorder()
+		s.router.ServeHTTP(rec, r)
+		testutil.Equal(t, "status with a cookie", rec.Code, want)
+	}
 }
 
 // newLogServer returns a server with a log store and what its administrator

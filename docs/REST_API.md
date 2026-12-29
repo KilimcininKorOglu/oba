@@ -12,6 +12,7 @@ This document provides comprehensive documentation for the Oba LDAP Server REST 
    - [Server Statistics](#server-statistics)
    - [Recent Activities](#recent-activities)
    - [Bind (Authentication)](#bind-authentication)
+   - [Get the Session Owner](#get-the-session-owner)
    - [Get Entry](#get-entry)
    - [Search](#search)
    - [Streaming Search](#streaming-search)
@@ -23,6 +24,7 @@ This document provides comprehensive documentation for the Oba LDAP Server REST 
    - [Enable Entry](#enable-entry)
    - [Unlock Account](#unlock-account)
    - [Get Lock Status](#get-lock-status)
+   - [Get the Lock Status of Many Accounts](#get-the-lock-status-of-many-accounts)
    - [Compare](#compare)
    - [Bulk Operations](#bulk-operations)
    - [ACL Management](#acl-management)
@@ -492,6 +494,22 @@ curl -X POST http://localhost:8080/api/v1/auth/bind \
     "dn": "cn=admin,dc=example,dc=com",
     "password": "admin"
   }'
+```
+
+---
+
+### Get the Session Owner
+
+Return the DN of the user of the token or cookie. Without a valid session the answer is `401`.
+
+```
+GET /api/v1/auth/whoami
+```
+
+```json
+{
+  "dn": "cn=admin,dc=example,dc=com"
+}
 ```
 
 ---
@@ -1270,6 +1288,40 @@ curl "http://localhost:8080/api/v1/entries/uid%3Djohn%2Cou%3Dusers%2Cdc%3Dexampl
 - Returns `locked: true` if the account has exceeded the maximum failed authentication attempts
 - Lock status is separate from disabled status (obaDisabled attribute)
 - Accounts are automatically unlocked after the lockout duration expires
+
+---
+
+### Get the Lock Status of Many Accounts
+
+Check up to 1000 accounts with one request. Each account follows the access rules like a single request.
+
+#### Request
+
+```
+POST /api/v1/lock-status
+```
+
+```json
+{
+  "dns": [
+    "uid=john,ou=users,dc=example,dc=com",
+    "cn=backup,ou=services,dc=example,dc=com"
+  ]
+}
+```
+
+#### Response
+
+The accounts have the order of the request. An account that the server cannot answer for has the error code of a single request.
+
+```json
+{
+  "accounts": [
+    { "dn": "uid=john,ou=users,dc=example,dc=com", "locked": true },
+    { "dn": "cn=backup,ou=services,dc=example,dc=com", "locked": false, "error": "insufficient_access" }
+  ]
+}
+```
 
 ---
 
@@ -2796,6 +2848,7 @@ curl -X POST http://localhost:8080/api/v1/compare \
 | GET    | `/api/v1/stats`                    | Server statistics              | Yes           |
 | GET    | `/api/v1/activities`               | Recent activity log            | Admin         |
 | POST   | `/api/v1/auth/bind`                | Authenticate and get JWT       | No            |
+| GET    | `/api/v1/auth/whoami`              | Get the DN of the session      | Yes           |
 | GET    | `/api/v1/config/public`            | Get public config (baseDN)     | No            |
 | GET    | `/api/v1/entries/{dn}`             | Get single entry               | Yes           |
 | GET    | `/api/v1/search`                   | Search entries with pagination | Yes           |
@@ -2808,6 +2861,7 @@ curl -X POST http://localhost:8080/api/v1/compare \
 | POST   | `/api/v1/entries/{dn}/enable`      | Enable user account            | Yes           |
 | POST   | `/api/v1/entries/{dn}/unlock`      | Unlock locked account          | Yes           |
 | GET    | `/api/v1/entries/{dn}/lock-status` | Get account lock status        | Yes           |
+| POST   | `/api/v1/lock-status`              | Get many lock statuses         | Yes           |
 | POST   | `/api/v1/compare`                  | Compare attribute value        | Yes           |
 | POST   | `/api/v1/bulk`                     | Bulk operations                | Yes           |
 | GET    | `/api/v1/acl`                      | Get ACL configuration          | Admin         |
