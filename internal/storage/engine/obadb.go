@@ -335,9 +335,10 @@ func (db *ObaDB) Commit(txnIface any) error {
 	return db.commit(txnIface, (*tx.TxManager).CommitData)
 }
 
-// CommitLazy commits the transaction without a sync. A crash can lose it, but
-// only together with every lazy commit after it, so the database always holds
-// the result of the first commits. Sync makes them durable.
+// CommitLazy commits the transaction without a sync. Others that read the files
+// find it when it returns. A crash of the system can lose it, but only together
+// with every lazy commit after it, so the database always holds the result of the
+// first commits. Sync makes them durable.
 func (db *ObaDB) CommitLazy(txnIface any) error {
 	return db.commit(txnIface, (*tx.TxManager).CommitLazy)
 }

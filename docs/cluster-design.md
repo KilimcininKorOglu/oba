@@ -42,7 +42,7 @@ The replicated log gives the order of all changes. The database is the result of
 
 - The state machine stores the applied index in the same storage transaction as the change. After a crash, both are there or both are missing.
 - At start, the node keeps its database and applies only the log entries after the applied index. It never clears the database.
-- The log is synced to disk before a node confirms an entry. The commit of the database needs no sync of its own, because the log can repeat it.
+- The log is synced to disk before a node confirms an entry. The commit of the database needs no sync of its own, because the log can repeat it. It does write the change to the file before the client gets an answer. So a backup of a running or killed server has every confirmed change. Only a failure of the whole machine can leave the file behind the log, until the next start of the server.
 - The log is shortened only up to an index that the database has synced to disk.
 
 The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the key for the REST tokens, the failed logins, the results of recent requests and the list of recent changes. They change in the same transaction as the entries.
@@ -179,7 +179,7 @@ The log API asks all members over the cluster connection and merges the answers 
 ## Commands on the Data Directory
 
 - `oba user` writes to a stopped server only when it is the only member. In a larger cluster it refuses and names the API, because a local change would make the servers different.
-- `oba restore` creates the data of a single server with a new cluster ID. It leaves a mark in the directory, and the next start drops the old log and the old members. The new log starts after the restored data, 1000 entries and terms further than the backup. So no server can build the data from the log alone, and no entry of a new server has the same index and term. The other servers then join with empty directories and get the whole data.
+- `oba restore` creates the data of a single server with a new cluster ID. It leaves a mark in the directory, and the next start drops the old log and the old members. The new log starts after the restored data, 1000 entries and terms further than the backup. So no server can build the data from the log alone, and no entry of a new server has the same index and term. The other servers then join with empty directories and get the whole data. The same holds for a restore from an LDIF file (see "LDIF Files" in `docs/ldap-design.md`).
 
 ## Tests
 

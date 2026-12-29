@@ -126,10 +126,11 @@ func (tm *TxManager) CommitData(tx *Transaction, changes []byte) error {
 	return tm.commit(tx, storage.WALCommit, changes, tm.wal.AppendSync)
 }
 
-// CommitLazy is CommitData without the sync. A crash can lose the transaction,
-// but only together with every lazy one after it. WAL.Sync makes it durable.
+// CommitLazy is CommitData without the sync. The transaction is in the file, so a
+// backup of the running server has it. A crash of the system can lose it, but only
+// together with every lazy one after it. WAL.Sync makes it durable.
 func (tm *TxManager) CommitLazy(tx *Transaction, changes []byte) error {
-	return tm.commit(tx, storage.WALCommitLazy, changes, tm.wal.Append)
+	return tm.commit(tx, storage.WALCommitLazy, changes, tm.wal.AppendWritten)
 }
 
 func (tm *TxManager) commit(tx *Transaction, recordType storage.WALType, changes []byte, write func(*storage.WALRecord) (uint64, error)) error {

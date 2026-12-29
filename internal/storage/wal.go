@@ -321,6 +321,30 @@ func (w *WAL) append(record *WALRecord) (uint64, error) {
 	return record.LSN, nil
 }
 
+// AppendWritten writes a record and returns when it is in the file, where every
+// other reader finds it. It is durable after the next Sync. When it returns an
+// error, the log does not hold the record.
+func (w *WAL) AppendWritten(record *WALRecord) (uint64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if err := w.writable(); err != nil {
+		return 0, err
+	}
+	if err := w.flushBuffer(); err != nil {
+		return 0, err
+	}
+	start := w.size
+	lsn, err := w.append(record)
+	if err != nil {
+		return 0, err
+	}
+	if err := w.flushBuffer(); err != nil {
+		return 0, w.dropRecord(lsn, start, err)
+	}
+	return lsn, nil
+}
+
 // AppendSync writes a record and returns when it is on disk. When it returns an
 // error, the log does not hold the record.
 func (w *WAL) AppendSync(record *WALRecord) (uint64, error) {

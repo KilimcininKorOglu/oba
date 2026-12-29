@@ -173,7 +173,7 @@ Set an alert on a server that is not ready for longer than a minute, and on the 
 
 ## Backup and Disaster
 
-Back up one server with `oba backup`. The server can run meanwhile. A cluster does not replace a backup, because it repeats a wrong deletion on all servers.
+Back up one server with `oba backup`. The server can run meanwhile, and the backup has every change that it confirmed before. After a power failure, start the server once before you back up its data. A cluster does not replace a backup, because it repeats a wrong deletion on all servers.
 
 If the majority of the servers is lost for good, or to go back to a backup:
 
