@@ -149,6 +149,19 @@ A client can tie a change to a condition and read the entry in the same step. Th
 - **Increment** (RFC 4525): a modify can add a number to each value of an attribute with the INTEGER syntax. The number can be negative, and the size of the values has no limit. An attribute with another syntax gives `constraintViolation`, and a missing one `noSuchAttribute`.
 - **Attributes of a class** (RFC 4529): `@person` in an attribute list stands for all attributes that the class `person` and its superiors require or allow. An unknown class selects nothing.
 
+### Transactions
+
+A client can group updates so that all of them take effect or none (RFC 5805). Start Transaction gives an identifier. Each update names it in a control and gets `success` at once, but the server only stores the update. End Transaction makes all updates in their order, or drops them.
+
+- Add, delete, modify, rename and Password Modify can be part of a transaction. An update sees the result of the updates before it. No other client sees a part of the transaction.
+- The rights, the assertion, the schema and all other rules are checked at the end. When an update fails, nothing changes, and the response holds the result code and the message ID of the update. The copies of a pre-read or post-read come with the response to End Transaction.
+- A connection has at most one open transaction. A second start gives `busy`. The transaction belongs to the connection, and it locks nothing until its end.
+- A transaction holds at most 1000 updates and 16 MB of requests. One more gives `adminLimitExceeded`.
+- When the server refuses to store an update, it also ends the transaction and sends the Aborted Transaction Notice. Otherwise a client that sends all requests at once would store the rest of an incomplete transaction. This happens at a limit, for an update that cannot be read, for a message ID that the transaction already has, and for a control that is wrong or not critical.
+- A bind, an unbind and the end of the connection drop the transaction without a notice. StartTLS gives `operationsError` while a transaction is open, so no update from before the encryption can be part of it.
+- An identifier that is not open, also one of another connection, gives `unwillingToPerform`.
+- Password Modify needs a new password in the request, because the response to End Transaction has no place for a generated one.
+
 ## Schema
 
 ### Definitions

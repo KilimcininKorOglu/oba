@@ -15,6 +15,7 @@ type change struct {
 	db    *engine.ObaDB
 	tx    any
 	done  Changes
+	size  int    // Of all entries that it stored
 	reply []byte // See Answered.
 }
 
@@ -79,7 +80,16 @@ func (c *change) below(name schema.DN, top bool) (schema.DN, error) {
 	return name.Lowest(1).Below(above), err
 }
 
+// put stores an entry. The limit counts the data before the encryption, because
+// each server can encrypt with its own key.
 func (c *change) put(event stream.ChangeEvent) error {
+	size, err := engine.EntrySize(event.Entry)
+	if err != nil {
+		return err
+	}
+	if c.size += size; c.size > engine.MaxEntrySize {
+		return TooLarge
+	}
 	if err := c.db.Put(c.tx, event.Entry); err != nil {
 		return err
 	}
@@ -188,14 +198,14 @@ type movedEntry struct {
 }
 
 // movedTree returns the entries at and below from as they are after the move of
-// from to the name of top. The limit counts the data before the encryption,
-// because each server can encrypt with its own key.
+// from to the name of top. It stops at the limit of put, before the tree fills the
+// memory.
 func (c *change) movedTree(from, top *storage.Entry, to schema.DN) ([]movedEntry, error) {
 	entries := c.db.SearchByDN(c.tx, from.DN, storage.ScopeSubtree)
 	defer entries.Close()
 	depth := len(from.Key.Names())
 	var moved []movedEntry
-	total := 0
+	total := c.size
 	for entries.Next() {
 		entry := entries.Entry()
 		event := stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: top, OldDN: entry.DN}

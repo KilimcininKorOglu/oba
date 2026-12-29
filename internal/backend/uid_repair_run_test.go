@@ -60,6 +60,10 @@ func (s *looseStore) WriteTree(context.Context, func() (replica.Operation, error
 	return errors.New("the repair must not move entries")
 }
 
+func (s *looseStore) Try(func(any, func(replica.Operation) error) error) error {
+	return errors.New("the repair must not use a transaction")
+}
+
 func (s *looseStore) Value(string) ([]byte, bool, error)     { return nil, false, nil }
 func (s *looseStore) Login(schema.Key) ([]byte, error)       { return nil, nil }
 func (s *looseStore) Logins() (map[schema.Key][]byte, error) { return nil, nil }

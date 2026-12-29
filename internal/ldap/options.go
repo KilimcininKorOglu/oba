@@ -15,6 +15,10 @@ type Options struct {
 	// PreRead and PostRead ask for a copy of the changed entry (RFC 4527). Nil when
 	// the client wants none.
 	PreRead, PostRead *AttributeSelection
+
+	// Transaction is the identifier of the transaction that the update is part of
+	// (RFC 5805). Nil when it is part of none.
+	Transaction []byte
 }
 
 // AttributeSelection names the attributes that a client wants (RFC 4511, 4.5.1).

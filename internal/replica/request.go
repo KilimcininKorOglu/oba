@@ -285,6 +285,11 @@ func encodeAnswer(done outcome, err error, known []error) []byte {
 	}
 	w.String(name)
 	w.String(err.Error())
+	step, isStep := errors.AsType[*StepError](err)
+	w.Bool(isStep)
+	if isStep {
+		w.Count(step.Step)
+	}
 	return w.Data()
 }
 
@@ -301,13 +306,27 @@ func decodeAnswer(data []byte, known []error) (outcome, error) {
 		return done, nil
 	}
 	name, text := r.String(), r.String()
+	isStep, step := r.Bool(), uint64(0)
+	if isStep {
+		step = r.Uint()
+	}
 	if err := r.Done(); err != nil {
 		return outcome{}, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
+	result := namedError(name, text, known)
+	if isStep {
+		result = &StepError{Step: int(step), Err: result} // #nosec G115 -- the sender wrote an int
+	}
+	return done, result
+}
+
+// namedError returns the known error with the name, and a new one when there is
+// none.
+func namedError(name, text string, known []error) error {
 	for _, candidate := range withOwn(known) {
 		if candidate.Error() == name {
-			return done, &remoteError{text: text, is: candidate}
+			return &remoteError{text: text, is: candidate}
 		}
 	}
-	return done, errors.New(text)
+	return errors.New(text)
 }

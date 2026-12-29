@@ -27,6 +27,7 @@ const (
 	unlockAction action = "unlock"
 	loginAction  action = "login"
 	schemaAction action = "schema"
+	commitAction action = "commit"
 )
 
 // request is a change as the client asked for it. The leader checks the rights
@@ -44,7 +45,12 @@ type request struct {
 	Move    *ModifyDNRequest
 	Account schema.Key // The account of Login
 	Login   recentLogin
-	Schema  []byte // Own definitions, see AddDefinitions
+	Schema  []byte    // Own definitions, see AddDefinitions
+	Updates []request // The changes of a Transaction, all by User
+
+	// guess tells that the change fails for a wrong password. It stays on this
+	// server.
+	guess bool
 }
 
 // submit has the leader make the change and waits until this server shows it.
@@ -78,10 +84,19 @@ func (b *ObaBackend) readRequest(data []byte) (request, error) {
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&r); err != nil {
 		return request{}, fmt.Errorf("backend: decode a change: %w", err)
 	}
-	if err := b.checkTarget(&r); err != nil {
-		return request{}, err
+	for i := range r.Updates {
+		if err := b.prepare(&r.Updates[i]); err != nil {
+			return request{}, &replica.StepError{Step: i, Err: err}
+		}
 	}
-	return r, b.resolveNames(&r)
+	return r, b.prepare(&r)
+}
+
+func (b *ObaBackend) prepare(r *request) error {
+	if err := b.checkTarget(r); err != nil {
+		return err
+	}
+	return b.resolveNames(r)
 }
 
 func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) error {
@@ -89,26 +104,36 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 	if err != nil {
 		return err
 	}
+	if r.Action == commitAction {
+		return b.commit(ctx, w, &r)
+	}
 	session, err := b.authorize(&r)
 	if err != nil {
 		return err
 	}
 
 	switch r.Action {
-	case addAction:
-		return session.add(ctx, w, r.Entry, r.User)
-	case modifyAction:
-		return session.modify(ctx, w, r.DN, r.Changes, r.User)
-	case deleteAction:
-		return session.delete(ctx, w, r.DN)
-	case moveAction:
-		return session.moveTree(ctx, w, r.Move, r.User)
 	case unlockAction:
 		return b.unlock(ctx, w, r.DN, r.User)
 	case loginAction:
 		return b.addLogins(ctx, w, r.Account, r.Login)
 	case schemaAction:
 		return b.addDefinitions(ctx, w, r.Schema)
+	}
+	return session.change(ctx, w, &r)
+}
+
+// change makes a change that can also be part of a Transaction.
+func (s *Session) change(ctx context.Context, w replica.Writer, r *request) error {
+	switch r.Action {
+	case addAction:
+		return s.add(ctx, w, r.Entry, r.User)
+	case modifyAction:
+		return s.modify(ctx, w, r.DN, r.Changes, r.User)
+	case deleteAction:
+		return s.delete(ctx, w, r.DN)
+	case moveAction:
+		return s.moveTree(ctx, w, r.Move, r.User)
 	}
 	return fmt.Errorf("backend: unknown change %q", r.Action)
 }

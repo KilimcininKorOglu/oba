@@ -251,14 +251,29 @@ func isConstructedOperation(tag int) bool {
 // replaces the tag of the SEQUENCE OF, so the controls follow it directly.
 func encodeControls(encoder *ber.BEREncoder, controls []Control) error {
 	ctxPos := encoder.WriteContextTag(ContextTagControls, true)
+	if err := encodeEach(encoder, controls); err != nil {
+		return err
+	}
+	return encoder.EndContextTag(ctxPos)
+}
 
+// WriteControls writes controls as a value of the type Controls, which is a
+// SEQUENCE OF. Only the field of a message has another tag.
+func WriteControls(encoder *ber.BEREncoder, controls []Control) error {
+	pos := encoder.BeginSequence()
+	if err := encodeEach(encoder, controls); err != nil {
+		return err
+	}
+	return encoder.EndSequence(pos)
+}
+
+func encodeEach(encoder *ber.BEREncoder, controls []Control) error {
 	for _, ctrl := range controls {
 		if err := encodeControl(encoder, ctrl); err != nil {
 			return err
 		}
 	}
-
-	return encoder.EndContextTag(ctxPos)
+	return nil
 }
 
 // encodeControl encodes a single Control.

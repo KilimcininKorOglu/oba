@@ -19,7 +19,7 @@ const (
 	NoParent                   // The parent of the new DN does not exist.
 	HasChildren                // An entry with children cannot be deleted.
 	UIDTaken                   // Another user has the uid.
-	TooLarge                   // The entry or the moved tree is over a limit.
+	TooLarge                   // The entries of the command are over a limit.
 	InvalidDN                  // The DN cannot be read.
 	BelowItself                // An entry cannot move below itself.
 	BelowAlias                 // An alias has no entries below it.
@@ -33,7 +33,7 @@ var refusalTexts = [endOfRefusals]string{
 	NoParent:    "the parent entry does not exist",
 	HasChildren: "the entry has children",
 	UIDTaken:    "the uid belongs to another user",
-	TooLarge: fmt.Sprintf("too large: a DN can have %d bytes, an entry or a moved tree %d MB",
+	TooLarge: fmt.Sprintf("too large: a DN can have %d bytes, all entries of a change %d MB",
 		engine.MaxDNSize, engine.MaxEntrySize>>20),
 	InvalidDN:   "the DN is invalid",
 	BelowItself: "an entry cannot move below itself",

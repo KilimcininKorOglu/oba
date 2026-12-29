@@ -75,7 +75,7 @@ func (r *requests) cancel(messageID int) ldap.ResultCode {
 	switch {
 	case req == nil || (req.stopped && !req.canceled):
 		return ldap.ResultNoSuchOperation
-	case req.operation.response == ldap.ApplicationBindResponse || req.isStartTLS():
+	case req.operation.response == ldap.ApplicationBindResponse || req.isExtended(StartTLSOID):
 		return ldap.ResultCannotCancel
 	case req.canceled || (req.running && !req.operation.interruptible):
 		return ldap.ResultTooLate

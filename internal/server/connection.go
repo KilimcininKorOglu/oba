@@ -74,6 +74,8 @@ type Connection struct {
 	persistent sync.WaitGroup
 	// paged holds the searches whose client has not read all pages
 	paged pagedSearches
+	// transaction is the open transaction, or nil
+	transaction *transaction
 	// lastWrite is the end of every write when the server stops, else zero
 	lastWrite time.Time
 }
@@ -210,10 +212,19 @@ func (c *Connection) dispatchMessage(msg *request) *ldap.LDAPMessage {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultUnwillingToPerform, "no handler configured")
 	}
 
-	op := msg.operation
-	if op.handle == nil {
+	if msg.operation.handle == nil {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
+	if msg.isExtended(PasswordModifyOID) {
+		msg.operation.controls = []string{TransactionOID}
+	}
+	response := c.runOperation(msg)
+	c.checkDeferred(msg, response)
+	return response
+}
+
+func (c *Connection) runOperation(msg *request) *ldap.LDAPMessage {
+	op := msg.operation
 	if oid := op.unavailableControl(msg.Controls); oid != "" {
 		return c.refuseControl(msg, ldap.ResultUnavailableCriticalExtension, "critical control not available: "+oid)
 	}
@@ -245,19 +256,19 @@ var operations = map[ldap.OperationType]operation{
 	},
 	ldap.ApplicationAddRequest: {
 		handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PostReadOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PostReadOID, TransactionOID},
 	},
 	ldap.ApplicationDelRequest: {
 		handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, TransactionOID},
 	},
 	ldap.ApplicationModifyRequest: {
 		handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID},
 	},
 	ldap.ApplicationModifyDNRequest: {
 		handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID},
 	},
 	ldap.ApplicationCompareRequest: {
 		handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse,
@@ -300,9 +311,9 @@ func (req *request) result(result *OperationResult) *ldap.LDAPMessage {
 }
 
 // setUser sets the user whose rights the next operations have. The paged searches
-// of the last user end.
+// and the transaction of the last user end.
 func (c *Connection) setUser(bindDN string, authenticated bool) {
-	c.paged = pagedSearches{}
+	c.paged, c.transaction = pagedSearches{}, nil
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.bindDN = bindDN
@@ -366,6 +377,9 @@ func (c *Connection) handleAdd(msg *request) *ldap.LDAPMessage {
 		return msg.refuse(ldap.ResultProtocolError, "invalid add request")
 	}
 	req.Options = msg.options
+	if req.Options.Transaction != nil {
+		return msg.result(c.deferUpdate(msg, req))
+	}
 
 	c.logger.Debug("add request",
 		"entry", req.Entry,
@@ -403,6 +417,9 @@ func (c *Connection) handleDelete(msg *request) *ldap.LDAPMessage {
 		return msg.refuse(ldap.ResultProtocolError, "invalid delete request")
 	}
 	req.Options = msg.options
+	if req.Options.Transaction != nil {
+		return msg.result(c.deferUpdate(msg, req))
+	}
 
 	c.logger.Debug("delete request",
 		"dn", req.DN,
@@ -439,6 +456,9 @@ func (c *Connection) handleModify(msg *request) *ldap.LDAPMessage {
 		return msg.refuse(ldap.ResultProtocolError, "invalid modify request")
 	}
 	req.Options = msg.options
+	if req.Options.Transaction != nil {
+		return msg.result(c.deferUpdate(msg, req))
+	}
 
 	c.logger.Debug("modify request",
 		"object", req.Object,
@@ -477,6 +497,9 @@ func (c *Connection) handleModifyDN(msg *request) *ldap.LDAPMessage {
 		return msg.refuse(ldap.ResultProtocolError, "invalid modifydn request")
 	}
 	req.Options = msg.options
+	if req.Options.Transaction != nil {
+		return msg.result(c.deferUpdate(msg, req))
+	}
 
 	c.logger.Debug("modifydn request",
 		"entry", req.Entry,
@@ -561,6 +584,13 @@ func (c *Connection) handleExtended(msg *request) *ldap.LDAPMessage {
 	}
 
 	req.busy = msg.busy
+	if msg.options.Transaction != nil { // Only Password Modify has the control.
+		change, err := ParsePasswordModifyRequest(req.Value)
+		if err != nil {
+			return msg.refuse(ldap.ResultProtocolError, "invalid password modify request")
+		}
+		return msg.result(c.deferUpdate(msg, change))
+	}
 
 	resp, err := c.handler.extended.Handle(c, req)
 	if resp == nil {

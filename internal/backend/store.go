@@ -20,6 +20,7 @@ type Store interface {
 	replica.Writer
 	Data() storage.Reader
 	Submit(ctx context.Context, kind string, change []byte) (reply []byte, err error)
+	Try(fn func(tx any, do func(replica.Operation) error) error) error
 	Handle(kind string, service replica.Service)
 	Value(name string) ([]byte, bool, error)
 	Login(key schema.Key) ([]byte, error)
@@ -47,6 +48,9 @@ var refusals = map[replica.Refusal]error{
 
 // view runs fn in a read transaction. Errors of fn are returned unchanged.
 func (b *ObaBackend) view(fn func(txn any) error) error {
+	if b.txn != nil {
+		return fn(b.txn)
+	}
 	txn, err := b.data.Begin()
 	if err != nil {
 		return wrapStorageError(err)

@@ -59,6 +59,11 @@ func readOption(options *ldap.Options, control ldap.Control) (err error) {
 		options.PreRead, err = ldap.ParseAttributeSelection(control.Value)
 	case PostReadOID:
 		options.PostRead, err = ldap.ParseAttributeSelection(control.Value)
+	case TransactionOID:
+		options.Transaction = append([]byte{}, control.Value...)
+		if !control.Criticality { // RFC 5805, 2.2
+			err = errors.New("it must be critical")
+		}
 	}
 	return err
 }

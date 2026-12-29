@@ -54,6 +54,8 @@ type Session struct {
 	own     bool // The work of a server itself, which needs no rights
 	extras  Extras
 	copies  Copies
+
+	transaction *Transaction // Collects the changes, see Within. Nil makes them.
 }
 
 // As returns the session of the user who logged in as bindDN. An empty DN is an
@@ -339,13 +341,30 @@ func (s *Session) Add(entry *Entry) error {
 // submit makes a change with the rights of the user.
 func (s *Session) submit(r request) error {
 	r.User, r.Refer, r.Extras = s.bindDN, s.refer, s.extras
+	if s.transaction != nil {
+		s.transaction.updates = append(s.transaction.updates, update{session: s, request: r})
+		return nil
+	}
 	// The other server has its own schema, so this comes before every other check.
 	if err := s.locateDN(r.target()); errors.Is(err, ErrReferral) {
 		return err
 	}
+	if err := s.permitGuess(&r); err != nil {
+		return err
+	}
 	reply, err := s.backend.send(context.Background(), r)
-	if err == nil {
-		return s.receive(reply)
+	if err != nil {
+		return s.failure(&r, err)
+	}
+	return s.receive(reply)
+}
+
+// failure returns the error for the client when the leader did not make a change.
+func (s *Session) failure(r *request, err error) error {
+	if r.guess && errors.Is(err, ErrNoSuchAttribute) {
+		// The answer tells the same as a failed login, so it counts as one.
+		s.backend.RecordAuthFailure(r.DN)
+		return ErrInvalidCredentials
 	}
 	if !errors.Is(err, ErrReferral) {
 		return err

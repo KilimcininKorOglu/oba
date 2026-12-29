@@ -71,6 +71,14 @@ The leader holds a lock on the entries of a command from the first check until t
 
 A move renames the entry and everything below it in one transaction. It works the same with one and with three members.
 
+**A transaction of a client** (see "Transactions" in `docs/ldap-design.md`) is one command with all its updates, so each server applies all of them or none.
+
+- Each update must see the result of the ones before it. The leader therefore tries them first: it applies them one after the other in a transaction of the database that it always takes back. The checks of each update read through this transaction.
+- The trial uses the same code that later applies the command, so both give the same answer. When an update fails, nothing goes into the log, and the answer names the update.
+- The leader holds the lock for the whole tree from the start of the trial until the command is applied. The state machine applies no other command and takes no snapshot of another server during the trial, because a change that is taken back must not influence them.
+- New passwords are hashed before the trial, because this takes long.
+- All entries that one command writes are together at most 64 MB, the same limit as for one entry and for a moved tree.
+
 ## Writes on Every Server
 
 1. A server that is not the leader sends the operation and the DN of the user to the leader over the cluster connection.

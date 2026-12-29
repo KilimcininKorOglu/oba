@@ -97,6 +97,16 @@ type Backend interface {
 
 // ObaBackend implements the Backend interface on a replicated database.
 type ObaBackend struct {
+	*shared
+
+	// Only the changes of a Transaction have these. The backend reads through txn,
+	// which shows the changes before, and takes new hashes from hashes.
+	txn    any
+	hashes map[string][]string
+}
+
+// shared is the state of a backend.
+type shared struct {
 	store        Store
 	data         storage.Reader
 	rootDN       string
@@ -117,12 +127,12 @@ type ObaBackend struct {
 // NewBackend creates a new ObaBackend. The feed must be the listener of the
 // store.
 func NewBackend(store Store, feed *ChangeFeed, cfg *config.Config) *ObaBackend {
-	b := &ObaBackend{
+	b := &ObaBackend{shared: &shared{
 		store:        store,
 		data:         store.Data(),
 		changeStream: feed,
 		recent:       newRecentLogins(),
-	}
+	}}
 
 	if cfg != nil {
 		b.rootDN = cfg.Directory.RootDN

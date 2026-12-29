@@ -78,6 +78,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 	h.SetModifyDNHandler(handlers.modifyDN)
 	h.SetCompareHandler(handlers.compare)
 	return errors.Join(
+		h.SetTransactionHandler(handlers.commit),
 		h.Extended().Register(server.NewWhoAmIHandler()),
 		h.Extended().RegisterFunc(server.PasswordModifyOID, handlers.changePassword),
 	)
@@ -109,46 +110,6 @@ func (h *ldapHandlers) searchRootDSE(entry *backend.Entry, req *ldap.SearchReque
 		result.Entries = []*server.SearchEntry{searchEntry(entry, h.backend.Select(req.Attributes...), req.TypesOnly)}
 	}
 	return result
-}
-
-// changePassword serves the Password Modify operation (RFC 3062). The operation
-// does not protect the passwords by itself, so it needs a TLS connection.
-func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.ExtendedRequest) (*server.ExtendedResponse, error) {
-	if !conn.IsTLS() {
-		return server.RefuseExtended(ldap.ResultConfidentialityRequired, "a password change needs a TLS connection"), nil
-	}
-	if conn.BindDN() == "" {
-		return server.RefuseExtended(ldap.ResultUnwillingToPerform, "a password change needs a login"), nil
-	}
-	change, err := server.ParsePasswordModifyRequest(req.Value)
-	if err != nil {
-		return server.RefuseExtended(ldap.ResultProtocolError, "invalid password modify request"), nil
-	}
-
-	dn := conn.BindDN()
-	if change.UserIdentity != nil {
-		dn = string(change.UserIdentity)
-	}
-	session := openSession(h.backend, conn, ldap.Options{})
-	generated, err := session.ChangePassword(dn, optional(change.OldPassword), optional(change.NewPassword))
-	if err != nil {
-		return &server.ExtendedResponse{Result: *operationResult(err)}, nil
-	}
-	response := &server.ExtendedResponse{Result: *operationResult(nil)}
-	if generated != "" {
-		response.Value, err = server.EncodeGeneratedPassword(generated)
-	}
-	return response, err
-}
-
-// optional returns the text of a field, or nil for one that the client did not
-// send.
-func optional(field []byte) *string {
-	if field == nil {
-		return nil
-	}
-	text := string(field)
-	return &text
 }
 
 // operationResult returns the LDAP result for a backend error, or success for
@@ -189,18 +150,6 @@ func copyRequest(wanted *ldap.AttributeSelection) backend.CopyRequest {
 		return backend.CopyRequest{}
 	}
 	return backend.CopyRequest{Wanted: true, Attributes: *wanted}
-}
-
-// changeResult is resultFor with the copies of the entry that the client asked for.
-func (h *ldapHandlers) changeResult(session *backend.Session, options ldap.Options, dn string, err error) *server.OperationResult {
-	result, copies := resultFor(session, dn, err), session.Copies()
-	if copies.Before != nil && options.PreRead != nil {
-		result.PreRead = searchEntry(copies.Before, h.backend.Select(*options.PreRead...), false)
-	}
-	if copies.After != nil && options.PostRead != nil {
-		result.PostRead = searchEntry(copies.After, h.backend.Select(*options.PostRead...), false)
-	}
-	return result
 }
 
 // resultFor returns the LDAP result of an operation on dn. When the entry is
@@ -385,50 +334,6 @@ func checkBase(ctx context.Context, session *backend.Session, base backend.Searc
 		return nil
 	}
 	return cmp.Or(err, session.MissingBase(base))
-}
-
-func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
-	entry := backend.NewEntry(req.Entry)
-	for _, attr := range req.Attributes {
-		for _, value := range toStrings(attr.Values) {
-			entry.AddAttributeValue(attr.Type, value)
-		}
-	}
-	session := openSession(h.backend, conn, req.Options)
-	return h.changeResult(session, req.Options, req.Entry, session.Add(entry))
-}
-
-func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-	session := openSession(h.backend, conn, req.Options)
-	return h.changeResult(session, req.Options, req.DN, session.Delete(req.DN))
-}
-
-func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
-	changes := make([]backend.Modification, len(req.Changes))
-	for i, change := range req.Changes {
-		changes[i] = backend.Modification{
-			Type:      backend.ModificationType(change.Operation),
-			Attribute: change.Attribute.Type,
-			Values:    toStrings(change.Attribute.Values),
-		}
-	}
-	session := openSession(h.backend, conn, req.Options)
-	return h.changeResult(session, req.Options, req.Object, session.Modify(req.Object, changes))
-}
-
-func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
-	session := openSession(h.backend, conn, req.Options)
-	err := session.ModifyDN(&backend.ModifyDNRequest{
-		DN:           req.Entry,
-		NewRDN:       req.NewRDN,
-		DeleteOldRDN: req.DeleteOldRDN,
-		NewSuperior:  req.NewSuperior,
-	})
-	missing := req.Entry
-	if errors.Is(err, backend.ErrNewSuperiorNotFound) {
-		missing = req.NewSuperior
-	}
-	return h.changeResult(session, req.Options, missing, err)
 }
 
 func (h *ldapHandlers) compare(conn *server.Connection, req *ldap.CompareRequest) *server.OperationResult {

@@ -27,6 +27,8 @@ type request struct {
 	cancel context.CancelFunc
 	// detached tells that the operation runs beside the worker.
 	detached bool
+	// deferred tells that a transaction holds the update.
+	deferred bool
 	// afterSend runs when the client has the response. An error closes the
 	// connection.
 	afterSend func() error
@@ -268,19 +270,20 @@ func (c *Connection) accept(msg *ldap.LDAPMessage) bool {
 	if !c.requests.add(req) {
 		return false
 	}
-	if !req.busy && req.isStartTLS() {
+	if !req.busy && req.isExtended(StartTLSOID) {
 		// What comes next belongs to the handshake or is protected by it.
 		c.requests.waitFinished(req)
 	}
 	return true
 }
 
-func (req *request) isStartTLS() bool {
+// isExtended tells if the request is for the extended operation with this name.
+func (req *request) isExtended(oid string) bool {
 	if req.OperationType() != ldap.ApplicationExtendedRequest {
 		return false
 	}
 	extended, err := ParseExtendedRequest(req.Operation.Data)
-	return err == nil && extended.OID == StartTLSOID
+	return err == nil && extended.OID == oid
 }
 
 // abandon handles an abandon request, which has no response (RFC 4511, 4.11).

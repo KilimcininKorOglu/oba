@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
@@ -48,6 +49,10 @@ type Machine struct {
 	db       *engine.ObaDB
 	listener Listener
 	results  *results
+
+	// The lock keeps Try apart from everything that changes the database.
+	mu      sync.Mutex
+	damaged error // Why the database can differ from the others, or nil
 }
 
 var _ consensus.StateMachine = (*Machine)(nil)
@@ -118,6 +123,11 @@ func readState(value func(name string) ([]byte, bool, error)) (consensus.Positio
 
 // Apply implements consensus.StateMachine. The result of a command is a Refusal.
 func (m *Machine) Apply(entries []consensus.Applied) ([]any, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.damaged != nil {
+		return nil, m.damaged
+	}
 	applied := make([]any, len(entries))
 	for i, entry := range entries {
 		result, err := m.applyEntry(entry)
@@ -264,6 +274,8 @@ func (i *incoming) Discard() error { return nil }
 
 // Install implements consensus.Incoming.
 func (i *incoming) Install() error {
+	i.machine.mu.Lock()
+	defer i.machine.mu.Unlock()
 	if err := i.machine.db.Replace(i.Image); err != nil {
 		return err
 	}

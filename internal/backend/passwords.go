@@ -36,7 +36,7 @@ func (b *ObaBackend) protectPasswords(values []string, bindDN string) ([]string,
 		if err := b.checkPasswordPolicy(value, bindDN); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPasswordRefused, err)
 		}
-		hash, err := server.ProtectPassword(value)
+		hash, err := b.takeHash(value)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPasswordRefused, err)
 		}
@@ -95,9 +95,6 @@ func (b *ObaBackend) protectChanges(changes []Modification, bindDN string) ([]Mo
 // nothing changes. Without a new password it generates one and returns it. Both
 // are plain passwords, also when they look like a hash.
 func (s *Session) ChangePassword(dn string, oldPassword, newPassword *string) (generated string, err error) {
-	if err := s.locateDN(dn); errors.Is(err, ErrReferral) {
-		return "", err
-	}
 	if newPassword == nil {
 		policy := cmp.Or(s.backend.GetPasswordPolicy(), password.DisabledPolicy())
 		if generated, err = policy.Generate(); err != nil {
@@ -108,35 +105,32 @@ func (s *Session) ChangePassword(dn string, oldPassword, newPassword *string) (g
 	changes := []Modification{{
 		Type: ModReplace, Attribute: PasswordAttribute, Values: []string{server.SchemeCleartext + *newPassword},
 	}}
-	if oldPassword == nil {
-		err = s.Modify(dn, changes)
-	} else {
-		err = s.replacePassword(dn, *oldPassword, changes)
+	r := request{Action: modifyAction, DN: dn, Changes: changes}
+	if oldPassword != nil {
+		// The leader checks the old password in the same step in which it stores the
+		// new one.
+		check := Modification{Type: ModDelete, Attribute: PasswordAttribute, Values: []string{server.SchemeCleartext + *oldPassword}}
+		r.Changes, r.guess = append([]Modification{check}, changes...), true
 	}
-	if err != nil {
+	if err := s.submit(r); err != nil {
 		return "", err
 	}
 	return generated, nil
 }
 
-// replacePassword makes the changes when oldPassword is right. A wrong one counts
-// as a failed login, because the answer tells the same.
-func (s *Session) replacePassword(dn, oldPassword string, changes []Modification) error {
-	if err := s.permitModify(dn, changes); err != nil {
+// permitGuess checks a change that tells if a password is right. A locked account
+// takes none.
+func (s *Session) permitGuess(r *request) error {
+	if !r.guess {
+		return nil
+	}
+	if err := s.permitModify(r.DN, r.Changes); err != nil {
 		return err
 	}
-	if s.backend.IsAccountLocked(dn) {
+	if s.backend.IsAccountLocked(r.DN) {
 		return ErrAccountLocked
 	}
-	// The leader checks the old password in the same step in which it stores the
-	// new one.
-	check := Modification{Type: ModDelete, Attribute: PasswordAttribute, Values: []string{server.SchemeCleartext + oldPassword}}
-	err := s.Modify(dn, append([]Modification{check}, changes...))
-	if errors.Is(err, ErrNoSuchAttribute) {
-		s.backend.RecordAuthFailure(dn)
-		return ErrInvalidCredentials
-	}
-	return err
+	return nil
 }
 
 // deletePassword removes the stored passwords that value names, either as the

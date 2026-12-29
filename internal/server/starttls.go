@@ -39,6 +39,10 @@ func (h *StartTLSHandler) Handle(conn *Connection, req *ExtendedRequest) (*Exten
 	if req.busy {
 		return RefuseExtended(ldap.ResultOperationsError, "another operation is not finished"), nil
 	}
+	// Somebody else can have sent its updates while nothing protected them.
+	if conn.transaction != nil {
+		return RefuseExtended(ldap.ResultOperationsError, "a transaction is open"), nil
+	}
 	return &ExtendedResponse{
 		Result:    OperationResult{ResultCode: ldap.ResultSuccess},
 		OID:       StartTLSOID,

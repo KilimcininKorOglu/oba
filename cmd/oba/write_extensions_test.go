@@ -48,15 +48,21 @@ func (c *ldapClient) changed(tag int, op encodable, controls ...ldap.Control) (l
 	answer := c.receive()
 	copies := map[string]foundEntry{}
 	for _, control := range answer.Controls {
-		// RFC 4527, 3.1: the value is a SearchResultEntry.
-		contents := testutil.Must(ber.NewBERDecoder(control.Value).ReadApplicationTagContents(ldap.ApplicationSearchResultEntry))(c.t)
-		var data []byte
-		for contents.Remaining() > 0 {
-			data = append(data, testutil.Must(contents.ReadRawValue())(c.t)...)
-		}
-		copies[control.OID] = parseEntry(c.t, &ldap.LDAPMessage{Operation: &ldap.RawOperation{Tag: ldap.ApplicationSearchResultEntry, Data: data}})
+		copies[control.OID] = parseCopy(c.t, control.Value)
 	}
 	return resultCode(c.t, answer), copies
+}
+
+// parseCopy reads the value of a response control, which is a SearchResultEntry
+// (RFC 4527, 3.1).
+func parseCopy(t *testing.T, value []byte) foundEntry {
+	t.Helper()
+	contents := testutil.Must(ber.NewBERDecoder(value).ReadApplicationTagContents(ldap.ApplicationSearchResultEntry))(t)
+	var data []byte
+	for contents.Remaining() > 0 {
+		data = append(data, testutil.Must(contents.ReadRawValue())(t)...)
+	}
+	return parseEntry(t, &ldap.LDAPMessage{Operation: &ldap.RawOperation{Tag: ldap.ApplicationSearchResultEntry, Data: data}})
 }
 
 func checkCopy(t *testing.T, what string, entry foundEntry, dn, attributes string) {

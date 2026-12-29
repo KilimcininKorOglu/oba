@@ -66,14 +66,14 @@ type extendedResult struct {
 	value []byte
 }
 
-func (c *ldapClient) sendExtended(oid string, value []byte) {
+func (c *ldapClient) sendExtended(oid string, value []byte, controls ...ldap.Control) {
 	c.t.Helper()
 	e := bertest.NewEncoder(128)
 	e.WriteTaggedValue(0, false, []byte(oid))
 	if value != nil {
 		e.WriteTaggedValue(1, false, value)
 	}
-	c.send(ldap.ApplicationExtendedRequest, e.Bytes())
+	c.send(ldap.ApplicationExtendedRequest, e.Bytes(), controls...)
 }
 
 // receiveExtended returns the next extended response and skips search results.
@@ -242,8 +242,11 @@ func TestExtendedOperationsOfTheServer(t *testing.T) {
 		options []func(*config.Config)
 		want    []string
 	}{
-		"without a certificate": {nil, []string{cancelOID, passwordModify, whoAmI}},
-		"with a certificate":    {[]func(*config.Config){withCertificate(t)}, []string{cancelOID, startTLS, passwordModify, whoAmI}},
+		"without a certificate": {nil, []string{startTransaction, endTransaction, cancelOID, passwordModify, whoAmI}},
+		"with a certificate": {
+			[]func(*config.Config){withCertificate(t)},
+			[]string{startTransaction, endTransaction, cancelOID, startTLS, passwordModify, whoAmI},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := connect(t, newDirectoryServer(t, nil, tt.options...))
