@@ -30,7 +30,7 @@ func TestPathNamesOneEntry(t *testing.T) {
 		testutil.Equal(t, "status of GET "+name, status, http.StatusOK)
 		var got Entry
 		testutil.NoError(t, json.Unmarshal([]byte(body), &got))
-		testutil.Equal(t, "cn", got.Attributes["cn"][0], name)
+		testutil.Equal(t, "cn", string(got.Attributes["cn"][0]), name)
 
 		for _, request := range []struct {
 			method, path, body string

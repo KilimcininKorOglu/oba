@@ -6,8 +6,8 @@ import (
 
 // Entry represents an LDAP entry in JSON format.
 type Entry struct {
-	DN         string              `json:"dn"`
-	Attributes map[string][]string `json:"attributes"`
+	DN         string             `json:"dn"`
+	Attributes map[string][]Value `json:"attributes"`
 }
 
 // BindRequest represents an authentication request.
@@ -46,8 +46,8 @@ type SearchResponse struct {
 
 // AddRequest represents an add request.
 type AddRequest struct {
-	DN         string              `json:"dn"`
-	Attributes map[string][]string `json:"attributes"`
+	DN         string             `json:"dn"`
+	Attributes map[string][]Value `json:"attributes"`
 }
 
 // ModifyRequest represents a modify request.
@@ -57,9 +57,9 @@ type ModifyRequest struct {
 
 // ModifyChange represents a single modification.
 type ModifyChange struct {
-	Operation string   `json:"operation"`
-	Attribute string   `json:"attribute"`
-	Values    []string `json:"values"`
+	Operation string  `json:"operation"`
+	Attribute string  `json:"attribute"`
+	Values    []Value `json:"values"`
 }
 
 // ModifyDNRequest represents a modifyDN request.
@@ -73,7 +73,7 @@ type ModifyDNRequest struct {
 type CompareRequest struct {
 	DN        string `json:"dn"`
 	Attribute string `json:"attribute"`
-	Value     string `json:"value"`
+	Value     Value  `json:"value"`
 }
 
 // CompareResponse represents a compare response.
@@ -108,10 +108,10 @@ type BulkRequest struct {
 
 // BulkOperation represents a single operation in a bulk request.
 type BulkOperation struct {
-	Operation  string              `json:"operation"`
-	DN         string              `json:"dn"`
-	Attributes map[string][]string `json:"attributes,omitempty"`
-	Changes    []ModifyChange      `json:"changes,omitempty"`
+	Operation  string             `json:"operation"`
+	DN         string             `json:"dn"`
+	Attributes map[string][]Value `json:"attributes,omitempty"`
+	Changes    []ModifyChange     `json:"changes,omitempty"`
 }
 
 // BulkResponse represents a bulk operation response.

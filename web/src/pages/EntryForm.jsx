@@ -4,8 +4,10 @@ import { Plus, Trash2, Save } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
 import LoadingSpinner from '../components/LoadingSpinner';
+import BinaryValue from '../components/BinaryValue';
 import { useToast } from '../context/ToastContext';
 import { useEntryDN } from '../hooks/useEntryDN';
+import { isBinary } from '../utils/attributeValue';
 
 export default function EntryForm() {
   const { dn } = useParams();
@@ -179,13 +181,17 @@ export default function EntryForm() {
                 <div className="space-y-2">
                   {attr.values.map((value, valueIndex) => (
                     <div key={valueIndex} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={value}
-                        onChange={(e) => updateValue(attrIndex, valueIndex, e.target.value)}
-                        placeholder="Value"
-                        className="flex-1 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500 text-sm"
-                      />
+                      {isBinary(value) ? (
+                        <BinaryValue name={attr.key} value={value} />
+                      ) : (
+                        <input
+                          type="text"
+                          value={value}
+                          onChange={(e) => updateValue(attrIndex, valueIndex, e.target.value)}
+                          placeholder="Value"
+                          className="flex-1 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500 text-sm"
+                        />
+                      )}
                       {attr.values.length > 1 && (
                         <button
                           type="button"

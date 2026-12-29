@@ -393,7 +393,7 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 
 	entry := &backend.Entry{
 		DN:         req.DN,
-		Attributes: req.Attributes,
+		Attributes: attributeTexts(req.Attributes),
 	}
 
 	if err := h.session(r).Add(entry); err != nil {
@@ -421,7 +421,7 @@ func modifications(changes []ModifyChange) ([]backend.Modification, error) {
 		if !known {
 			return nil, errors.New("operation must be add, delete, or replace")
 		}
-		converted[i] = backend.Modification{Type: modType, Attribute: c.Attribute, Values: c.Values}
+		converted[i] = backend.Modification{Type: modType, Attribute: c.Attribute, Values: toTexts(c.Values)}
 	}
 	return converted, nil
 }
@@ -614,7 +614,7 @@ func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	match, err := h.session(r).Compare(req.DN, req.Attribute, req.Value)
+	match, err := h.session(r).Compare(req.DN, req.Attribute, string(req.Value))
 	if err != nil && !errors.Is(err, backend.ErrNoSuchAttribute) {
 		status, code, msg := mapBackendError(err)
 		if errors.Is(err, backend.ErrAccountLocked) {
@@ -782,7 +782,7 @@ func runBulk(session *backend.Session, req BulkRequest) (results []BulkOperation
 func runBulkOperation(session *backend.Session, op BulkOperation) error {
 	switch op.Operation {
 	case "add":
-		return session.Add(&backend.Entry{DN: op.DN, Attributes: op.Attributes})
+		return session.Add(&backend.Entry{DN: op.DN, Attributes: attributeTexts(op.Attributes)})
 	case "modify":
 		changes, err := modifications(op.Changes)
 		if err != nil {
@@ -857,9 +857,9 @@ func (h *Handlers) allAttributes() *backend.Selection {
 }
 
 func convertEntry(e *backend.Entry, selection *backend.Selection) *Entry {
-	entry := &Entry{DN: e.DN, Attributes: make(map[string][]string)}
+	entry := &Entry{DN: e.DN, Attributes: make(map[string][]Value)}
 	for _, attribute := range selection.Of(e) {
-		entry.Attributes[attribute.Name] = attribute.Values
+		entry.Attributes[attribute.Name] = toValues(attribute.Values)
 	}
 	return entry
 }

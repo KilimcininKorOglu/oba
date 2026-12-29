@@ -566,6 +566,19 @@ GET /api/v1/search
 
 A request can use any name of an attribute, in any case, or its OID: `cn`, `commonName` and `2.5.4.3` are the same attribute. A response always has the standard spelling, such as `givenName` and `objectClass`. A name also finds the more specific attributes: `cn` returns `cn;lang-tr`, and `name` returns `cn` and `sn`. In `attributes`, `*` stands for all user attributes and `+` for all operational attributes. Without a list the response has both.
 
+#### Attribute Values
+
+A value that is text is a JSON string. JSON cannot hold other bytes, so a value that is not valid UTF-8 is an object with the standard Base64 form (RFC 4648, with padding). Photos and certificates always have this form:
+
+```json
+{
+  "cn": ["John Doe"],
+  "jpegPhoto": [{"base64": "/9j/4AAQSkZJRg=="}]
+}
+```
+
+Every endpoint that takes values accepts both forms for each attribute: add, modify, compare and bulk. A program can thus read an entry and write its values back without a change. Another form gives `invalid_request`.
+
 #### LDAP Filter Syntax
 
 The filter parameter supports RFC 4515 LDAP filter syntax:
@@ -910,11 +923,11 @@ The `{dn}` parameter must be URL-encoded.
 
 #### Change Object Fields
 
-| Field       | Type     | Required | Description                                |
-|-------------|----------|----------|--------------------------------------------|
-| `operation` | string   | Yes      | Operation type: `add`, `delete`, `replace` |
-| `attribute` | string   | Yes      | Attribute name to modify                   |
-| `values`    | []string | Yes      | Values to add/delete/replace               |
+| Field       | Type    | Required | Description                                       |
+|-------------|---------|----------|---------------------------------------------------|
+| `operation` | string  | Yes      | Operation type: `add`, `delete`, `replace`        |
+| `attribute` | string  | Yes      | Attribute name to modify                          |
+| `values`    | []value | Yes      | [Values](#attribute-values) to add/delete/replace |
 
 #### Response
 
@@ -1255,11 +1268,11 @@ POST /api/v1/compare
 }
 ```
 
-| Field       | Type   | Required | Description                |
-|-------------|--------|----------|----------------------------|
-| `dn`        | string | Yes      | DN of the entry to compare |
-| `attribute` | string | Yes      | Attribute name to compare  |
-| `value`     | string | Yes      | Value to compare against   |
+| Field       | Type   | Required | Description                                   |
+|-------------|--------|----------|-----------------------------------------------|
+| `dn`        | string | Yes      | DN of the entry to compare                    |
+| `attribute` | string | Yes      | Attribute name to compare                     |
+| `value`     | value  | Yes      | [Value](#attribute-values) to compare against |
 
 #### Response
 

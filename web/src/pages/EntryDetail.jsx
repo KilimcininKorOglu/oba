@@ -6,8 +6,10 @@ import Header from '../components/Header';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
+import BinaryValue from '../components/BinaryValue';
 import { useToast } from '../context/ToastContext';
 import { useEntryDN } from '../hooks/useEntryDN';
+import { isBinary } from '../utils/attributeValue';
 import { formatDate } from '../utils/dateFormat';
 import { parentDN } from '../utils/dn';
 
@@ -198,6 +200,7 @@ export default function EntryDetail() {
               <div className="text-sm font-medium text-zinc-400 mb-1">{key}</div>
               <div className="space-y-1">
                 {(Array.isArray(values) ? values : [values]).map((value, i) => {
+                  if (isBinary(value)) return <BinaryValue key={i} name={key} value={value} />;
                   const formattedTime = isTimestampAttribute(key) ? formatLdapTimestamp(value) : null;
                   return (
                     <div key={i} className="text-zinc-100 font-mono text-sm break-all">

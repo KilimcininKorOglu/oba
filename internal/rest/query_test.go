@@ -113,7 +113,7 @@ func TestSearchReturnsRequestedAttributes(t *testing.T) {
 	testutil.Equal(t, "entries", len(response.Entries), 1)
 	attributes := response.Entries[0].Attributes
 	testutil.Equal(t, "attributes", len(attributes), 2)
-	if !slices.Equal(attributes["cn"], []string{"Alice"}) || !slices.Equal(attributes["sn"], []string{"Smith"}) {
+	if !slices.Equal(attributes["cn"], []Value{"Alice"}) || !slices.Equal(attributes["sn"], []Value{"Smith"}) {
 		t.Errorf("attributes = %v, want cn and sn", attributes)
 	}
 
