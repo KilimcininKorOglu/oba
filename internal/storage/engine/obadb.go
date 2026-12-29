@@ -155,14 +155,14 @@ func (db *ObaDB) initComponents() error {
 	return nil
 }
 
-// pageOptions returns the options of the page files.
+// pageOptions returns the options of the page files. Their pages need no sync of
+// their own, because each start reads the entries from the WAL.
 func (db *ObaDB) pageOptions() storage.Options {
 	return storage.Options{
 		PageSize:     db.options.PageSize,
 		InitialPages: db.options.InitialPages,
 		CreateIfNew:  db.options.CreateIfNotExists,
 		ReadOnly:     db.options.ReadOnly,
-		SyncOnWrite:  db.options.SyncOnWrite,
 	}
 }
 
@@ -257,8 +257,8 @@ func (db *ObaDB) initRadixTree() error {
 	if err := db.pageManager.UpdateHeader(header); err != nil {
 		return err
 	}
-
-	return nil
+	// The next start needs the header together with the page that it names.
+	return db.pageManager.Sync()
 }
 
 // Close closes the database and releases all resources.

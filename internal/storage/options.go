@@ -22,10 +22,6 @@ type EngineOptions struct {
 	// Default: 64KB.
 	WALBufferSize int
 
-	// SyncOnWrite forces fsync after each write operation.
-	// Default: false (better performance, less durability).
-	SyncOnWrite bool
-
 	// ReadOnly opens the database in read-only mode.
 	// Default: false.
 	ReadOnly bool
@@ -71,7 +67,6 @@ func DefaultEngineOptions() EngineOptions {
 		PageSize:           PageSize,
 		BufferPoolSize:     256,
 		WALBufferSize:      64 * 1024,
-		SyncOnWrite:        false,
 		ReadOnly:           false,
 		CreateIfNotExists:  true,
 		CheckpointInterval: 5 * time.Minute,
@@ -126,12 +121,6 @@ func (o EngineOptions) WithPageSize(size int) EngineOptions {
 // WithBufferPoolSize sets the buffer pool size.
 func (o EngineOptions) WithBufferPoolSize(size int) EngineOptions {
 	o.BufferPoolSize = size
-	return o
-}
-
-// WithSyncOnWrite enables or disables sync on write.
-func (o EngineOptions) WithSyncOnWrite(sync bool) EngineOptions {
-	o.SyncOnWrite = sync
 	return o
 }
 

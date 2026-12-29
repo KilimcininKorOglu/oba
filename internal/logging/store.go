@@ -72,7 +72,6 @@ func NewLogStore(cfg LogStoreConfig) (*LogStore, error) {
 		BufferPoolSize:    64,
 		InitialPages:      16,
 		CreateIfNotExists: true,
-		SyncOnWrite:       false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open log database: %w", err)

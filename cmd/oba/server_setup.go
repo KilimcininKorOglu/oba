@@ -92,8 +92,7 @@ func (s *LDAPServer) setupStorage() error {
 	opts := storage.DefaultEngineOptions().
 		WithPageSize(s.config.Storage.PageSize).
 		WithCheckpointInterval(s.config.Storage.CheckpointInterval).
-		WithCreateIfNotExists(true).
-		WithSyncOnWrite(true)
+		WithCreateIfNotExists(true)
 
 	if encryption := s.config.Security.Encryption; encryption.Enabled && encryption.KeyFile != "" {
 		opts = opts.WithEncryptionKeyFile(encryption.KeyFile)

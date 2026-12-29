@@ -337,7 +337,6 @@ func (db *ObaDB) rebuildIndexFile(definitions map[string]index.IndexType) error 
 func (db *ObaDB) writeIndexFile(path string, definitions map[string]index.IndexType) (err error) {
 	opts := db.pageOptions()
 	opts.CreateIfNew = true
-	opts.SyncOnWrite = false // One sync at the end is enough for a new file.
 	pm, err := storage.OpenPageManager(path, opts)
 	if err != nil {
 		return err

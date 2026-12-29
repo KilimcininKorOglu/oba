@@ -441,6 +441,49 @@ func TestDamagedIndexIsRebuiltAfterCrash(t *testing.T) {
 	checkContent(t, openTestDB(t, crashed, storage.DefaultEngineOptions()), want)
 }
 
+// A power loss keeps the synced WAL. The pages that were written after the start may
+// be old, or empty in a file that already has its new length.
+func TestLostPagesLoseNoEntry(t *testing.T) {
+	want := manyEntries(50)
+	dir := t.TempDir()
+	db := openTestDB(t, dir, storage.DefaultEngineOptions())
+	atStart := map[string][]byte{}
+	for _, name := range []string{DataFileName, IndexFileName} {
+		atStart[name] = readTestFile(t, filepath.Join(dir, name))
+	}
+	putAll(t, db, want)
+
+	for name, grow := range map[string]bool{"old pages": false, "empty pages": true} {
+		t.Run(name, func(t *testing.T) {
+			crashed := crashCopy(t, dir)
+			for name, data := range atStart {
+				path := filepath.Join(crashed, name)
+				if missing := len(readTestFile(t, path)) - len(data); grow && missing > 0 {
+					data = append(bytes.Clone(data), make([]byte, missing)...)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatalf("lose pages: %v", err)
+				}
+			}
+			after := openTestDB(t, crashed, storage.DefaultEngineOptions())
+			checkContent(t, after, want)
+			putPhoto(t, after, testDN, []byte("new"))
+			if _, err := after.Get(nil, testDN); err != nil {
+				t.Errorf("entry after the start: %v", err)
+			}
+		})
+	}
+}
+
+func readTestFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	return data
+}
+
 func TestReadChangeRefusesDamagedData(t *testing.T) {
 	valid := []byte{changePut, 1, 2, 'd', 'n', 3, 'a', 'b', 'c'}
 	if _, _, err := readChange(valid); err != nil {

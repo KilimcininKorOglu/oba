@@ -103,9 +103,7 @@ func TestUIDInOpenTransactions(t *testing.T) {
 
 // Users that come and go must not fill the memory with their old names.
 func TestUIDNamesOfDeletedUsersGo(t *testing.T) {
-	opts := storage.DefaultEngineOptions()
-	opts.SyncOnWrite = false
-	db := openTestDB(t, t.TempDir(), opts)
+	db := openTestDB(t, t.TempDir(), storage.DefaultEngineOptions())
 	testutil.NoError(t, saveUID(db, userDN("stays"), "stays"))
 	testutil.NoError(t, storage.Update(db, func(tx any) error {
 		for i := range 2*minUIDSweep + 1 {
