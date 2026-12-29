@@ -22,7 +22,7 @@ var wrongLengths = map[string][]byte{
 	"zero after 8 bytes": {0x30, 0x89, 1, 0, 0, 0, 0, 0, 0, 0, 0},
 	"126 octets":         append([]byte{0x30, 0xFE}, bytes.Repeat([]byte{0xFF}, 126)...),
 	"above the limit":    {0x30, 0x84, 0x7F, 0xFF, 0xFF, 0xFF},
-	"indefinite":         {0x30, 0x80, 0, 0},
+	"indefinite":         {0x30, 0x80},
 }
 
 // serveConnections runs the message loop for each connection of the listener.
@@ -72,9 +72,9 @@ func TestWrongLengthEndsOnlyItsConnection(t *testing.T) {
 	for protocol, dial := range dials {
 		for name, message := range wrongLengths {
 			t.Run(protocol+" "+name, func(t *testing.T) {
-				if answer := exchange(t, dial, message); len(answer) != 0 {
-					t.Errorf("answer = %x, want a closed connection", answer)
-				}
+				// RFC 4511, 4.1.1: the client gets a Notice of Disconnection.
+				notice := testutil.Must(ldap.ParseLDAPMessage(exchange(t, dial, message)))(t)
+				testutil.Equal(t, "notice", messageResult(t, notice, 0), ldap.ResultProtocolError)
 				conn := testutil.Must(dial())(t)
 				defer testutil.Close(t, conn)
 				testutil.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))

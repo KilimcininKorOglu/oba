@@ -73,12 +73,15 @@ func ParseLDAPMessage(data []byte) (*LDAPMessage, error) {
 // is the data of the decoder.
 func parseOperation(decoder *ber.BERDecoder, data []byte) (*RawOperation, error) {
 	tagOffset := decoder.Offset()
-	class, _, tagNum, err := decoder.ReadTag()
+	class, constructed, tagNum, err := decoder.ReadTag()
 	if err != nil {
 		return nil, NewParseError(tagOffset, "failed to read protocolOp tag", err)
 	}
 	if class != ber.ClassApplication {
 		return nil, NewParseError(tagOffset, "protocolOp must have APPLICATION tag class", ErrInvalidOperation)
+	}
+	if (constructed == ber.TypeConstructed) != isConstructedOperation(tagNum) {
+		return nil, NewParseError(tagOffset, "protocolOp has the wrong encoding form", ErrInvalidOperation)
 	}
 
 	length, err := decoder.ReadLength()

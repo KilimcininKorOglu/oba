@@ -160,6 +160,26 @@ func TestCancelOfAWaitingRequest(t *testing.T) {
 	testutil.Equal(t, "adds that started later", len(s.started), 0)
 }
 
+// RFC 4511, 4.1.1.1: a request must not have the message ID of one that is not
+// finished. The ID of an abandoned request is free, because it gets no response.
+func TestMessageIDInUse(t *testing.T) {
+	s := startSlowServer(t)
+	add := createAddRequestMessage
+	s.send(t, add(1, "cn=first,dc=example,dc=com"))
+	wait(t, "the first add runs", s.started)
+	s.send(t, add(2, "cn=second,dc=example,dc=com"))
+	s.send(t, abandonMessage(t, 3, 2))
+	s.send(t, createBindRequestMessage(2, 3, "", ""))
+	s.send(t, add(1, "cn=third,dc=example,dc=com"))
+	testutil.Equal(t, "notice", messageResult(t, s.receive(t), 0), ldap.ResultProtocolError)
+	if rest, err := io.ReadAll(s.client); err != nil || len(rest) != 0 {
+		t.Errorf("after the notice the client reads %x, %v, want the end", rest, err)
+	}
+	close(s.release)
+	wait(t, "the connection ends", s.ended)
+	testutil.Equal(t, "adds that started later", len(s.started), 0)
+}
+
 // A change that runs is completed, whatever the client does.
 func TestRunningChangeIsCompleted(t *testing.T) {
 	t.Run("abandon", func(t *testing.T) {

@@ -4,6 +4,7 @@ package ldap
 
 import (
 	"errors"
+	"math"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 )
@@ -164,6 +165,8 @@ var (
 	ErrInvalidSearchScope = errors.New("ldap: invalid search scope")
 	// ErrInvalidDerefAliases is returned when the deref aliases value is invalid
 	ErrInvalidDerefAliases = errors.New("ldap: invalid deref aliases value")
+	// ErrInvalidLimit is returned when the size or time limit is out of range
+	ErrInvalidLimit = errors.New("ldap: limit must be between 0 and 2147483647")
 	// ErrInvalidFilter is returned when the filter is malformed
 	ErrInvalidFilter = errors.New("ldap: invalid search filter")
 	// ErrInvalidSubstringFilter is returned when a substring filter is malformed
@@ -240,23 +243,30 @@ func (r *SearchRequest) parseTarget(decoder *ber.BERDecoder) error {
 
 // parseLimits reads the sizeLimit, the timeLimit and the typesOnly flag.
 func (r *SearchRequest) parseLimits(decoder *ber.BERDecoder) error {
-	sizeLimit, err := decoder.ReadInteger()
-	if err != nil {
+	var err error
+	if r.SizeLimit, err = readLimit(decoder); err != nil {
 		return NewParseError(decoder.Offset(), "failed to read sizeLimit", err)
 	}
-	r.SizeLimit = int(sizeLimit)
-
-	timeLimit, err := decoder.ReadInteger()
-	if err != nil {
+	if r.TimeLimit, err = readLimit(decoder); err != nil {
 		return NewParseError(decoder.Offset(), "failed to read timeLimit", err)
 	}
-	r.TimeLimit = int(timeLimit)
-
 	r.TypesOnly, err = decoder.ReadBoolean()
 	if err != nil {
 		return NewParseError(decoder.Offset(), "failed to read typesOnly", err)
 	}
 	return nil
+}
+
+// readLimit reads an INTEGER (0 .. maxInt).
+func readLimit(decoder *ber.BERDecoder) (int, error) {
+	limit, err := decoder.ReadInteger()
+	if err != nil {
+		return 0, err
+	}
+	if limit < 0 || limit > math.MaxInt32 {
+		return 0, ErrInvalidLimit
+	}
+	return int(limit), nil
 }
 
 // maxFilterDepth is the number of filters that can be inside each other. A

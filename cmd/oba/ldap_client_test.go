@@ -138,6 +138,7 @@ func (c *ldapClient) delete(dn string) ldap.ResultCode {
 type searchOptions struct {
 	attributes []string
 	sizeLimit  int64
+	timeLimit  int64
 	typesOnly  bool
 	// equal is an attribute and its value. Without it the filter is
 	// (objectClass=*).
@@ -162,7 +163,7 @@ func (o searchOptions) encode() []byte {
 	e.WriteEnumerated(int64(scope))
 	e.WriteEnumerated(0) // derefAliases: never
 	e.WriteInteger(o.sizeLimit)
-	e.WriteInteger(0) // timeLimit
+	e.WriteInteger(o.timeLimit)
 	e.WriteBoolean(o.typesOnly)
 	if o.equal[0] == "" {
 		e.WriteTaggedValue(ldap.FilterTagPresent, false, []byte("objectClass"))

@@ -189,19 +189,18 @@ func (c *Connection) closeAndLog() {
 	}
 }
 
-// logReadError logs why the reader ends, unless the connection was
-// closed in the expected way.
-func (c *Connection) logReadError(err error) {
-	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || c.isClosed() {
-		return
+// endReading closes the connection because no more message can be read. A client
+// that sent a wrong one learns it (RFC 4511, 4.1.1).
+func (c *Connection) endReading(err error) {
+	switch {
+	case errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || c.isClosed():
+	case errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidMessage):
+		c.Logger().Warn("protocol error", "error", err.Error(), "client", c.RemoteAddr().String())
+		c.Disconnect(ldap.ResultProtocolError, "the server cannot accept the message")
+	default:
+		c.Logger().Warn("network error", "error", err.Error(), "client", c.RemoteAddr().String())
 	}
-	reason := "network error"
-	if errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidMessage) {
-		reason = "protocol error"
-	}
-	c.Logger().Warn(reason,
-		"error", err.Error(),
-		"client", c.RemoteAddr().String())
+	c.closeAndLog()
 }
 
 // dispatchMessage runs the handler of a request and returns the last response. A
@@ -656,7 +655,11 @@ func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
 		return nil, err
 	}
 
-	return ldap.ParseLDAPMessage(message.Bytes())
+	msg, err := ldap.ParseLDAPMessage(message.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
+	}
+	return msg, nil
 }
 
 // readHeader reads the tag and the length of a message into the buffer and

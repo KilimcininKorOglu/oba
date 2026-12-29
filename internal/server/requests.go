@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -202,15 +203,43 @@ func (req *request) stop() {
 func (c *Connection) read() {
 	for {
 		msg, err := c.ReadMessage()
+		if err == nil {
+			err = c.checkRequest(msg)
+		}
 		if err != nil {
-			c.logReadError(err)
-			c.closeAndLog()
+			c.endReading(err)
 			return
 		}
 		if !c.accept(msg) {
 			return
 		}
 	}
+}
+
+// checkRequest returns an error for a message that is no request or that has a
+// message ID which it must not have (RFC 4511, 4.1.1).
+func (c *Connection) checkRequest(msg *ldap.LDAPMessage) error {
+	switch msg.OperationType() {
+	case ldap.ApplicationUnbindRequest:
+		return nil // It ends the session in any case.
+	case ldap.ApplicationAbandonRequest:
+	default:
+		if _, known := operations[msg.OperationType()]; !known {
+			return fmt.Errorf("%w: %s is no request", ErrInvalidMessage, msg.OperationType())
+		}
+	}
+	if msg.MessageID == 0 || c.requests.inUse(msg.MessageID) {
+		return fmt.Errorf("%w: the message ID %d is not free", ErrInvalidMessage, msg.MessageID)
+	}
+	return nil
+}
+
+// inUse tells if the client still waits for the response with the message ID.
+func (r *requests) inUse(messageID int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	req := r.open[messageID]
+	return req != nil && (!req.stopped || req.canceled)
 }
 
 // accept handles a message that arrives. It returns false when the client ends the

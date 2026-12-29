@@ -87,48 +87,13 @@ func ParseAddRequest(data []byte) (*AddRequest, error) {
 }
 
 // parseAttribute parses a single attribute from the decoder
-// Attribute ::= PartialAttribute(WITH VALUES)
-// PartialAttribute ::= SEQUENCE {
-//
-//	type       AttributeDescription,
-//	vals       SET OF value AttributeValue
-//
-// }
+// Attribute ::= PartialAttribute(WITH COMPONENTS { ..., vals (SIZE(1..MAX))})
 func parseAttribute(decoder *ber.BERDecoder) (Attribute, error) {
-	attr := Attribute{}
-
-	// Read the attribute SEQUENCE
-	attrDecoder, err := decoder.ReadSequenceContents()
-	if err != nil {
-		return attr, NewParseError(decoder.Offset(), "failed to read attribute sequence", err)
+	attr, err := parsePartialAttribute(decoder)
+	if err == nil && len(attr.Values) == 0 {
+		err = NewParseError(decoder.Offset(), "attribute "+attr.Type, ErrEmptyAttributeValues)
 	}
-
-	// Read attribute type (OCTET STRING)
-	typeBytes, err := attrDecoder.ReadOctetString()
-	if err != nil {
-		return attr, NewParseError(decoder.Offset(), "failed to read attribute type", err)
-	}
-	attr.Type = string(typeBytes)
-
-	// Read attribute values (SET OF OCTET STRING)
-	valSetLen, err := attrDecoder.ExpectSet()
-	if err != nil {
-		return attr, NewParseError(decoder.Offset(), "failed to read attribute values set", err)
-	}
-
-	valSetEnd := attrDecoder.Offset() + valSetLen
-	var values [][]byte
-
-	for attrDecoder.Offset() < valSetEnd && attrDecoder.Remaining() > 0 {
-		valueBytes, err := attrDecoder.ReadOctetString()
-		if err != nil {
-			return attr, NewParseError(decoder.Offset(), "failed to read attribute value", err)
-		}
-		values = append(values, valueBytes)
-	}
-
-	attr.Values = values
-	return attr, nil
+	return attr, err
 }
 
 // Encode encodes the AddRequest to BER format (without the APPLICATION tag).
