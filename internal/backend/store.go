@@ -19,7 +19,7 @@ import (
 type Store interface {
 	replica.Writer
 	Data() storage.Reader
-	Submit(ctx context.Context, kind string, change []byte) error
+	Submit(ctx context.Context, kind string, change []byte) (reply []byte, err error)
 	Handle(kind string, service replica.Service)
 	Value(name string) ([]byte, bool, error)
 	Login(key schema.Key) ([]byte, error)

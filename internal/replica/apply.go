@@ -12,9 +12,10 @@ import (
 // change is one command that is being applied. A Refusal or an engine error that
 // refusalOf knows takes back all of it.
 type change struct {
-	db   *engine.ObaDB
-	tx   any
-	done Changes
+	db    *engine.ObaDB
+	tx    any
+	done  Changes
+	reply []byte // See Answered.
 }
 
 // name reads the DN of an entry in a command.
@@ -85,6 +86,11 @@ func (c *change) put(event stream.ChangeEvent) error {
 	event.DN, event.Key = event.Entry.DN, event.Entry.Key
 	c.done.Entries = append(c.done.Entries, event)
 	return nil
+}
+
+func (o Answered) apply(c *change) error {
+	c.reply = o.Reply
+	return o.Operation.apply(c)
 }
 
 func (o Batch) apply(c *change) error {

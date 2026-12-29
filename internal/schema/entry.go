@@ -59,6 +59,22 @@ type EntryClasses struct {
 	all    []*ObjectClass
 }
 
+// ClassAttributes returns the attributes that a class and its superiors require or
+// allow, or nil for an unknown class. An attribute can come more than once.
+func (s *Schema) ClassAttributes(nameOrOID string) []*AttributeType {
+	classes := &EntryClasses{schema: s}
+	classes.addWithSuperiors(s.GetObjectClass(nameOrOID))
+	var attributes []*AttributeType
+	for _, class := range classes.all {
+		for _, name := range slices.Concat(class.Must, class.May) {
+			if at := s.GetAttributeType(name); at != nil {
+				attributes = append(attributes, at)
+			}
+		}
+	}
+	return attributes
+}
+
 // Classes reads the objectClass values of an entry.
 func (s *Schema) Classes(values []string) (*EntryClasses, error) {
 	classes := &EntryClasses{schema: s, Values: slices.Clone(values)}

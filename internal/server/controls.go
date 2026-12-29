@@ -18,25 +18,49 @@ const (
 	// ManageDsaITOID names the control that makes referral entries normal ones (RFC
 	// 3296, 3).
 	ManageDsaITOID = "2.16.840.1.113730.3.4.2"
+
+	// AssertionOID names the control with a condition for the operation (RFC 4528).
+	AssertionOID = "1.3.6.1.1.12"
+
+	// PreReadOID and PostReadOID name the controls for a copy of the entry from
+	// before or after a change (RFC 4527). The response has the same ones.
+	PreReadOID  = "1.3.6.1.1.13.1"
+	PostReadOID = "1.3.6.1.1.13.2"
 )
 
-// errControlValue is returned for a control with a value that it must not have.
-var errControlValue = errors.New("server: the control has no value")
+// errControlValue is returned for a control with a wrong value.
+var errControlValue = errors.New("server: wrong value of the control")
 
 // readOptions returns what the controls of a request change for its operation. It
 // ignores those that do not fit the operation, because they are not critical.
 func (op operation) readOptions(controls []ldap.Control) (ldap.Options, error) {
 	var options ldap.Options
 	for _, control := range controls {
-		if control.OID != ManageDsaITOID || !slices.Contains(op.controls, control.OID) {
+		if !slices.Contains(op.controls, control.OID) {
 			continue
 		}
-		if len(control.Value) > 0 {
-			return options, fmt.Errorf("%w: %s", errControlValue, control.OID)
+		if err := readOption(&options, control); err != nil {
+			return options, fmt.Errorf("%w %s: %w", errControlValue, control.OID, err)
 		}
-		options.ManageDSA = true
 	}
 	return options, nil
+}
+
+func readOption(options *ldap.Options, control ldap.Control) (err error) {
+	switch control.OID {
+	case ManageDsaITOID:
+		options.ManageDSA = true
+		if len(control.Value) > 0 {
+			err = errors.New("it must have none")
+		}
+	case AssertionOID:
+		options.Assertion, err = ldap.ParseFilter(control.Value)
+	case PreReadOID:
+		options.PreRead, err = ldap.ParseAttributeSelection(control.Value)
+	case PostReadOID:
+		options.PostRead, err = ldap.ParseAttributeSelection(control.Value)
+	}
+	return err
 }
 
 // ErrInvalidPageSize is returned for a page size outside of 0..maxInt.

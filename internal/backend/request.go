@@ -36,6 +36,7 @@ type request struct {
 	User   string // The DN of the user who makes the change
 	Own    bool   // The work of a server itself, which needs no rights
 	Refer  bool   // See Session.WithReferrals
+	Extras Extras
 
 	DN      string
 	Entry   *Entry
@@ -48,9 +49,15 @@ type request struct {
 
 // submit has the leader make the change and waits until this server shows it.
 func (b *ObaBackend) submit(ctx context.Context, r request) error {
+	_, err := b.send(ctx, r)
+	return err
+}
+
+// send is submit with the reply of Session.finish.
+func (b *ObaBackend) send(ctx context.Context, r request) ([]byte, error) {
 	var data bytes.Buffer
 	if err := gob.NewEncoder(&data).Encode(r); err != nil {
-		return fmt.Errorf("backend: encode a change: %w", err)
+		return nil, fmt.Errorf("backend: encode a change: %w", err)
 	}
 	return b.store.Submit(ctx, entryChanges, data.Bytes())
 }
@@ -82,20 +89,20 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 	if err != nil {
 		return err
 	}
-	allowed, err := b.authorize(&r)
+	session, err := b.authorize(&r)
 	if err != nil {
 		return err
 	}
 
 	switch r.Action {
 	case addAction:
-		return b.add(ctx, w, r.Entry, r.User)
+		return session.add(ctx, w, r.Entry, r.User)
 	case modifyAction:
-		return b.modify(ctx, w, r.DN, r.Changes, r.User)
+		return session.modify(ctx, w, r.DN, r.Changes, r.User)
 	case deleteAction:
-		return b.delete(ctx, w, r.DN)
+		return session.delete(ctx, w, r.DN)
 	case moveAction:
-		return b.moveTree(ctx, w, r.Move, r.User, allowed)
+		return session.moveTree(ctx, w, r.Move, r.User)
 	case unlockAction:
 		return b.unlock(ctx, w, r.DN, r.User)
 	case loginAction:
@@ -106,15 +113,15 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 	return fmt.Errorf("backend: unknown change %q", r.Action)
 }
 
-// authorize checks the rights of the user. A move needs the returned check for
-// each entry of the tree.
-func (b *ObaBackend) authorize(r *request) (func(from, to schema.DN) error, error) {
+// authorize checks the rights of the user and returns the session that makes the
+// change.
+func (b *ObaBackend) authorize(r *request) (*Session, error) {
 	if r.Own {
-		return func(schema.DN, schema.DN) error { return nil }, nil
+		return &Session{backend: b, root: true, own: true}, nil
 	}
 	session := b.As(r.User)
-	session.refer = r.Refer
-	return session.permitMove, session.checkReferral(r)
+	session.refer, session.extras = r.Refer, r.Extras
+	return session, session.checkReferral(r)
 }
 
 // permit checks a request against the rights of its user.

@@ -64,7 +64,10 @@ func (v storedValue) Handle(handler value.Handler) func(change []byte) error {
 		},
 		Errors: handler.Errors,
 	})
-	return func(change []byte) error { return v.store.Submit(context.Background(), v.name, change) }
+	return func(change []byte) error {
+		_, err := v.store.Submit(context.Background(), v.name, change)
+		return err
+	}
 }
 
 // Replace implements value.Store.

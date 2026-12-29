@@ -25,12 +25,12 @@ type slowStore struct {
 	down    atomic.Bool
 }
 
-func (s *slowStore) Submit(ctx context.Context, kind string, change []byte) error {
+func (s *slowStore) Submit(ctx context.Context, kind string, change []byte) ([]byte, error) {
 	if s.hold != nil {
 		<-s.hold
 	}
 	if s.down.Load() {
-		return replica.ErrUnavailable
+		return nil, replica.ErrUnavailable
 	}
 	s.changes.Add(1)
 	return s.Store.Submit(ctx, kind, change)

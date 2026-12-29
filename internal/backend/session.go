@@ -51,6 +51,9 @@ type Session struct {
 	root    bool
 	closed  bool // The account may not work any more, see CheckAccount.
 	refer   bool // See WithReferrals.
+	own     bool // The work of a server itself, which needs no rights
+	extras  Extras
+	copies  Copies
 }
 
 // As returns the session of the user who logged in as bindDN. An empty DN is an
@@ -335,12 +338,15 @@ func (s *Session) Add(entry *Entry) error {
 
 // submit makes a change with the rights of the user.
 func (s *Session) submit(r request) error {
-	r.User, r.Refer = s.bindDN, s.refer
+	r.User, r.Refer, r.Extras = s.bindDN, s.refer, s.extras
 	// The other server has its own schema, so this comes before every other check.
 	if err := s.locateDN(r.target()); errors.Is(err, ErrReferral) {
 		return err
 	}
-	err := s.backend.submit(context.Background(), r)
+	reply, err := s.backend.send(context.Background(), r)
+	if err == nil {
+		return s.receive(reply)
+	}
 	if !errors.Is(err, ErrReferral) {
 		return err
 	}
@@ -399,6 +405,9 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 
 // permitMove checks the rights for one entry of a moved tree.
 func (s *Session) permitMove(from, to schema.DN) error {
+	if s.own {
+		return nil
+	}
 	if err := s.require(acl.Delete, from.Key()); err != nil {
 		return err
 	}
@@ -438,9 +447,16 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 		return false, err
 	}
 	stored, err := s.backend.getShown(target.Key())
+	if err == nil {
+		err = s.assert(stored)
+	}
 	if err != nil {
 		return false, err
 	}
+	return s.compareEntry(stored, wanted, attribute, value)
+}
+
+func (s *Session) compareEntry(stored *storage.Entry, wanted schema.Description, attribute, value string) (bool, error) {
 	entry := convertFromStorageEntry(stored)
 	for name, value := range computedAttributes(entry.DN) {
 		entry.SetAttribute(name, value)

@@ -139,6 +139,16 @@ A client can ask for a sorted result (RFC 2891).
 - A request can have at most 8 keys. More give `unwillingToPerform`.
 - A persistent search has no order. It ignores the control, and refuses it when it is critical.
 
+### Changes with Conditions and Copies
+
+A client can tie a change to a condition and read the entry in the same step. The leader does all of it under the lock of the entry, so no other change comes in between.
+
+- **Assertion** (RFC 4528): the operation runs only when the filter in the control is true for its entry. Otherwise it gives `assertionFailed`. An add checks the new entry, a rename the entry under its old name. A search checks its base before it looks for entries, and a paged search does so once, for the first page. An assertion on a missing entry gives `noSuchObject`.
+- The filter sees only what the user may search, as in a search. For a user who may not find the entry, no assertion is true.
+- **Pre-read and post-read** (RFC 4527): the response to a successful change holds a copy of the entry from before or after it. The copy holds only attributes that the user may read, and never a password. When the user may not find the entry, the copy holds its name and no attribute. The copies of one change together take at most 16 MB. A larger one gives `adminLimitExceeded`, and nothing changes.
+- **Increment** (RFC 4525): a modify can add a number to each value of an attribute with the INTEGER syntax. The number can be negative, and the size of the values has no limit. An attribute with another syntax gives `constraintViolation`, and a missing one `noSuchAttribute`.
+- **Attributes of a class** (RFC 4529): `@person` in an attribute list stands for all attributes that the class `person` and its superiors require or allow. An unknown class selects nothing.
+
 ## Schema
 
 ### Definitions

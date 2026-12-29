@@ -165,6 +165,8 @@ const (
 	ModDelete
 	// ModReplace replaces all values of an attribute.
 	ModReplace
+	// ModIncrement adds a number to each value of an attribute (RFC 4525).
+	ModIncrement
 )
 
 // String returns the string representation of the modification type.
@@ -176,6 +178,8 @@ func (m ModificationType) String() string {
 		return "delete"
 	case ModReplace:
 		return "replace"
+	case ModIncrement:
+		return "increment"
 	default:
 		return "unknown"
 	}

@@ -27,6 +27,13 @@ const (
 	// a range of tags.
 	languageTagsOID   = "1.3.6.1.4.1.4203.1.5.4"
 	languageRangesOID = "1.3.6.1.4.1.4203.1.5.5"
+
+	// incrementOID is the feature of RFC 4525: a modify adds a number to values.
+	incrementOID = "1.3.6.1.1.14"
+
+	// classAttributesOID is the feature of RFC 4529: "@person" asks for the
+	// attributes of a class.
+	classAttributesOID = "1.3.6.1.4.1.4203.1.5.2"
 )
 
 // ldapHandlers answers LDAP operations from the backend. Its interface holds no
@@ -47,7 +54,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.SupportedControls()...).
-		WithSupportedFeatures(allOperationalOID, trueFalseFiltersOID, languageTagsOID, languageRangesOID))
+		WithSupportedFeatures(allOperationalOID, trueFalseFiltersOID, languageTagsOID, languageRangesOID, incrementOID, classAttributesOID))
 
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
@@ -57,8 +64,8 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 			return refusal
 		}
 		var result *server.SearchResult
-		if server.IsRootDSESearch(req) {
-			result = handlers.searchRootDSE(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req)
+		if req.BaseObject == "" {
+			result = handlers.searchRoot(ctx, conn, req, order, rootDSE.GetSearchEntry(saslMechanisms(conn)...))
 		} else {
 			result = handlers.search(ctx, conn, req, order)
 		}
@@ -76,14 +83,27 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 	)
 }
 
-// searchRootDSE answers a search of the root DSE by the same filter and attribute
-// rules as for each other entry. No access rule applies to it, because clients
-// read it before a login (RFC 4512, 5.1).
-func (h *ldapHandlers) searchRootDSE(rootDSE *server.SearchEntry, req *ldap.SearchRequest) *server.SearchResult {
+// searchRoot answers a search with an empty base. Its entry is the root DSE, so an
+// assertion is about that one.
+func (h *ldapHandlers) searchRoot(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest, order *backend.Order, rootDSE *server.SearchEntry) *server.SearchResult {
 	entry := backend.NewEntry(rootDSE.DN)
 	for _, attribute := range rootDSE.Attributes {
 		entry.SetAttribute(attribute.Type, toStrings(attribute.Values)...)
 	}
+	if !h.backend.Matches(entry, convertSearchFilter(req.Options.Assertion)) {
+		return &server.SearchResult{OperationResult: *operationResult(backend.ErrAssertionFailed)}
+	}
+	if server.IsRootDSESearch(req) {
+		return h.searchRootDSE(entry, req)
+	}
+	req.Options.Assertion = nil // It is true.
+	return h.search(ctx, conn, req, order)
+}
+
+// searchRootDSE answers a search of the root DSE by the same filter and attribute
+// rules as for each other entry. No access rule applies to it, because clients
+// read it before a login (RFC 4512, 5.1).
+func (h *ldapHandlers) searchRootDSE(entry *backend.Entry, req *ldap.SearchRequest) *server.SearchResult {
 	result := &server.SearchResult{OperationResult: *operationResult(nil)}
 	if h.backend.Matches(entry, convertSearchFilter(req.Filter)) {
 		result.Entries = []*server.SearchEntry{searchEntry(entry, h.backend.Select(req.Attributes...), req.TypesOnly)}
@@ -153,11 +173,34 @@ func openSession(b sessions, conn *server.Connection, options ldap.Options) *bac
 }
 
 func sessionOf(b sessions, user string, options ldap.Options) *backend.Session {
-	session := b.As(user)
+	session := b.As(user).WithExtras(backend.Extras{
+		Assertion: convertSearchFilter(options.Assertion),
+		Before:    copyRequest(options.PreRead),
+		After:     copyRequest(options.PostRead),
+	})
 	if options.ManageDSA {
 		return session
 	}
 	return session.WithReferrals()
+}
+
+func copyRequest(wanted *ldap.AttributeSelection) backend.CopyRequest {
+	if wanted == nil {
+		return backend.CopyRequest{}
+	}
+	return backend.CopyRequest{Wanted: true, Attributes: *wanted}
+}
+
+// changeResult is resultFor with the copies of the entry that the client asked for.
+func (h *ldapHandlers) changeResult(session *backend.Session, options ldap.Options, dn string, err error) *server.OperationResult {
+	result, copies := resultFor(session, dn, err), session.Copies()
+	if copies.Before != nil && options.PreRead != nil {
+		result.PreRead = searchEntry(copies.Before, h.backend.Select(*options.PreRead...), false)
+	}
+	if copies.After != nil && options.PostRead != nil {
+		result.PostRead = searchEntry(copies.After, h.backend.Select(*options.PostRead...), false)
+	}
+	return result
 }
 
 // resultFor returns the LDAP result of an operation on dn. When the entry is
@@ -213,7 +256,7 @@ func (h *ldapHandlers) order(sort *ldap.Sort) (*backend.Order, *server.SortResul
 
 func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest, order *backend.Order) *server.SearchResult {
 	session := openSession(h.backend, conn, req.Options)
-	base, refused := findBase(session, req)
+	base, refused := findBase(ctx, session, req)
 	if refused != nil {
 		return &server.SearchResult{OperationResult: *refused}
 	}
@@ -250,11 +293,14 @@ var scopeWords = map[ldap.SearchScope]string{
 // findBase finds the base of a search and puts it into the request, without its
 // aliases when the client asks for that. It returns the result when there is
 // nothing to search.
-func findBase(session *backend.Session, req *ldap.SearchRequest) (backend.SearchBase, *server.OperationResult) {
+func findBase(ctx context.Context, session *backend.Session, req *ldap.SearchRequest) (backend.SearchBase, *server.OperationResult) {
 	follow := req.DerefAliases == ldap.DerefFindingBaseObj || req.DerefAliases == ldap.DerefAlways
 	base, err := session.FindBase(req.BaseObject, follow)
 	if base.DN != "" {
 		req.BaseObject = base.DN
+	}
+	if err == nil {
+		err = assertBase(ctx, session, req, base)
 	}
 	if err == nil {
 		return base, nil
@@ -264,6 +310,24 @@ func findBase(session *backend.Session, req *ldap.SearchRequest) (backend.Search
 		refused.Referral = referral.URIs(scopeWords[req.Scope])
 	}
 	return base, refused
+}
+
+// assertBase checks the assertion of a search against its base (RFC 4528, 3). A
+// base that the user may not find is missing, or it has no true assertion when the
+// user may find an entry below it.
+func assertBase(ctx context.Context, session *backend.Session, req *ldap.SearchRequest, base backend.SearchBase) error {
+	if req.Options.Assertion == nil {
+		return nil
+	}
+	found := false
+	var err error
+	if base.DN != "" {
+		found, err = session.AssertOn(base.DN)
+	}
+	if found || err != nil {
+		return err
+	}
+	return cmp.Or(checkBase(ctx, session, base), backend.ErrAssertionFailed)
 }
 
 // searchResult makes the result of a search. A search that ends at a limit has
@@ -331,12 +395,12 @@ func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *serve
 		}
 	}
 	session := openSession(h.backend, conn, req.Options)
-	return resultFor(session, req.Entry, session.Add(entry))
+	return h.changeResult(session, req.Options, req.Entry, session.Add(entry))
 }
 
 func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
 	session := openSession(h.backend, conn, req.Options)
-	return resultFor(session, req.DN, session.Delete(req.DN))
+	return h.changeResult(session, req.Options, req.DN, session.Delete(req.DN))
 }
 
 func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
@@ -349,7 +413,7 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 		}
 	}
 	session := openSession(h.backend, conn, req.Options)
-	return resultFor(session, req.Object, session.Modify(req.Object, changes))
+	return h.changeResult(session, req.Options, req.Object, session.Modify(req.Object, changes))
 }
 
 func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
@@ -364,7 +428,7 @@ func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNReque
 	if errors.Is(err, backend.ErrNewSuperiorNotFound) {
 		missing = req.NewSuperior
 	}
-	return resultFor(session, missing, err)
+	return h.changeResult(session, req.Options, missing, err)
 }
 
 func (h *ldapHandlers) compare(conn *server.Connection, req *ldap.CompareRequest) *server.OperationResult {
@@ -386,7 +450,7 @@ type persistentSearchView struct {
 }
 
 func (v persistentSearchView) Watch(conn *server.Connection, req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *server.OperationResult) {
-	if _, refused := findBase(openSession(v.backend, conn, req.Options), req); refused != nil {
+	if _, refused := findBase(context.Background(), openSession(v.backend, conn, req.Options), req); refused != nil {
 		return nil, refused
 	}
 	sub, err := v.backend.Watch(req.BaseObject, storage.Scope(req.Scope), operations...)

@@ -222,6 +222,10 @@ const (
 
 	// ResultCannotCancel indicates that the operation does not support cancel.
 	ResultCannotCancel ResultCode = 121
+
+	// ResultAssertionFailed indicates that the assertion of the request is not true
+	// (RFC 4528, 3).
+	ResultAssertionFailed ResultCode = 122
 )
 
 var resultCodeNames = map[ResultCode]string{
@@ -268,6 +272,7 @@ var resultCodeNames = map[ResultCode]string{
 	ResultNoSuchOperation:              "noSuchOperation",
 	ResultTooLate:                      "tooLate",
 	ResultCannotCancel:                 "cannotCancel",
+	ResultAssertionFailed:              "assertionFailed",
 }
 
 // String returns the string representation of the result code.

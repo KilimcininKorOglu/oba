@@ -22,6 +22,8 @@ func sampleOperations() []Operation {
 		Set{Name: "acl"},
 		SetLogin{Key: "uid=a", State: []byte("3 failures")},
 		Batch{Delete{DN: "uid=a"}, Set{Name: "acl", Value: []byte("rules")}},
+		Answered{Operation: Modify{Entry: entry}, Reply: []byte("copy")},
+		Answered{Operation: Batch{Delete{DN: "uid=a"}}, Reply: []byte("copy")},
 	}
 }
 

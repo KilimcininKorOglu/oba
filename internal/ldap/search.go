@@ -220,19 +220,11 @@ func ParseSearchRequest(data []byte) (*SearchRequest, error) {
 	}
 	req.Filter = filter
 
-	// Read attributes (SEQUENCE OF AttributeDescription)
-	attributes, err := decoder.ReadSequenceContents()
+	attributes, err := readAttributeSelection(decoder)
 	if err != nil {
-		return nil, NewParseError(decoder.Offset(), "failed to read attributes sequence", err)
+		return nil, err
 	}
-	for attributes.Remaining() > 0 {
-		attribute, err := attributes.ReadOctetString()
-		if err != nil {
-			return nil, NewParseError(attributes.Offset(), "failed to read attribute", err)
-		}
-		req.Attributes = append(req.Attributes, string(attribute))
-	}
-
+	req.Attributes = attributes
 	return req, nil
 }
 
@@ -329,11 +321,11 @@ func parseSearchFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error
 	return filter, nil
 }
 
-// parseOnlyFilter parses the filter of a NOT filter, which holds exactly one.
+// parseOnlyFilter parses data that holds exactly one filter, such as a NOT filter.
 func parseOnlyFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error) {
 	filter, err := parseSearchFilter(decoder, depth)
 	if err == nil && decoder.Remaining() > 0 {
-		return nil, NewParseError(decoder.Offset(), "a NOT filter has one filter", ErrInvalidFilter)
+		return nil, NewParseError(decoder.Offset(), "data after the only filter", ErrInvalidFilter)
 	}
 	return filter, err
 }

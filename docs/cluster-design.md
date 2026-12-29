@@ -79,6 +79,8 @@ A move renames the entry and everything below it in one transaction. It works th
 
 Each request has an ID. The state machine stores the results of the last 10,000 requests. When the connection or the leader fails, the server sends the request again with the same ID, and a command that was already applied is not applied twice.
 
+A client can ask for a copy of the entry from before or after its change (see "Changes with Conditions and Copies" in `docs/ldap-design.md`). The leader makes the copy with the rights of the user while it holds the lock, and puts it into the command as the reply. The state machine stores the reply with the result, so a repeated request gets the same reply, also from a new leader. The stored replies together take at most 16 MB. The oldest ones go first, and their results stay. One reply cannot be larger than that.
+
 When no leader answers within 10 seconds, the client gets `unavailable` (LDAP 52, HTTP 503). The message says that the result is not known if the request was already sent. The server never reports such a write as failed.
 
 ## Reads

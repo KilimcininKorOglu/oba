@@ -29,10 +29,11 @@ func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
 	return b.submit(context.Background(), request{Action: moveAction, Own: true, Move: req})
 }
 
-// moveTree moves an entry with everything below it for the user bindDN. Allowed
-// gets the old and the new DN of each entry, and its error stops the move. No
-// other write comes between this check and the move.
-func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *ModifyDNRequest, bindDN string, allowed func(from, to schema.DN) error) error {
+// moveTree moves an entry with everything below it for the user bindDN. The user
+// needs the rights for each entry. No other write comes between this check and the
+// move.
+func (s *Session) moveTree(ctx context.Context, w replica.Writer, req *ModifyDNRequest, bindDN string) error {
+	b := s.backend
 	if req == nil {
 		return ErrInvalidEntry
 	}
@@ -48,35 +49,45 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 		return ErrReadOnlyEntry
 	}
 	// The user must not learn from another error if the entry exists.
-	if err := allowed(from, to); err != nil {
+	if err := s.permitMove(from, to); err != nil {
 		return err
 	}
 
-	err = w.WriteTree(ctx, func() (replica.Operation, error) {
-		entry, err := b.getEntry(req.DN)
-		if err != nil {
-			return nil, err
-		}
-		if err := b.checkTree(from, to, allowed); err != nil {
-			return nil, err
-		}
-		return b.moved(entry, to, req.DeleteOldRDN, bindDN)
-	})
+	err = w.WriteTree(ctx, func() (replica.Operation, error) { return s.move(from, to, req.DeleteOldRDN, bindDN) })
 	if errors.Is(err, replica.NoParent) && req.NewSuperior != "" {
 		return ErrNewSuperiorNotFound
 	}
 	return backendError(err)
 }
 
+// move returns the operation of moveTree.
+func (s *Session) move(from, to schema.DN, deleteOld bool, bindDN string) (replica.Operation, error) {
+	stored, err := s.backend.getStored(from.Key())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.begin(stored); err != nil {
+		return nil, err
+	}
+	if err := s.backend.checkTree(from, to, s.permitMove); err != nil {
+		return nil, err
+	}
+	move, err := s.backend.moved(convertFromStorageEntry(stored), to, deleteOld, bindDN)
+	if err != nil {
+		return nil, err
+	}
+	return s.finish(move, move.Entry)
+}
+
 // moved returns the move of an entry to its new DN.
-func (b *ObaBackend) moved(entry *Entry, to schema.DN, deleteOld bool, bindDN string) (replica.Operation, error) {
+func (b *ObaBackend) moved(entry *Entry, to schema.DN, deleteOld bool, bindDN string) (replica.Move, error) {
 	oldDN := entry.DN
 	if err := b.rename(entry, to, deleteOld); err != nil {
-		return nil, err
+		return replica.Move{}, err
 	}
 	SetOperationalAttrs(entry, OpModify, bindDN)
 	if err := b.checkEntry(entry); err != nil {
-		return nil, err
+		return replica.Move{}, err
 	}
 	return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, nil
 }

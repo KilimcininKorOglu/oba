@@ -18,6 +18,9 @@ const (
 	ModifyOperationDelete ModifyOperation = 1
 	// ModifyOperationReplace replaces all values of an attribute
 	ModifyOperationReplace ModifyOperation = 2
+	// ModifyOperationIncrement adds a number to all values of an attribute (RFC
+	// 4525)
+	ModifyOperationIncrement ModifyOperation = 3
 )
 
 // String returns the string representation of the modify operation
@@ -29,6 +32,8 @@ func (m ModifyOperation) String() string {
 		return "Delete"
 	case ModifyOperationReplace:
 		return "Replace"
+	case ModifyOperationIncrement:
+		return "Increment"
 	default:
 		return "Unknown"
 	}
@@ -73,6 +78,8 @@ var (
 	ErrEmptyModifyObject = errors.New("ldap: modify object DN cannot be empty")
 	// ErrInvalidModifyOperation is returned when the modify operation is invalid
 	ErrInvalidModifyOperation = errors.New("ldap: invalid modify operation")
+	// ErrIncrementValues is returned for an increment without exactly one value
+	ErrIncrementValues = errors.New("ldap: an increment must have one value")
 	// ErrEmptyModifications is returned when there are no modifications
 	ErrEmptyModifications = errors.New("ldap: modify request must have at least one modification")
 )
@@ -137,7 +144,7 @@ func parseModification(decoder *ber.BERDecoder) (Modification, error) {
 		return mod, NewParseError(decoder.Offset(), "failed to read operation", err)
 	}
 
-	if operation < 0 || operation > 2 {
+	if operation < 0 || operation > int64(ModifyOperationIncrement) {
 		return mod, ErrInvalidModifyOperation
 	}
 	mod.Operation = ModifyOperation(operation)
@@ -148,6 +155,9 @@ func parseModification(decoder *ber.BERDecoder) (Modification, error) {
 		return mod, err
 	}
 	mod.Attribute = attr
+	if mod.Operation == ModifyOperationIncrement && len(attr.Values) != 1 {
+		return mod, ErrIncrementValues
+	}
 
 	return mod, nil
 }
@@ -248,7 +258,7 @@ func (r *ModifyRequest) Validate() error {
 		return ErrEmptyModifications
 	}
 	for _, change := range r.Changes {
-		if change.Operation < 0 || change.Operation > 2 {
+		if change.Operation < 0 || change.Operation > ModifyOperationIncrement {
 			return ErrInvalidModifyOperation
 		}
 	}

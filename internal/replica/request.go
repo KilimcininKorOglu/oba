@@ -79,33 +79,33 @@ func newRequestID() (RequestID, error) {
 }
 
 // Submit has a change made by the leader, wherever it is, and waits until this
-// server shows it. It tries again until ctx ends or no leader took the change for
-// ten seconds.
-func (s *Store) Submit(ctx context.Context, kind string, change []byte) error {
+// server shows it. It returns the reply of the operation, see Answered. It tries
+// again until ctx ends or no leader took the change for ten seconds.
+func (s *Store) Submit(ctx context.Context, kind string, change []byte) ([]byte, error) {
 	service, err := s.service(kind)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id, err := newRequestID()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, leaderTimeout)
 	defer cancel()
 	unknown := false
 	for {
-		err := s.try(ctx, service, request{id: id, kind: kind, change: change})
+		reply, err := s.try(ctx, service, request{id: id, kind: kind, change: change})
 		unknown = unknown || errors.Is(err, ErrUnknown)
 		if !errors.Is(err, ErrUnknown) && !errors.Is(err, ErrUnavailable) {
-			return err
+			return reply, err
 		}
 		if s.pause(ctx) {
 			continue
 		}
 		if unknown && !errors.Is(err, ErrUnknown) {
-			return fmt.Errorf("%w: an earlier attempt got no answer", ErrUnknown)
+			return nil, fmt.Errorf("%w: an earlier attempt got no answer", ErrUnknown)
 		}
-		return err
+		return nil, err
 	}
 }
 
@@ -121,24 +121,25 @@ func (s *Store) pause(ctx context.Context) bool {
 }
 
 // try has the present leader make the change.
-func (s *Store) try(ctx context.Context, service Service, r request) error {
+func (s *Store) try(ctx context.Context, service Service, r request) ([]byte, error) {
 	status := s.Status()
 	leader, known := status.Members.Find(status.Leader)
 	switch {
 	case status.Ready:
-		_, err := s.run(ctx, service, r)
-		return err
+		done, err := s.run(ctx, service, r)
+		return done.reply, err
 	case !known || leader.ID == status.ID || leader.Addr == "" || s.network == nil:
-		return ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	return s.forward(ctx, service, leader, r)
 }
 
-// run makes the change on this server and returns the log position that shows it.
-func (s *Store) run(ctx context.Context, service Service, r request) (uint64, error) {
+// run makes the change on this server.
+func (s *Store) run(ctx context.Context, service Service, r request) (outcome, error) {
 	w := &requestWriter{store: s, id: r.id}
 	err := service.Run(ctx, w, r.change)
-	return max(w.index, s.node.Status().Applied), err
+	w.done.index = max(w.done.index, s.node.Status().Applied)
+	return w.done, err
 }
 
 // requestWriter gives the write of a request the ID of the request.
@@ -146,7 +147,7 @@ type requestWriter struct {
 	store *Store
 	id    RequestID
 	used  bool
-	index uint64
+	done  outcome
 }
 
 func (w *requestWriter) Write(_ context.Context, name string, build func() (Operation, error)) error {
@@ -162,7 +163,7 @@ func (w *requestWriter) write(lock func() func(), build func() (Operation, error
 		return errSecondWrite
 	}
 	w.used = true
-	w.index, err = w.store.order(w.id, lock(), func() (uint64, error) {
+	w.done, err = w.store.order(w.id, lock(), func() (uint64, error) {
 		if status := w.store.node.Status(); status.Ready {
 			return status.Term, nil
 		}
@@ -173,23 +174,23 @@ func (w *requestWriter) write(lock func() func(), build func() (Operation, error
 
 // forward sends the request to the leader and waits until this server shows the
 // result.
-func (s *Store) forward(ctx context.Context, service Service, leader consensus.Member, r request) error {
+func (s *Store) forward(ctx context.Context, service Service, leader consensus.Member, r request) ([]byte, error) {
 	call, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go s.watchLeader(call, cancel, leader.ID)
 	answer, sent, err := s.network.Request(call, leader, encodeRequest(r))
 	switch {
 	case err != nil && sent:
-		return fmt.Errorf("%w: %w", ErrUnknown, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnknown, err)
 	case err != nil:
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	index, result := decodeAnswer(answer, service.Errors)
-	if err := s.node.WaitApplied(ctx, index); err != nil {
+	done, result := decodeAnswer(answer, service.Errors)
+	if err := s.node.WaitApplied(ctx, done.index); err != nil {
 		// The change is confirmed. This server shows it later.
-		s.logger.Warn("this server is behind the cluster", "index", index, "error", err)
+		s.logger.Warn("this server is behind the cluster", "index", done.index, "error", err)
 	}
-	return result
+	return done.reply, result
 }
 
 // watchLeader ends a call when another server leads, so that the request does not
@@ -214,23 +215,23 @@ func (s *Store) watchLeader(ctx context.Context, cancel context.CancelFunc, lead
 func (s *Store) answer(ctx context.Context, _ uint64, data []byte) []byte {
 	r, err := decodeRequest(data)
 	if err != nil {
-		return encodeAnswer(0, err, nil)
+		return encodeAnswer(outcome{}, err, nil)
 	}
 	if r.kind == helloKind {
-		return encodeAnswer(0, s.identity.Adopt(string(r.change)), nil)
+		return encodeAnswer(outcome{}, s.identity.Adopt(string(r.change)), nil)
 	}
 	if answerer, known := s.answerer(r.kind); known {
 		return encodeReply(answerer(ctx, r.change))
 	}
 	if !s.accepting.Load() || !s.Status().Ready {
-		return encodeAnswer(0, ErrUnavailable, nil)
+		return encodeAnswer(outcome{}, ErrUnavailable, nil)
 	}
 	service, err := s.service(r.kind)
 	if err != nil {
-		return encodeAnswer(0, err, nil)
+		return encodeAnswer(outcome{}, err, nil)
 	}
-	index, err := s.run(ctx, service, r)
-	return encodeAnswer(index, err, service.Errors)
+	done, err := s.run(ctx, service, r)
+	return encodeAnswer(done, err, service.Errors)
 }
 
 func encodeRequest(r request) []byte {
@@ -267,11 +268,12 @@ func (e *remoteError) Unwrap() error { return e.is }
 
 // encodeAnswer names an error by its text, because a number would change its
 // meaning when a version adds an error.
-func encodeAnswer(index uint64, err error, known []error) []byte {
+func encodeAnswer(done outcome, err error, known []error) []byte {
 	var w wire.Writer
-	w.Uint(index)
+	w.Uint(done.index)
 	w.Bool(err != nil)
 	if err == nil {
+		w.Bytes(done.reply)
 		return w.Data()
 	}
 	name := ""
@@ -288,23 +290,24 @@ func encodeAnswer(index uint64, err error, known []error) []byte {
 
 func withOwn(known []error) []error { return append([]error{ErrUnknown, ErrUnavailable}, known...) }
 
-func decodeAnswer(data []byte, known []error) (uint64, error) {
+func decodeAnswer(data []byte, known []error) (outcome, error) {
 	r := wire.NewReader(data)
-	index := r.Uint()
+	done := outcome{index: r.Uint()}
 	if !r.Bool() {
+		done.reply = r.Bytes()
 		if err := r.Done(); err != nil {
-			return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
+			return outcome{}, fmt.Errorf("%w: %w", ErrUnknown, err)
 		}
-		return index, nil
+		return done, nil
 	}
 	name, text := r.String(), r.String()
 	if err := r.Done(); err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
+		return outcome{}, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 	for _, candidate := range withOwn(known) {
 		if candidate.Error() == name {
-			return index, &remoteError{text: text, is: candidate}
+			return done, &remoteError{text: text, is: candidate}
 		}
 	}
-	return index, errors.New(text)
+	return done, errors.New(text)
 }

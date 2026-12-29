@@ -240,22 +240,28 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls: []string{ManageDsaITOID, PersistentSearchOID, PagedResultsOID, SortRequestOID}, interruptible: true,
+		controls:      []string{ManageDsaITOID, AssertionOID, PersistentSearchOID, PagedResultsOID, SortRequestOID},
+		interruptible: true,
 	},
 	ldap.ApplicationAddRequest: {
-		handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse, controls: []string{ManageDsaITOID},
+		handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse,
+		controls: []string{ManageDsaITOID, AssertionOID, PostReadOID},
 	},
 	ldap.ApplicationDelRequest: {
-		handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse, controls: []string{ManageDsaITOID},
+		handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse,
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID},
 	},
 	ldap.ApplicationModifyRequest: {
-		handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse, controls: []string{ManageDsaITOID},
+		handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse,
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID},
 	},
 	ldap.ApplicationModifyDNRequest: {
-		handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse, controls: []string{ManageDsaITOID},
+		handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse,
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID},
 	},
 	ldap.ApplicationCompareRequest: {
-		handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse, controls: []string{ManageDsaITOID},
+		handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse,
+		controls: []string{ManageDsaITOID, AssertionOID},
 	},
 	ldap.ApplicationExtendedRequest: {handle: (*Connection).handleExtended, response: ldap.ApplicationExtendedResponse},
 }
@@ -774,49 +780,9 @@ func (c *Connection) createBindResponse(messageID int, result *BindResult) *ldap
 }
 
 // createSearchEntryResponse creates a SearchResultEntry message.
-// SearchResultEntry ::= [APPLICATION 4] SEQUENCE {
-//
-//	objectName      LDAPDN,
-//	attributes      PartialAttributeList
-//
-// }
 func (c *Connection) createSearchEntryResponse(messageID int, entry *SearchEntry) *ldap.LDAPMessage {
 	encoder := ber.NewBEREncoder(256)
-
-	// Write objectName (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(entry.DN)); err != nil {
-		return nil
-	}
-
-	// Write attributes (SEQUENCE OF PartialAttribute)
-	attrListPos := encoder.BeginSequence()
-
-	for _, attr := range entry.Attributes {
-		// Write PartialAttribute SEQUENCE
-		attrPos := encoder.BeginSequence()
-
-		// Write attribute type
-		if err := encoder.WriteOctetString([]byte(attr.Type)); err != nil {
-			return nil
-		}
-
-		// Write attribute values (SET OF OCTET STRING)
-		valSetPos := encoder.BeginSet()
-		for _, value := range attr.Values {
-			if err := encoder.WriteOctetString(value); err != nil {
-				return nil
-			}
-		}
-		if err := encoder.EndSet(valSetPos); err != nil {
-			return nil
-		}
-
-		if err := encoder.EndSequence(attrPos); err != nil {
-			return nil
-		}
-	}
-
-	if err := encoder.EndSequence(attrListPos); err != nil {
+	if err := entry.encode(encoder); err != nil {
 		return nil
 	}
 

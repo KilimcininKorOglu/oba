@@ -25,12 +25,20 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 		"namingContexts":       {"dc=example,dc=com"},
 		"supportedLDAPVersion": {"3"},
 		"subschemaSubentry":    {"cn=subschema"},
-		// RFC 2696, 2: paged results. RFC 2891, 1.1: sorting. RFC 3296, 3:
-		// ManageDsaIT. The last one is the persistent search.
-		"supportedControl": {"1.2.840.113556.1.4.319", "1.2.840.113556.1.4.473", "2.16.840.1.113730.3.4.2", server.PersistentSearchOID},
-		// RFC 3673, 2: "+". RFC 4526, 2: true and false filters. RFC 3866, 4:
-		// language tags and language ranges.
-		"supportedFeatures": {"1.3.6.1.4.1.4203.1.5.1", "1.3.6.1.4.1.4203.1.5.3", "1.3.6.1.4.1.4203.1.5.4", "1.3.6.1.4.1.4203.1.5.5"},
+		// RFC 2696, 2: paged results. RFC 2891, 1.1: sorting. RFC 4528, 4:
+		// assertion. RFC 4527, 5: pre-read and post-read. RFC 3296, 3: ManageDsaIT.
+		// The last one is the persistent search.
+		"supportedControl": {
+			"1.2.840.113556.1.4.319", "1.2.840.113556.1.4.473", "1.3.6.1.1.12", "1.3.6.1.1.13.1", "1.3.6.1.1.13.2",
+			"2.16.840.1.113730.3.4.2", server.PersistentSearchOID,
+		},
+		// RFC 4525, 3: increment. RFC 3673, 2: "+". RFC 4529, 3: attributes of a
+		// class. RFC 4526, 2: true and false filters. RFC 3866, 4: language tags and
+		// language ranges.
+		"supportedFeatures": {
+			"1.3.6.1.1.14", "1.3.6.1.4.1.4203.1.5.1", "1.3.6.1.4.1.4203.1.5.2",
+			"1.3.6.1.4.1.4203.1.5.3", "1.3.6.1.4.1.4203.1.5.4", "1.3.6.1.4.1.4203.1.5.5",
+		},
 	} {
 		if !slices.Equal(dse.attributes[name], want) {
 			t.Errorf("%s = %v, want %s", name, dse.attributes[name], want)

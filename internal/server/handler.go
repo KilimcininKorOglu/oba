@@ -21,6 +21,9 @@ type OperationResult struct {
 	// Referral names the servers that hold the entry. Only the result code referral
 	// has it (RFC 4511, 4.1.10).
 	Referral []string
+	// PreRead and PostRead are the copies of a changed entry that the client asked
+	// for (RFC 4527), else nil.
+	PreRead, PostRead *SearchEntry
 }
 
 // SearchEntry represents a single search result entry.

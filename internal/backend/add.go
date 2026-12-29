@@ -75,12 +75,17 @@ func (b *ObaBackend) AddWithBindDN(entry *Entry, bindDN string) error {
 	return b.submit(context.Background(), request{Action: addAction, Own: true, Entry: entry, User: bindDN})
 }
 
-func (b *ObaBackend) add(ctx context.Context, w replica.Writer, entry *Entry, bindDN string) error {
-	stored, err := b.newEntry(entry, bindDN)
+func (s *Session) add(ctx context.Context, w replica.Writer, entry *Entry, bindDN string) error {
+	stored, err := s.backend.newEntry(entry, bindDN)
 	if err != nil {
 		return err
 	}
-	return write(ctx, w, stored.Key, func() (replica.Operation, error) { return replica.Add{Entry: stored}, nil })
+	return write(ctx, w, stored.Key, func() (replica.Operation, error) {
+		if err := s.assert(stored); err != nil {
+			return nil, err
+		}
+		return s.finish(replica.Add{Entry: stored}, stored)
+	})
 }
 
 // newEntry returns the form in which a new entry is stored.

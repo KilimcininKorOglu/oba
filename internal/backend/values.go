@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
@@ -24,6 +25,9 @@ var (
 	// ErrInvalidValue is returned when a value does not have the syntax of its
 	// attribute.
 	ErrInvalidValue = errors.New("backend: the value has a wrong syntax")
+	// ErrNotIncrementable is returned for an increment of an attribute that holds no
+	// numbers.
+	ErrNotIncrementable = errors.New("backend: the attribute holds no numbers")
 )
 
 // checkWritable refuses the attributes that the schema marks with
@@ -112,6 +116,45 @@ func (b *ObaBackend) deleteValues(entry *Entry, name string, values []string) er
 		}
 	}
 	return nil
+}
+
+// incrementValues adds the only given value to each value of the attribute. The
+// syntax INTEGER has no largest number (RFC 4517, 3.3.16).
+func (b *ObaBackend) incrementValues(entry *Entry, name string, values []string) error {
+	at := b.typeOf(name)
+	if at == nil || at.Syntax != schema.SyntaxInteger {
+		return fmt.Errorf("%w: %s", ErrNotIncrementable, name)
+	}
+	if len(values) != 1 {
+		return fmt.Errorf("%w: an increment of %s has one value", ErrInvalidValue, name)
+	}
+	if !entry.HasAttribute(name) {
+		return fmt.Errorf("%w: %s", ErrNoSuchAttribute, name)
+	}
+	step, err := b.readInteger(at, values[0])
+	if err != nil {
+		return err
+	}
+	stored := entry.GetAttribute(name)
+	sums := make([]string, len(stored))
+	for i, value := range stored {
+		number, err := b.readInteger(at, value)
+		if err != nil {
+			return err
+		}
+		sums[i] = number.Add(number, step).String()
+	}
+	entry.SetAttribute(name, sums...)
+	return nil
+}
+
+func (b *ObaBackend) readInteger(at *schema.AttributeType, value string) (*big.Int, error) {
+	if b.attributeTypes().HasSyntax(at, []byte(value)) {
+		if number, valid := new(big.Int).SetString(value, 10); valid {
+			return number, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", ErrInvalidValue, at.Name)
 }
 
 // removeValues removes the values and tells if the entry had all of them.

@@ -24,7 +24,17 @@ var (
 	// ErrUnknown means that the result of a write is not known. It can still
 	// take effect.
 	ErrUnknown = errors.New("replica: the result of the write is not known")
+
+	// ErrReplyTooLarge means that a write had a reply above MaxReplySize. It has no
+	// effect.
+	ErrReplyTooLarge = errors.New("replica: the reply is too large")
 )
+
+// outcome is what the sender of a request gets besides an error.
+type outcome struct {
+	index uint64 // The log position that shows the change
+	reply []byte // See Answered.
+}
 
 // Store is the way of all writes to the database. A change of a client goes
 // through Submit, which reaches the leader from every server. Write and WriteTree
@@ -152,33 +162,39 @@ func (s *Store) writeOwn(ctx context.Context, unlock func(), build func() (Opera
 
 // order puts a command with the ID into the log and returns its position. It
 // releases the lock only when the fate of the command is known. A command that
-// was applied before gives its first result.
-func (s *Store) order(id RequestID, unlock func(), leaderTerm func() (uint64, error), build func() (Operation, error)) (uint64, error) {
+// was applied before gives its first result and reply.
+func (s *Store) order(id RequestID, unlock func(), leaderTerm func() (uint64, error), build func() (Operation, error)) (outcome, error) {
 	defer unlock()
 	term, err := leaderTerm()
 	if err != nil {
-		return 0, err
+		return outcome{}, err
 	}
 	if answer, known := s.results.find(id); known {
-		return answer.index, answer.result.Err()
+		return outcome{index: answer.index, reply: answer.reply}, answer.result.Err()
 	}
 	operation, err := build()
 	if err != nil {
-		return 0, err
+		return outcome{}, err
+	}
+	if answered, ok := operation.(Answered); ok && len(answered.Reply) > MaxReplySize {
+		return outcome{}, fmt.Errorf("%w: %d bytes, limit %d", ErrReplyTooLarge, len(answered.Reply), MaxReplySize)
 	}
 	command := Command{ID: id, Operation: operation}
 	result, index, err := s.node.Propose(context.Background(), term, command.Encode())
 	switch {
 	case errors.Is(err, consensus.ErrUnknown):
-		return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
+		return outcome{}, fmt.Errorf("%w: %w", ErrUnknown, err)
 	case err != nil:
-		return 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return outcome{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	refusal, ok := result.(Refusal)
 	if !ok {
-		return index, fmt.Errorf("replica: unexpected result %v of a command", result)
+		return outcome{index: index}, fmt.Errorf("replica: unexpected result %v of a command", result)
 	}
-	return index, refusal.Err()
+	// The log can hold an earlier attempt of the same request. Only that one had an
+	// effect, so its reply counts and not the one of this attempt.
+	answer, _ := s.results.find(id)
+	return outcome{index: index, reply: answer.reply}, refusal.Err()
 }
 
 // leaderTerm waits until this server is a leader that knows every confirmed

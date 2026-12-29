@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
@@ -116,12 +117,23 @@ func (b *ObaBackend) Select(requested ...string) *Selection {
 		case "+":
 			s.allOperational = true
 		default:
-			if description, known := s.schema.Describe(name); known {
-				s.wanted = append(s.wanted, description)
-			}
+			s.add(name)
 		}
 	}
 	return s
+}
+
+// add selects an attribute, or all attributes of the class after "@" (RFC 4529).
+func (s *Selection) add(name string) {
+	if class, isClass := strings.CutPrefix(name, "@"); isClass {
+		for _, attributeType := range s.schema.ClassAttributes(class) {
+			s.wanted = append(s.wanted, schema.Description{Type: attributeType})
+		}
+		return
+	}
+	if description, known := s.schema.Describe(name); known {
+		s.wanted = append(s.wanted, description)
+	}
 }
 
 // Matches tells if a filter matches an entry that is not in the directory, such as
@@ -142,7 +154,7 @@ func (s *Selection) Of(entry *Entry) []Attribute {
 	var selected []Attribute
 	for _, name := range slices.Sorted(maps.Keys(entry.Attributes)) {
 		description, known := s.schema.Describe(name)
-		if known && !s.selects(description) || !known && !s.allUser {
+		if !s.wants(description, known) {
 			continue
 		}
 		attribute := Attribute{Name: name, Values: entry.Attributes[name]}
@@ -152,6 +164,25 @@ func (s *Selection) Of(entry *Entry) []Attribute {
 		selected = append(selected, attribute)
 	}
 	return selected
+}
+
+// keep returns the entry with only the selected attributes.
+func (s *Selection) keep(entry *Entry) *Entry {
+	kept := NewEntry(entry.DN)
+	for name, values := range entry.Attributes {
+		if description, known := s.schema.Describe(name); s.wants(description, known) {
+			kept.Attributes[name] = values
+		}
+	}
+	return kept
+}
+
+// wants is selects for an attribute that the schema may not know.
+func (s *Selection) wants(description schema.Description, known bool) bool {
+	if !known {
+		return s.allUser
+	}
+	return s.selects(description)
 }
 
 func (s *Selection) selects(description schema.Description) bool {

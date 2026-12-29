@@ -80,7 +80,38 @@ const (
 	kindSet
 	kindSetLogin
 	kindBatch
+	kindAnswered
 )
+
+// MaxReplySize is the size of all stored replies together, and so also the limit
+// of one.
+const MaxReplySize = 16 << 20
+
+// Answered does an operation and keeps a reply for the sender next to its result.
+// Only a whole command can have a reply.
+type Answered struct {
+	Operation Operation
+	Reply     []byte
+}
+
+func (Answered) kind() byte { return kindAnswered }
+
+func (o Answered) encode(w *wire.Writer) {
+	w.Bytes(o.Reply)
+	w.Byte(o.Operation.kind())
+	o.Operation.encode(w)
+}
+
+func readAnswered(r *wire.Reader) Operation {
+	reply, kind := r.Bytes(), r.Byte()
+	if kind == kindAnswered {
+		return nil
+	}
+	if operation := readOperation(kind, r); operation != nil {
+		return Answered{Operation: operation, Reply: reply}
+	}
+	return nil
+}
 
 // Batch does several operations in their order, or none of them. It holds no
 // other Batch.
@@ -110,8 +141,11 @@ func readBatch(r *wire.Reader) Operation {
 
 // readOperation returns nil for an operation that this version does not know.
 func readOperation(kind byte, r *wire.Reader) Operation {
-	if kind == kindBatch {
+	switch kind {
+	case kindBatch:
 		return readBatch(r)
+	case kindAnswered:
+		return readAnswered(r)
 	}
 	if read, known := readers[kind]; known {
 		return read(r)

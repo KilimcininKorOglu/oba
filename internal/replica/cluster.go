@@ -262,7 +262,8 @@ func (s *Store) submitMember(ctx context.Context, change memberChange) error {
 	if err != nil {
 		return err
 	}
-	return s.Submit(ctx, membersKind, data)
+	_, err = s.Submit(ctx, membersKind, data)
+	return err
 }
 
 // changeMembers is the service for memberChange.

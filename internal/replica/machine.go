@@ -145,32 +145,31 @@ func (m *Machine) applyEntry(entry consensus.Applied) (any, error) {
 
 func (m *Machine) applyCommand(entry consensus.Applied, command Command) (Refusal, error) {
 	c := &change{db: m.db}
+	answer := keptResult{index: entry.Index, id: command.ID, result: Accepted}
 	err := m.commit(entry, func(tx any) error {
 		c.tx = tx
 		if err := command.Operation.apply(c); err != nil {
 			return err
 		}
-		return m.results.store(m.db, tx, entry.Index, command.ID, Accepted)
+		answer.reply = c.reply
+		return m.results.store(m.db, tx, answer)
 	})
-	refusal := Accepted
 	if err != nil {
-		known := false
-		if refusal, known = refusalOf(err); !known {
+		refusal, known := refusalOf(err)
+		if !known {
 			return Accepted, err
 		}
 		// The change is gone. Only the position and the answer remain.
-		err = m.commit(entry, func(tx any) error {
-			return m.results.store(m.db, tx, entry.Index, command.ID, refusal)
-		})
-		if err != nil {
+		answer.result, answer.reply = refusal, nil
+		if err := m.commit(entry, func(tx any) error { return m.results.store(m.db, tx, answer) }); err != nil {
 			return Accepted, err
 		}
 	}
-	m.results.keep(entry.Index, command.ID, refusal)
-	if refusal == Accepted {
+	m.results.keep(answer)
+	if answer.result == Accepted {
 		m.listener.Changed(c.done)
 	}
-	return refusal, nil
+	return answer.result, nil
 }
 
 // commit runs fn in one transaction with the position of the entry.

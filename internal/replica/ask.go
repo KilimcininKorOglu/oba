@@ -90,7 +90,7 @@ func (s *Store) ask(ctx context.Context, member consensus.Member, kind string, q
 // encodeReply puts the data behind the answer that every request gets.
 func encodeReply(data []byte, err error) []byte {
 	var w wire.Writer
-	w.Bytes(encodeAnswer(0, err, nil))
+	w.Bytes(encodeAnswer(outcome{}, err, nil))
 	w.Bytes(data)
 	return w.Data()
 }

@@ -88,7 +88,7 @@ func (c *testCluster) tryStart(member consensus.Member, dir string, join bool) (
 	}
 	log.Machine = store.Machine
 	s := &clusterServer{Store: store, db: db, log: log, dir: dir}
-	store.Handle(testKind, Service{Run: runTestChange, Errors: []error{errRefusedByTest, Exists}})
+	store.Handle(testKind, Service{Run: runTestChange, Errors: []error{errRefusedByTest, Exists, ErrReplyTooLarge}})
 	store.AcceptRequests()
 	c.servers[member.ID] = s
 	c.t.Cleanup(s.stop)
@@ -113,6 +113,16 @@ func runTestChange(ctx context.Context, w Writer, change []byte) error {
 			count, err := counted(store)
 			return Set{Name: countName, Value: []byte(strconv.Itoa(count + 1))}, err
 		})
+	case "count and tell":
+		return w.Write(ctx, countName, func() (Operation, error) {
+			count, err := counted(store)
+			next := strconv.Itoa(count + 1)
+			return Answered{Operation: Set{Name: countName, Value: []byte(next)}, Reply: []byte("count " + next)}, err
+		})
+	case "tell too much":
+		return w.Write(ctx, countName, func() (Operation, error) {
+			return Answered{Operation: Set{Name: countName, Value: []byte("9")}, Reply: make([]byte, MaxReplySize+1)}, nil
+		})
 	}
 	return w.Write(ctx, string(change), func() (Operation, error) {
 		if _, err := store.db.Get(nil, string(change)); err == nil {
@@ -131,7 +141,12 @@ func counted(store *Store) (int, error) {
 }
 
 func (s *clusterServer) count(ctx context.Context) error {
-	return s.Submit(ctx, testKind, []byte("count"))
+	return s.change(ctx, "count")
+}
+
+func (s *clusterServer) change(ctx context.Context, change string) error {
+	_, err := s.Submit(ctx, testKind, []byte(change))
+	return err
 }
 
 func (c *testCluster) waitFor(what string, done func() bool) {
@@ -196,17 +211,17 @@ func TestWritesWorkOnEveryServer(t *testing.T) {
 	c := newCluster(t, 3)
 	for id, s := range c.servers {
 		dn := fmt.Sprintf("dc=server%d", id)
-		testutil.NoError(t, s.Submit(t.Context(), testKind, []byte(dn)))
+		testutil.NoError(t, s.change(t.Context(), dn))
 		if _, err := s.db.Get(nil, dn); err != nil {
 			t.Errorf("server %d does not show its own write: %v", id, err)
 		}
 	}
 	// Each server gives the same error for the same reason.
 	for id, s := range c.servers {
-		if err := s.Submit(t.Context(), testKind, []byte("dc=server1")); !errors.Is(err, Exists) {
+		if err := s.change(t.Context(), "dc=server1"); !errors.Is(err, Exists) {
 			t.Errorf("server %d: error %v, want Exists", id, err)
 		}
-		err := s.Submit(t.Context(), testKind, []byte("refuse"))
+		err := s.change(t.Context(), "refuse")
 		if !errors.Is(err, errRefusedByTest) || err.Error() != "test: the change is not allowed: it says so" {
 			t.Errorf("server %d: error %v, want the refusal with its text", id, err)
 		}
@@ -260,9 +275,14 @@ func TestLostAnswerHasOneEffect(t *testing.T) {
 	testutil.Equal(t, "count", testutil.Must(counted(s.Store))(t), 1)
 
 	// The same holds for a request with an error as its first result.
-	testutil.NoError(t, s.Submit(t.Context(), testKind, []byte("dc=once")))
+	testutil.NoError(t, s.change(t.Context(), "dc=once"))
 	network.losses.Store(1)
-	testutil.NoError(t, s.Submit(t.Context(), testKind, []byte("dc=twice")))
+	testutil.NoError(t, s.change(t.Context(), "dc=twice"))
+
+	// The reply is that of the only effect.
+	network.losses.Store(2)
+	testutil.Equal(t, "reply", string(testutil.Must(s.Submit(t.Context(), testKind, []byte("count and tell")))(t)), "count 2")
+	testutil.Equal(t, "count", testutil.Must(counted(s.Store))(t), 2)
 }
 
 // docs/cluster-design.md, promises 1 and 2: a dead leader stops the writes only

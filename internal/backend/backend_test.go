@@ -9,6 +9,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestNewBackend tests creating a new backend.
@@ -425,20 +426,17 @@ func TestModifyNonExistent(t *testing.T) {
 	}
 }
 
-// TestModifyEmptyChanges tests modifying with empty changes.
+// RFC 4511, 4.6: the entry of the request must exist, also when the list of
+// changes is empty.
 func TestModifyEmptyChanges(t *testing.T) {
-	engine := newTestStore(t)
-	backend := engine.backend(nil)
-
-	err := backend.Modify("uid=alice,dc=example,dc=com", nil)
-	if err != nil {
-		t.Errorf("expected no error for empty changes, got %v", err)
-	}
-
-	err = backend.Modify("uid=alice,dc=example,dc=com", []Modification{})
-	if err != nil {
-		t.Errorf("expected no error for empty changes, got %v", err)
-	}
+	b := newDirectory(t)
+	checkUnchanged(t, b, func() {
+		testutil.NoError(t, b.Modify(testAliceDN, nil))
+		testutil.NoError(t, b.Modify(testAliceDN, []Modification{}))
+		if err := b.Modify(testCarolDN, nil); !errors.Is(err, ErrEntryNotFound) {
+			t.Errorf("modify of a missing entry = %v, want %v", err, ErrEntryNotFound)
+		}
+	})
 }
 
 // TestModifyInvalidDN tests modifying with invalid DN.
