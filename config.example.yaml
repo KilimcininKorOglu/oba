@@ -71,6 +71,10 @@ logging:
 
 # Security configuration
 security:
+  # Accept passwords on LDAP connections without TLS. Everybody on the network
+  # path can read them. Without it a login needs LDAPS or StartTLS.
+  allowPlaintextBind: false
+
   # Password policy settings
   passwordPolicy:
     # Enable password policy enforcement

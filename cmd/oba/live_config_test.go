@@ -71,6 +71,7 @@ storage:
 logging:
   level: "error"
 security:
+  allowPlaintextBind: true
   rateLimit:
     enabled: false
     maxAttempts: 5

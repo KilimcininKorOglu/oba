@@ -97,9 +97,11 @@ type LogStoreConfig struct {
 
 // SecurityConfig holds security-related configuration.
 type SecurityConfig struct {
-	PasswordPolicy PasswordPolicyConfig `yaml:"passwordPolicy"`
-	RateLimit      RateLimitConfig      `yaml:"rateLimit"`
-	Encryption     EncryptionConfig     `yaml:"encryption"`
+	// AllowPlaintextBind accepts passwords on LDAP connections without TLS.
+	AllowPlaintextBind bool                 `yaml:"allowPlaintextBind"`
+	PasswordPolicy     PasswordPolicyConfig `yaml:"passwordPolicy"`
+	RateLimit          RateLimitConfig      `yaml:"rateLimit"`
+	Encryption         EncryptionConfig     `yaml:"encryption"`
 }
 
 // EncryptionConfig holds encryption at rest configuration.

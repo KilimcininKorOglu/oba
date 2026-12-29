@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
+	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
@@ -19,14 +20,15 @@ import (
 // connected user.
 type ldapHandlers struct {
 	backend backend.Backend
+	// allowPlaintextBind accepts passwords on connections without TLS.
+	allowPlaintextBind bool
 }
 
 // setupHandlers configures the LDAP operation handlers with backend integration.
-// baseDN is the naming context that the root DSE shows.
-func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) error {
-	handlers := &ldapHandlers{backend: be}
+func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) error {
+	handlers := &ldapHandlers{backend: be, allowPlaintextBind: cfg.Security.AllowPlaintextBind}
 	rootDSE := server.NewRootDSEProvider(server.NewRootDSEConfig().
-		WithNamingContexts(baseDN).
+		WithNamingContexts(cfg.Directory.BaseDN).
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID))
@@ -126,8 +128,9 @@ func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
 }
 
 // refuseBind returns the reason why a bind request cannot be a login at all, or
-// nil. Such a request is no failed login of the account that it names.
-func refuseBind(req *ldap.BindRequest) *server.OperationResult {
+// nil. Such a request is no failed login of the account that it names. A
+// password needs a confidential connection.
+func refuseBind(req *ldap.BindRequest, confidential bool) *server.OperationResult {
 	refuse := func(code ldap.ResultCode, message string) *server.OperationResult {
 		return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
 	}
@@ -136,6 +139,8 @@ func refuseBind(req *ldap.BindRequest) *server.OperationResult {
 		return refuse(ldap.ResultProtocolError, "only LDAP version 3 is supported")
 	case req.AuthMethod != ldap.AuthMethodSimple:
 		return refuse(ldap.ResultAuthMethodNotSupported, "the SASL mechanism is not supported")
+	case len(req.SimplePassword) > 0 && !confidential:
+		return refuse(ldap.ResultConfidentialityRequired, "a login with a password needs a TLS connection")
 	case req.Name != "" && len(req.SimplePassword) == 0:
 		// RFC 4513, 5.1.2: a client could take the success for a login.
 		return refuse(ldap.ResultUnwillingToPerform, "a login needs a password")
@@ -145,8 +150,8 @@ func refuseBind(req *ldap.BindRequest) *server.OperationResult {
 	return nil
 }
 
-func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {
-	if refusal := refuseBind(req); refusal != nil {
+func (h *ldapHandlers) bind(conn *server.Connection, req *ldap.BindRequest) *server.OperationResult {
+	if refusal := refuseBind(req, h.allowPlaintextBind || conn.IsTLS()); refusal != nil {
 		return refusal
 	}
 	if req.IsAnonymous() {

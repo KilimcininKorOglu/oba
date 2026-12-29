@@ -162,10 +162,24 @@ func applyLogStoreConfig(node *yamlNode, config *LogStoreConfig) error {
 
 func applySecurityConfig(node *yamlNode, config *SecurityConfig) error {
 	return applyFields(node, map[string]yamlSetter{
-		"passwordPolicy": section(applyPasswordPolicyConfig, &config.PasswordPolicy),
-		"rateLimit":      section(applyRateLimitConfig, &config.RateLimit),
-		"encryption":     section(applyEncryptionConfig, &config.Encryption),
+		"allowPlaintextBind": setStrictBool(&config.AllowPlaintextBind),
+		"passwordPolicy":     section(applyPasswordPolicyConfig, &config.PasswordPolicy),
+		"rateLimit":          section(applyRateLimitConfig, &config.RateLimit),
+		"encryption":         section(applyEncryptionConfig, &config.Encryption),
 	})
+}
+
+// ApplyEnvironment replaces the settings that lookup has a value for.
+func (c *SecurityConfig) ApplyEnvironment(lookup func(name string) string) error {
+	const name = "OBA_SECURITY_ALLOW_PLAINTEXT_BIND"
+	node := &yamlNode{key: "allowPlaintextBind", value: lookup(name)}
+	if node.value == "" {
+		return nil
+	}
+	if err := applySecurityConfig(&yamlNode{children: []*yamlNode{node}}, c); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func applyPasswordPolicyConfig(node *yamlNode, config *PasswordPolicyConfig) error {

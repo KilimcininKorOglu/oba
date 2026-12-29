@@ -51,6 +51,39 @@ func TestInvalidClusterIsRefused(t *testing.T) {
 	}
 }
 
+// docs/ldap-design.md, Passwords Without Encryption: only a clear yes, in the file
+// or in the environment, lets passwords travel without TLS.
+func TestPlaintextBindSetting(t *testing.T) {
+	const file = "security:\n  allowPlaintextBind: "
+	environment := func(value string) func(string) string {
+		return func(name string) string {
+			return map[string]string{"OBA_SECURITY_ALLOW_PLAINTEXT_BIND": value}[name]
+		}
+	}
+	for name, tt := range map[string]struct {
+		file, environment string
+		want              bool
+	}{
+		"nothing":                  {"", "", false},
+		"file":                     {file + "true\n", "", true},
+		"environment":              {"", "true", true},
+		"environment against file": {file + "true\n", "false", false},
+	} {
+		config := testutil.Must(ParseConfig([]byte(tt.file)))(t)
+		testutil.NoError(t, config.Security.ApplyEnvironment(environment(tt.environment)))
+		testutil.Equal(t, name, config.Security.AllowPlaintextBind, tt.want)
+	}
+
+	security := DefaultConfig().Security
+	_, err := ParseConfig([]byte(file + "ture\n"))
+	for name, err := range map[string]error{"file": err, "environment": security.ApplyEnvironment(environment("ture"))} {
+		if !errors.Is(err, ErrInvalidBool) {
+			t.Errorf("unclear value in the %s: error %v, want a refusal", name, err)
+		}
+	}
+	testutil.Equal(t, "setting after a refusal", security.AllowPlaintextBind, false)
+}
+
 func TestClusterFromTheEnvironment(t *testing.T) {
 	variables := map[string]string{
 		"OBA_CLUSTER_ENABLED": "true", "OBA_CLUSTER_LISTEN": ":4445", "OBA_CLUSTER_ADDRESS": "two.example.com:4445",

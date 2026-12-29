@@ -47,6 +47,8 @@ oba version
 
 ## User Management
 
+The LDAP commands in this guide use StartTLS (`-ZZ`), because the server refuses a password on a connection without TLS. See [Passwords Without TLS](configuration.md#passwords-without-tls).
+
 `oba user` works on the data directory of a stopped server. The rules of the server hold for it too: the parent entry must exist, and a user must be below `ou=users`. The first start of the server creates the base entries. The command refuses to change the data of a cluster member. Use LDAP or the REST API there.
 
 ### Adding Users
@@ -56,7 +58,7 @@ oba version
 oba user add --dn "uid=alice,ou=users,dc=example,dc=com" --password
 
 # Using ldapadd
-ldapadd -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W << EOF
+ldapadd -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W << EOF
 dn: uid=alice,ou=users,dc=example,dc=com
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
@@ -78,7 +80,7 @@ The server stores only a hash of the password.
 oba user list --base "ou=users,dc=example,dc=com"
 
 # Using ldapsearch
-ldapsearch -x -H ldap://localhost:389 \
+ldapsearch -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   -b "ou=users,dc=example,dc=com" \
   "(objectClass=inetOrgPerson)" cn mail uid
@@ -88,7 +90,7 @@ ldapsearch -x -H ldap://localhost:389 \
 
 ```bash
 # Using ldapmodify
-ldapmodify -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W << EOF
+ldapmodify -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W << EOF
 dn: uid=alice,ou=users,dc=example,dc=com
 changetype: modify
 replace: mail
@@ -103,7 +105,7 @@ EOF
 oba user delete --dn "uid=alice,ou=users,dc=example,dc=com"
 
 # Using ldapdelete
-ldapdelete -x -H ldap://localhost:389 \
+ldapdelete -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   "uid=alice,ou=users,dc=example,dc=com"
 ```
@@ -129,12 +131,12 @@ Rename an entry or move it to a different location in the directory tree:
 
 ```bash
 # Rename an entry (change RDN)
-ldapmodrdn -x -H ldap://localhost:389 \
+ldapmodrdn -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   "uid=alice,ou=users,dc=example,dc=com" "uid=alice.smith"
 
 # Move an entry to a different parent
-ldapmodrdn -x -H ldap://localhost:389 \
+ldapmodrdn -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   -s "ou=managers,dc=example,dc=com" \
   "uid=alice,ou=users,dc=example,dc=com" "uid=alice"
@@ -146,7 +148,7 @@ Compare an attribute value without retrieving the entry:
 
 ```bash
 # Compare returns true (exit code 6) or false (exit code 5)
-ldapcompare -x -H ldap://localhost:389 \
+ldapcompare -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   "uid=alice,ou=users,dc=example,dc=com" "mail:alice@example.com"
 ```
@@ -187,7 +189,7 @@ ldappasswd -x -H ldap://localhost:389 -ZZ \
 Check the current authenticated identity:
 
 ```bash
-ldapwhoami -x -H ldap://localhost:389 \
+ldapwhoami -x -H ldap://localhost:389 -ZZ \
   -D "uid=alice,ou=users,dc=example,dc=com" -W
 # Returns: dn:uid=alice,ou=users,dc=example,dc=com
 ```
@@ -198,7 +200,7 @@ For large result sets, use paged search to retrieve results in chunks:
 
 ```bash
 # Search with page size of 100
-ldapsearch -x -H ldap://localhost:389 \
+ldapsearch -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   -b "ou=users,dc=example,dc=com" \
   -E pr=100/noprompt \

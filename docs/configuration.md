@@ -216,6 +216,14 @@ See [REST API Documentation](REST_API.md#log-management) for details.
 
 ## Security Configuration
 
+### Passwords Without TLS
+
+| Parameter                   | Type | Default | Environment variable              | Description                                      |
+|-----------------------------|------|---------|-----------------------------------|--------------------------------------------------|
+| security.allowPlaintextBind | bool | false   | OBA_SECURITY_ALLOW_PLAINTEXT_BIND | Accept passwords on LDAP connections without TLS |
+
+By default a login with a password needs LDAPS or StartTLS, so the server needs a certificate. On a connection without TLS the server answers `confidentialityRequired` and does not check the password. Set `true` only for tests, because everybody on the network path can read the passwords. Anonymous clients and the REST API are not affected.
+
 ### Password Policy
 
 | Parameter                                | Type     | Default | Description                         |
@@ -514,6 +522,7 @@ Oba supports hot reload for many configuration settings without server restart. 
 | `directory` | `baseDN`, `rootDN`, `rootPassword`      | Core identity             |
 | `storage`   | `dataDir`, `pageSize`, `bufferPoolSize` | Storage engine init       |
 | `rest`      | `enabled`, `address`, `jwtSecret`       | Server binding / security |
+| `security`  | `allowPlaintextBind`, `encryption`      | LDAP logins, storage      |
 | `cluster`   | All (a renewed certificate needs none)  | Cluster port              |
 
 ### Automatic File Watcher

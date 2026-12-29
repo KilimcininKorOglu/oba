@@ -19,6 +19,10 @@ storage:
   checkpointInterval: 5m
   cacheSize: 10000
 
+security:
+  # For tests only: this setup has no certificate for LDAP.
+  allowPlaintextBind: true
+
 logging:
   level: "debug"
   format: "json"

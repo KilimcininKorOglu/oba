@@ -186,7 +186,7 @@ func (s *LDAPServer) setupDirectory() error {
 	}
 	s.persistentSearchHandler = server.NewPersistentSearchHandler(persistentSearchView{s.backend})
 	s.handler = server.NewHandler()
-	return setupHandlers(s.handler, s.backend, s.config.Directory.BaseDN)
+	return setupHandlers(s.handler, s.backend, s.config)
 }
 
 // setupTLS loads the certificate, if there is one. Each handshake asks for the
@@ -195,6 +195,10 @@ func (s *LDAPServer) setupDirectory() error {
 func (s *LDAPServer) setupTLS() error {
 	certFile, keyFile := s.config.Server.TLSCert, s.config.Server.TLSKey
 	if certFile == "" || keyFile == "" {
+		if !s.config.Security.AllowPlaintextBind {
+			s.logger.WithSource("system").Warn("no TLS certificate: LDAP refuses every login with a password",
+				"settings", "server.tlsCert, server.tlsKey, security.allowPlaintextBind")
+		}
 		return nil
 	}
 	tlsConfig, err := server.LoadTLSConfig(server.NewTLSConfig().WithCertFile(certFile, keyFile))

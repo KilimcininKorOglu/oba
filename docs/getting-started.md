@@ -74,6 +74,11 @@ storage:
   dataDir: "/var/lib/oba"  # Absolute or relative path
   pageSize: 4096
 
+security:
+  # Only for this first test: accept passwords without TLS. In production set
+  # server.tlsCert and server.tlsKey instead, see the Security Guide.
+  allowPlaintextBind: true
+
 logging:
   level: "info"
   format: "json"

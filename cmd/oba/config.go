@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -199,5 +200,5 @@ func applyEnvOverrides(cfg *config.Config) error {
 			*setting = value
 		}
 	}
-	return cfg.Cluster.ApplyEnvironment(os.Getenv)
+	return errors.Join(cfg.Security.ApplyEnvironment(os.Getenv), cfg.Cluster.ApplyEnvironment(os.Getenv))
 }

@@ -62,6 +62,8 @@ Environment Variables:
   OBA_SERVER_TLS_ADDRESS   Override TLS listen address
   OBA_STORAGE_DATA_DIR     Override data directory path
   OBA_LOGGING_LEVEL        Override log level
+  OBA_SECURITY_ALLOW_PLAINTEXT_BIND
+                           Accept passwords on LDAP connections without TLS
   OBA_CLUSTER_ENABLED, OBA_CLUSTER_LISTEN, OBA_CLUSTER_ADDRESS,
   OBA_CLUSTER_CA_CERT, OBA_CLUSTER_CERT, OBA_CLUSTER_KEY,
   OBA_CLUSTER_JOIN, OBA_CLUSTER_PEERS, OBA_CLUSTER_SNAPSHOT_INTERVAL

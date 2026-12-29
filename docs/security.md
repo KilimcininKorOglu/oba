@@ -10,11 +10,13 @@ TLS is essential for protecting LDAP traffic. Configure TLS in your configuratio
 
 ```yaml
 server:
-  address: ":389"      # Plain LDAP (consider disabling in production)
+  address: ":389"      # Plain LDAP and StartTLS
   tlsAddress: ":636"   # LDAPS
   tlsCert: "/etc/oba/certs/server.crt"
   tlsKey: "/etc/oba/certs/server.key"
 ```
+
+The server refuses a login with a password on a connection without TLS with `confidentialityRequired` (RFC 4513). `security.allowPlaintextBind: true` turns this off. The Docker setups of this repository use it, because they have no certificate for LDAP. Do not use it in production.
 
 ### StartTLS
 

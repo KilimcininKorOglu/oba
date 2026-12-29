@@ -27,6 +27,7 @@ func directoryConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.Directory = config.DirectoryConfig{BaseDN: "dc=example,dc=com", RootDN: rootDN, RootPassword: rootPW}
 	cfg.Logging.Level = "error"
+	cfg.Security.AllowPlaintextBind = true
 	return cfg
 }
 

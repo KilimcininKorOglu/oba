@@ -41,9 +41,10 @@ type LogConfigJSON struct {
 
 // SecurityConfigJSON represents security config in JSON.
 type SecurityConfigJSON struct {
-	RateLimit      RateLimitConfigJSON      `json:"rateLimit"`
-	PasswordPolicy PasswordPolicyConfigJSON `json:"passwordPolicy"`
-	Encryption     EncryptionConfigJSON     `json:"encryption"`
+	AllowPlaintextBind bool                     `json:"allowPlaintextBind"`
+	RateLimit          RateLimitConfigJSON      `json:"rateLimit"`
+	PasswordPolicy     PasswordPolicyConfigJSON `json:"passwordPolicy"`
+	Encryption         EncryptionConfigJSON     `json:"encryption"`
 }
 
 // RateLimitConfigJSON represents rate limit config in JSON.
@@ -140,6 +141,7 @@ func loggingJSON(c *LogConfig) LogConfigJSON {
 
 func securityJSON(c *SecurityConfig) SecurityConfigJSON {
 	return SecurityConfigJSON{
+		AllowPlaintextBind: c.AllowPlaintextBind,
 		RateLimit: RateLimitConfigJSON{
 			Enabled:         c.RateLimit.Enabled,
 			MaxAttempts:     c.RateLimit.MaxAttempts,

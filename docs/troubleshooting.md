@@ -24,8 +24,8 @@ ss -tlnp | grep -E '389|636'
 # Basic connectivity test
 ldapsearch -x -H ldap://localhost:389 -b "" -s base "(objectClass=*)"
 
-# Test with authentication
-ldapwhoami -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W
+# Test with authentication (-ZZ: StartTLS, a login with a password needs TLS)
+ldapwhoami -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W
 
 # Test TLS connection
 ldapsearch -x -H ldaps://localhost:636 -b "" -s base "(objectClass=*)"
@@ -133,7 +133,7 @@ Users cannot authenticate (bind) to the server.
 grep "bind" /var/log/oba/oba.log | grep -i "fail"
 
 # Test bind with verbose output
-ldapwhoami -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W -v
+ldapwhoami -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W -v
 ```
 
 #### Common Causes
@@ -143,6 +143,7 @@ ldapwhoami -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W -v
 | Wrong password     | Verify password, reset if necessary   |
 | Wrong DN format    | Check DN syntax and case sensitivity  |
 | Account locked     | Unlock with `oba user unlock`         |
+| No TLS (code 13)   | Use LDAPS or StartTLS (`-ZZ`)         |
 | Password expired   | Reset password with `oba user passwd` |
 | ACL denying access | Review ACL configuration              |
 
@@ -197,7 +198,7 @@ Search queries return empty results when data exists.
 ldapsearch -x -H ldap://localhost:389 -b "" -s base namingContexts
 
 # Search with admin credentials
-ldapsearch -x -H ldap://localhost:389 \
+ldapsearch -x -H ldap://localhost:389 -ZZ \
   -D "cn=admin,dc=example,dc=com" -W \
   -b "dc=example,dc=com" "(objectClass=*)"
 
@@ -282,7 +283,8 @@ oba restore --input /backup/latest.bak --verify
 | 3    | TIME_LIMIT_EXCEEDED       | Search time limit exceeded        |
 | 4    | SIZE_LIMIT_EXCEEDED       | Search size limit exceeded        |
 | 7    | AUTH_METHOD_NOT_SUPPORTED | Unsupported authentication method |
-| 8    | STRONGER_AUTH_REQUIRED    | TLS required                      |
+| 8    | STRONGER_AUTH_REQUIRED    | The login is not valid any more   |
+| 13   | CONFIDENTIALITY_REQUIRED  | A password needs a TLS connection |
 | 32   | NO_SUCH_OBJECT            | Entry does not exist              |
 | 34   | INVALID_DN_SYNTAX         | Malformed DN                      |
 | 49   | INVALID_CREDENTIALS       | Wrong password or DN              |

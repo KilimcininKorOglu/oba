@@ -59,6 +59,7 @@ func newCompanyServer(t *testing.T) (*LDAPServer, map[string]string) {
 	cfg.Directory.RootDN = rootDN
 	cfg.Directory.RootPassword = rootPW
 	cfg.Logging.Level = "error"
+	cfg.Security.AllowPlaintextBind = true
 	cfg.ACLFile = companyDir + "acl.yaml"
 	srv := testutil.Must(newOfflineServer(cfg, t.TempDir()))(t)
 	t.Cleanup(func() { testutil.NoError(t, srv.discard()) })

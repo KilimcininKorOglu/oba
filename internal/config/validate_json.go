@@ -55,6 +55,7 @@ func (c *ServerConfigJSON) copyTo(config *ServerConfig) {
 }
 
 func (c *SecurityConfigJSON) copyTo(config *SecurityConfig) {
+	config.AllowPlaintextBind = c.AllowPlaintextBind
 	config.RateLimit.Enabled, config.RateLimit.MaxAttempts = c.RateLimit.Enabled, c.RateLimit.MaxAttempts
 	config.Encryption.Enabled, config.Encryption.KeyFile = c.Encryption.Enabled, c.Encryption.KeyFile
 

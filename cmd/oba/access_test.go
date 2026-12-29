@@ -50,6 +50,7 @@ func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig, options ...f
 	cfg.Directory.RootDN = rootDN
 	cfg.Directory.RootPassword = rootPW
 	cfg.Security.PasswordPolicy.Enabled = false
+	cfg.Security.AllowPlaintextBind = true
 	cfg.Logging.Level = "error"
 	cfg.ACL.Rules = rules
 	for _, option := range options {

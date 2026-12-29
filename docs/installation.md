@@ -257,9 +257,9 @@ Configuration files:
 oba config init > /etc/oba/config.yaml
 ```
 
-### 2. Configure TLS (Recommended)
+### 2. Configure TLS
 
-Generate or obtain TLS certificates and update the configuration:
+Without a certificate nobody can log in over LDAP with a password, see [Passwords Without TLS](configuration.md#passwords-without-tls). Generate or obtain TLS certificates and update the configuration:
 
 ```yaml
 server:
@@ -305,7 +305,7 @@ oba version
 ### Test Authentication
 
 ```bash
-ldapwhoami -x -H ldap://localhost:389 -D "cn=admin,dc=example,dc=com" -W
+ldapwhoami -x -H ldap://localhost:389 -ZZ -D "cn=admin,dc=example,dc=com" -W
 ```
 
 ## Upgrading

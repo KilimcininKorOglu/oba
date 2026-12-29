@@ -18,6 +18,8 @@ storage:
   checkpointInterval: 5m0s
 
 security:
+  # For tests only: this setup has no certificate for LDAP.
+  allowPlaintextBind: true
   encryption:
     enabled: true
     keyFile: "/var/lib/oba/encryption.key"

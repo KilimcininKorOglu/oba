@@ -1782,6 +1782,7 @@ Response:
     "output": "stdout"
   },
   "security": {
+    "allowPlaintextBind": false,
     "rateLimit": {
       "enabled": true,
       "maxAttempts": 5,
