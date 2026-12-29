@@ -4,13 +4,11 @@ Web-based administration panel for Oba LDAP Server built with React, Vite, and T
 
 ## Features
 
-- Real-time dashboard with server statistics (auto-refresh every 5 seconds)
-- LDAP entry browser and search
-- User and group management with lock/unlock support
-- ACL rule editor
-- Configuration management
-- Log viewer with filtering, export, and Node ID display (cluster mode)
-- Password change functionality
+- Dashboard with server, storage, security and cluster state (refreshes every 5 seconds)
+- Users and groups: add, edit, move and delete, set a password, disable or unlock an account
+- Directory entries: browse, search, compare and edit, also many at once
+- ACL rules, own schema attributes and settings
+- Logs of all servers, with filters and export
 
 ## Development
 
@@ -48,7 +46,8 @@ For local development, update `vite.config.js` proxy settings if needed.
 
 ## Tech Stack
 
-- React 18
+- React 19
 - Vite
 - Tailwind CSS
 - Lucide React (icons)
+- Atkinson Hyperlegible fonts (SIL Open Font License, texts in `public/fonts/`)
