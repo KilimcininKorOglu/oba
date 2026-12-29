@@ -1,31 +1,41 @@
 import { useState } from 'react';
-import { GitCompare, CheckCircle, XCircle } from 'lucide-react';
+import { CheckCircle, XCircle } from 'lucide-react';
 import api from '../api/client';
-import Header from '../components/Header';
-import LoadingSpinner from '../components/LoadingSpinner';
+import Page from '../components/Page';
+import { Button, TextField } from '../components/controls';
 import { useToast } from '../context/ToastContext';
+
+function Result({ match }) {
+  const Icon = match ? CheckCircle : XCircle;
+  return (
+    <p role="status" className={`mt-7 flex items-center gap-3 rounded-lg px-5 py-4 text-lg font-semibold text-white ${match ? 'bg-good' : 'bg-ink'}`}>
+      <Icon className="size-6 shrink-0" aria-hidden="true" />
+      {match ? 'The entry has this value' : 'The entry does not have this value'}
+    </p>
+  );
+}
 
 export default function Compare() {
   const { showToast } = useToast();
-  const [dn, setDn] = useState('');
-  const [attribute, setAttribute] = useState('');
-  const [value, setValue] = useState('');
+  const [form, setForm] = useState({ dn: '', attribute: '', value: '' });
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
 
-  const handleCompare = async (e) => {
-    e.preventDefault();
-    if (!dn || !attribute || !value) {
-      showToast('All fields are required', 'error');
-      return;
+  // A result belongs to the values it was made with.
+  const field = (name) => ({
+    value: form[name],
+    onChange: (e) => {
+      setForm({ ...form, [name]: e.target.value });
+      setResult(null);
     }
+  });
 
+  const handleSubmit = async (e) => {
+    e.preventDefault();
     setLoading(true);
     setResult(null);
-
     try {
-      const data = await api.compare(dn, attribute, value);
-      setResult(data);
+      setResult(await api.compare(form.dn, form.attribute, form.value));
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -34,76 +44,16 @@ export default function Compare() {
   };
 
   return (
-    <div>
-      <Header title="Compare" />
-
-      <form onSubmit={handleCompare} className="bg-zinc-800 rounded-lg border border-zinc-700 p-6 mb-6 max-w-2xl">
-        <div className="space-y-4 mb-6">
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Distinguished Name (DN)</label>
-            <input
-              type="text"
-              value={dn}
-              onChange={(e) => setDn(e.target.value)}
-              placeholder="cn=john,ou=users,dc=example,dc=com"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Attribute Name</label>
-            <input
-              type="text"
-              value={attribute}
-              onChange={(e) => setAttribute(e.target.value)}
-              placeholder="mail"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Value to Compare</label>
-            <input
-              type="text"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder="john@example.com"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="flex items-center gap-2 px-6 py-2 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg"
-        >
-          {loading ? <LoadingSpinner size="sm" /> : <GitCompare className="w-4 h-4" />}
-          {loading ? 'Comparing...' : 'Compare'}
-        </button>
-      </form>
-
-      {result !== null && (
-        <div className={`bg-zinc-800 rounded-lg border p-6 max-w-2xl flex items-center gap-4 ${result.match ? 'border-green-500/50' : 'border-red-500/50'}`}>
-          {result.match ? (
-            <>
-              <CheckCircle className="w-8 h-8 text-green-500" />
-              <div>
-                <p className="text-lg font-medium text-green-500">Match</p>
-                <p className="text-sm text-zinc-400">The attribute value matches the provided value.</p>
-              </div>
-            </>
-          ) : (
-            <>
-              <XCircle className="w-8 h-8 text-red-500" />
-              <div>
-                <p className="text-lg font-medium text-red-500">No Match</p>
-                <p className="text-sm text-zinc-400">The attribute value does not match the provided value.</p>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </div>
+    <Page title="Compare">
+      <div className="max-w-2xl px-4 pt-2">
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <TextField label="DN" required autoFocus className="font-mono" placeholder="uid=name,ou=users,dc=example,dc=com" {...field('dn')} />
+          <TextField label="Attribute" required className="font-mono" placeholder="mail" {...field('attribute')} />
+          <TextField label="Value" required className="font-mono" placeholder="name@example.com" {...field('value')} />
+          <Button type="submit" variant="primary" disabled={loading}>{loading ? 'Comparing...' : 'Compare value'}</Button>
+        </form>
+        {result && <Result match={result.match} />}
+      </div>
+    </Page>
   );
 }

@@ -1,11 +1,8 @@
-import { Inbox } from 'lucide-react';
-
 export default function EmptyState({ title, description }) {
   return (
-    <div className="flex flex-col items-center justify-center py-12 text-center">
-      <Inbox className="w-12 h-12 text-zinc-600 mb-4" />
-      <h3 className="text-lg font-medium text-zinc-300 mb-1">{title}</h3>
-      {description && <p className="text-sm text-zinc-500 mb-4">{description}</p>}
+    <div className="px-4 py-14">
+      <h2 className="text-xl font-semibold">{title}</h2>
+      {description && <p className="mt-1 max-w-prose text-muted">{description}</p>}
     </div>
   );
 }

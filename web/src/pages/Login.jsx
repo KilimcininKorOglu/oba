@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
+import { Button, TextField } from '../components/controls';
 import { useAuth } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
-import LoadingSpinner from '../components/LoadingSpinner';
 import { escapeDNValue } from '../utils/dn';
 
 export default function Login() {
@@ -12,7 +11,6 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { login } = useAuth();
-  const { showToast } = useToast();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -24,7 +22,6 @@ export default function Login() {
       const baseDN = await api.getBaseDN();
       const result = await login(`cn=${escapeDNValue(username)},${baseDN}`, password);
       if (result.success) {
-        showToast('Login successful', 'success');
         navigate('/');
       } else {
         setError(result.message || 'Invalid credentials');
@@ -37,58 +34,34 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-zinc-100 mb-2">Oba Admin</h1>
-          <p className="text-zinc-400">Sign in to manage your LDAP server</p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="bg-zinc-800 rounded-lg border border-zinc-700 p-6">
+    <main className="grid min-h-dvh place-items-center bg-petrol p-4">
+      <div className="w-full max-w-md overflow-hidden rounded-xl bg-white">
+        <h1 className="bg-section px-8 py-7 text-[34px] leading-tight font-bold">Oba</h1>
+        <form onSubmit={handleSubmit} className="space-y-5 px-8 pt-7 pb-9">
           {error && (
-            <div className="mb-4 p-3 bg-red-500/10 border border-red-500/50 rounded-lg text-red-500 text-sm">
-              {error}
-            </div>
+            <p role="alert" className="rounded-lg bg-alert px-4 py-3 font-medium text-white">{error}</p>
           )}
-
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-zinc-300 mb-2">
-              Username
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="admin"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-              required
-            />
-          </div>
-
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-zinc-300 mb-2">
-              Password
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white font-medium rounded-lg flex items-center justify-center gap-2"
-          >
-            {loading && <LoadingSpinner size="sm" />}
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
+          <TextField
+            label="Username"
+            required
+            autoFocus
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+          <TextField
+            label="Password"
+            type="password"
+            required
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" variant="primary" disabled={loading} className="w-full">
+            {loading ? 'Logging in...' : 'Log in'}
+          </Button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

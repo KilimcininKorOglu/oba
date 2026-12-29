@@ -1,320 +1,192 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Plus, Edit, Trash2, ChevronUp, ChevronDown, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../api/client';
-import Header from '../components/Header';
-import Table from '../components/Table';
-import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import LoadingSpinner from '../components/LoadingSpinner';
+import Page from '../components/Page';
+import Pane from '../components/Pane';
+import RuleForm from '../components/RuleForm';
+import Table from '../components/Table';
+import { Button, Facts } from '../components/controls';
 import { useToast } from '../context/ToastContext';
+import { useAnswer } from '../hooks/useAnswer';
 import { useChangeToast } from '../hooks/useChangeToast';
 
-const emptyRule = {
-  target: '',
-  subject: '',
-  scope: 'subtree',
-  rights: [],
-  attributes: [],
-  deny: false
-};
+const loadACL = () => api.getACL();
 
-const allRights = ['read', 'write', 'add', 'delete', 'search', 'compare', 'all', 'proxy'];
+const formTitles = { add: 'Add rule', edit: 'Edit rule' };
+
+const scopes = { base: 'Only the target', one: 'One level below', subtree: 'Target and all levels below' };
+
+const effect = ({ deny }) => (deny ? <span className="font-semibold text-alert">Deny</span> : 'Allow');
+const mono = (text) => <span className="font-mono text-sm break-all">{text}</span>;
+
+const columns = [
+  { header: 'Order', className: 'w-18', render: (_, i) => i + 1 },
+  { header: 'Subject', render: ({ subject }) => mono(subject) },
+  { header: 'Target', className: 'hidden @xl:table-cell', render: ({ target }) => mono(target) },
+  { header: 'Effect', className: 'w-22', render: effect },
+  { header: 'Rights', className: 'hidden @3xl:table-cell', render: ({ rights }) => rights?.join(', ') }
+];
+
+function DefaultPolicy({ policy, onChange }) {
+  return (
+    <div role="group" aria-label="Without a matching rule" className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-1 pb-4">
+      <span className="font-medium">Without a matching rule</span>
+      <div className="flex rounded-lg ring-1 ring-edge ring-inset">
+        {['allow', 'deny'].map(choice => (
+          <button
+            key={choice}
+            type="button"
+            aria-pressed={policy === choice}
+            onClick={() => onChange(choice)}
+            className={`h-11 rounded-lg px-5 font-semibold capitalize ${policy === choice ? 'bg-ink text-white' : 'hover:bg-section-tint'}`}
+          >
+            {choice}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RuleDetails({ rule, index, count, loading, onEdit, onMove, onDelete }) {
+  return (
+    <>
+      <Facts
+        items={[
+          ['Effect', effect(rule)],
+          ['Subject', mono(rule.subject)],
+          ['Target', mono(rule.target)],
+          ['Scope', scopes[rule.scope] ?? rule.scope],
+          ['Rights', rule.rights?.join(', ')],
+          ['Attributes', rule.attributes?.join(', ')]
+        ]}
+      />
+      <div className="mt-7 grid grid-cols-2 gap-2.5">
+        <Button disabled={loading || index === 0} onClick={() => onMove(-1)}>Move up</Button>
+        <Button disabled={loading || index === count - 1} onClick={() => onMove(1)}>Move down</Button>
+        <Button onClick={onEdit}>Edit rule</Button>
+        <Button variant="dangerQuiet" onClick={onDelete}>Delete rule</Button>
+      </div>
+    </>
+  );
+}
 
 export default function ACL() {
   const { showToast } = useToast();
   const showChange = useChangeToast();
-  const [acl, setAcl] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [editIndex, setEditIndex] = useState(null);
-  const [formData, setFormData] = useState(emptyRule);
-  const [deleteIndex, setDeleteIndex] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { data: acl, loading, reload } = useAnswer(loadACL);
+  const [form, setForm] = useState(null); // add or edit
+  const [toDelete, setToDelete] = useState(null);
 
-  const fetchACL = useCallback(async () => {
-    setLoading(true);
+  const rules = acl?.rules ?? [];
+  const openIndex = Number(searchParams.get('rule')) - 1; // -1 without an open rule
+  const openRule = rules[openIndex];
+
+  const open = (index) => setSearchParams({ rule: String(index + 1) }, { replace: true });
+  const close = () => setSearchParams({}, { replace: true });
+  const closeForm = () => setForm(null);
+
+  /** Makes a change, reports it and returns whether it worked. */
+  const run = async (change) => {
     try {
-      const data = await api.getACL();
-      setAcl(data);
+      await change();
+      return true;
     } catch (err) {
       showToast(err.message, 'error');
+      return false;
     } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    fetchACL();
-  }, [fetchACL]);
-
-  const handlePolicyChange = async (policy) => {
-    try {
-      showChange('Default policy updated', await api.setDefaultPolicy(policy));
-      fetchACL();
-    } catch (err) {
-      showToast(err.message, 'error');
+      reload();
     }
   };
 
-  const handleReload = async () => {
-    try {
-      await api.reloadACL();
-      showToast('ACL reloaded from file', 'success');
-      fetchACL();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  const handleSave = async (rule) => {
+    const saved = await run(async () => (
+      form === 'edit'
+        ? showChange('Rule updated', await api.updateACLRule(openIndex, rule))
+        : showChange('Rule added', await api.addACLRule(rule))
+    ));
+    if (saved) closeForm();
+    return saved;
   };
 
-  const openAddForm = () => {
-    setFormData(emptyRule);
-    setEditIndex(null);
-    setShowForm(true);
-  };
-
-  const openEditForm = (index) => {
-    const rule = acl.rules[index];
-    setFormData({
-      target: rule.target || '',
-      subject: rule.subject || '',
-      scope: rule.scope || 'subtree',
-      rights: rule.rights || [],
-      attributes: rule.attributes || [],
-      deny: rule.deny || false
+  const handleMove = async (step) => {
+    // The rule is in the list at every moment, because without a deny rule everybody
+    // could read what it protects. A failure leaves it there twice.
+    const [copyIndex, oldIndex] = step < 0 ? [openIndex - 1, openIndex + 1] : [openIndex + 2, openIndex];
+    const moved = await run(async () => {
+      await api.addACLRule(openRule, copyIndex);
+      showChange('Rule moved', await api.deleteACLRule(oldIndex));
     });
-    setEditIndex(index);
-    setShowForm(true);
-  };
-
-  const handleFormSubmit = async () => {
-    const rule = {
-      ...formData,
-      attributes: formData.attributes.length > 0 ? formData.attributes : undefined
-    };
-
-    try {
-      if (editIndex !== null) {
-        showChange('Rule updated', await api.updateACLRule(editIndex, rule));
-      } else {
-        showChange('Rule added', await api.addACLRule(rule));
-      }
-      setShowForm(false);
-      fetchACL();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+    if (moved) open(openIndex + step);
   };
 
   const handleDelete = async () => {
-    if (deleteIndex === null) return;
-    try {
-      showChange('Rule deleted', await api.deleteACLRule(deleteIndex));
-      fetchACL();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-    setDeleteIndex(null);
+    if (await run(async () => showChange('Rule deleted', await api.deleteACLRule(toDelete)))) close();
   };
 
-  const handleMove = async (index, direction) => {
-    const newIndex = direction === 'up' ? index - 1 : index + 1;
-    if (newIndex < 0 || newIndex >= acl.rules.length) return;
+  const handleReload = () => run(async () => {
+    await api.reloadACL();
+    showToast('Rules reloaded from the file', 'success');
+  });
 
-    // The rule is in the list at every moment, because without a deny rule everybody
-    // could read what it protects. A failure leaves it there twice.
-    const [copyIndex, oldIndex] = direction === 'up' ? [index - 1, index + 1] : [index + 2, index];
-    try {
-      await api.addACLRule(acl.rules[index], copyIndex);
-      showChange('Rule moved', await api.deleteACLRule(oldIndex));
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-    fetchACL();
-  };
-
-  const toggleRight = (right) => {
-    if (formData.rights.includes(right)) {
-      setFormData({ ...formData, rights: formData.rights.filter(r => r !== right) });
-    } else {
-      setFormData({ ...formData, rights: [...formData.rights, right] });
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
-
-  const columns = [
-    { header: '#', render: (_, i) => <span className="text-zinc-500">{i}</span> },
-    { header: 'Target', render: (row) => <span className="font-mono text-sm">{row.target}</span> },
-    { header: 'Subject', render: (row) => <span className="font-mono text-sm">{row.subject}</span> },
-    { header: 'Scope', key: 'scope' },
-    {
-      header: 'Rights',
-      render: (row) => (
-        <div className="flex flex-wrap gap-1">
-          {row.rights?.map(r => (
-            <span key={r} className={`px-2 py-0.5 text-xs rounded ${row.deny ? 'bg-red-500/20 text-red-400' : 'bg-green-500/20 text-green-400'}`}>
-              {r}
-            </span>
-          ))}
-        </div>
-      )
-    },
-    {
-      header: 'Actions',
-      render: (row, i) => (
-        <div className="flex items-center gap-1">
-          <button onClick={() => handleMove(i, 'up')} disabled={i === 0} className="p-1 text-zinc-400 hover:text-zinc-100 disabled:opacity-30">
-            <ChevronUp className="w-4 h-4" />
-          </button>
-          <button onClick={() => handleMove(i, 'down')} disabled={i === acl.rules.length - 1} className="p-1 text-zinc-400 hover:text-zinc-100 disabled:opacity-30">
-            <ChevronDown className="w-4 h-4" />
-          </button>
-          <button onClick={() => openEditForm(i)} className="p-1 text-zinc-400 hover:text-zinc-100">
-            <Edit className="w-4 h-4" />
-          </button>
-          <button onClick={() => setDeleteIndex(i)} className="p-1 text-zinc-400 hover:text-red-500">
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      )
-    }
-  ];
+  const paneForm = form && (
+    <Pane key={form} title={formTitles[form]} hasForm onClose={closeForm}>
+      <RuleForm rule={form === 'edit' ? openRule : null} onCancel={closeForm} onSave={handleSave} />
+    </Pane>
+  );
+  const paneDetails = openRule && (
+    <Pane title={`Rule ${openIndex + 1}`} onClose={close}>
+      <RuleDetails
+        rule={openRule}
+        index={openIndex}
+        count={rules.length}
+        loading={loading}
+        onEdit={() => setForm('edit')}
+        onMove={handleMove}
+        onDelete={() => setToDelete(openIndex)}
+      />
+    </Pane>
+  );
 
   return (
-    <div>
-      <Header
-        title="ACL Rules"
-        actions={
-          <div className="flex items-center gap-2">
-            <button onClick={handleReload} className="flex items-center gap-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-sm">
-              <RefreshCw className="w-4 h-4" />
-              Reload
-            </button>
-            <button onClick={openAddForm} className="flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">
-              <Plus className="w-4 h-4" />
-              Add Rule
-            </button>
-          </div>
-        }
-      />
-
-      <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-4 mb-6">
-        <div className="flex items-center gap-4">
-          <span className="text-sm text-zinc-400">Default Policy:</span>
-          <div className="flex gap-2">
-            <button
-              onClick={() => handlePolicyChange('allow')}
-              className={`px-4 py-1 text-sm rounded-lg ${acl?.defaultPolicy === 'allow' ? 'bg-green-500 text-white' : 'bg-zinc-700 text-zinc-300 hover:bg-zinc-600'}`}
-            >
-              Allow
-            </button>
-            <button
-              onClick={() => handlePolicyChange('deny')}
-              className={`px-4 py-1 text-sm rounded-lg ${acl?.defaultPolicy === 'deny' ? 'bg-red-500 text-white' : 'bg-zinc-700 text-zinc-300 hover:bg-zinc-600'}`}
-            >
-              Deny
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-zinc-800 rounded-lg border border-zinc-700">
-        <Table
-          columns={columns}
-          data={acl?.rules || []}
-          loading={false}
-          emptyTitle="No ACL rules"
-          emptyDescription="Add rules to control access to your directory."
+    <Page
+      title="ACL rules"
+      actions={
+        <>
+          <Button onClick={handleReload}>Reload from file</Button>
+          <Button variant="primary" onClick={() => setForm('add')}>Add rule</Button>
+        </>
+      }
+      locked={form !== null}
+      pane={paneForm || paneDetails}
+    >
+      {acl && (
+        <DefaultPolicy
+          policy={acl.defaultPolicy}
+          onChange={(policy) => run(async () => showChange('Default policy updated', await api.setDefaultPolicy(policy)))}
         />
-      </div>
-
-      <Modal
-        isOpen={showForm}
-        onClose={() => setShowForm(false)}
-        title={editIndex !== null ? 'Edit Rule' : 'Add Rule'}
-        footer={
-          <>
-            <button onClick={() => setShowForm(false)} className="px-4 py-2 text-sm text-zinc-400 hover:text-zinc-100">
-              Cancel
-            </button>
-            <button onClick={handleFormSubmit} className="px-4 py-2 text-sm bg-blue-500 hover:bg-blue-600 text-white rounded-lg">
-              {editIndex !== null ? 'Update' : 'Add'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Target DN</label>
-            <input
-              type="text"
-              value={formData.target}
-              onChange={(e) => setFormData({ ...formData, target: e.target.value })}
-              placeholder="dc=example,dc=com or *"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Subject</label>
-            <input
-              type="text"
-              value={formData.subject}
-              onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
-              placeholder="authenticated, anonymous, self, or DN"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Scope</label>
-            <select
-              value={formData.scope}
-              onChange={(e) => setFormData({ ...formData, scope: e.target.value })}
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 focus:outline-none focus:border-blue-500"
-            >
-              <option value="base">Base</option>
-              <option value="one">One Level</option>
-              <option value="subtree">Subtree</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Rights</label>
-            <div className="flex flex-wrap gap-2">
-              {allRights.map(right => (
-                <button
-                  key={right}
-                  type="button"
-                  onClick={() => toggleRight(right)}
-                  className={`px-3 py-1 text-sm rounded-lg ${formData.rights.includes(right) ? 'bg-blue-500 text-white' : 'bg-zinc-700 text-zinc-300 hover:bg-zinc-600'}`}
-                >
-                  {right}
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className="flex items-center gap-2 text-sm text-zinc-300">
-            <input
-              type="checkbox"
-              checked={formData.deny}
-              onChange={(e) => setFormData({ ...formData, deny: e.target.checked })}
-              className="rounded border-zinc-700 bg-zinc-900"
-            />
-            Deny rule (instead of allow)
-          </label>
-        </div>
-      </Modal>
-
-      <ConfirmDialog
-        isOpen={deleteIndex !== null}
-        onClose={() => setDeleteIndex(null)}
-        onConfirm={handleDelete}
-        title="Delete Rule"
-        message="Are you sure you want to delete this ACL rule?"
+      )}
+      <Table
+        label="ACL rules"
+        columns={columns}
+        data={rules}
+        rowKey={(_, i) => i}
+        loading={loading}
+        openKey={openIndex}
+        onOpen={(_, i) => open(i)}
+        empty={{ title: 'No rules', description: 'Add a rule to say who may read or change which entries.' }}
       />
-    </div>
+      {toDelete !== null && (
+        <ConfirmDialog
+          title={`Delete rule ${toDelete + 1}?`}
+          message="The rule will be deleted. The rules below it move up."
+          confirmText="Delete rule"
+          onClose={() => setToDelete(null)}
+          onConfirm={handleDelete}
+        />
+      )}
+    </Page>
   );
 }

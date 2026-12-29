@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { Search } from 'lucide-react';
 
 /** A search field that calls onSearch when the person stops typing. */
 export default function SearchBox({ value, onSearch, placeholder }) {
@@ -22,13 +23,16 @@ export default function SearchBox({ value, onSearch, placeholder }) {
   };
 
   return (
-    <input
-      type="search"
-      value={text}
-      onChange={handleChange}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      className="w-full max-w-sm mb-4 px-4 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-    />
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-3 left-4 size-5 text-muted" aria-hidden="true" />
+      <input
+        type="search"
+        value={text}
+        onChange={handleChange}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className="h-11 w-full rounded-lg bg-white pr-3 pl-12 text-base placeholder:text-muted"
+      />
+    </div>
   );
 }

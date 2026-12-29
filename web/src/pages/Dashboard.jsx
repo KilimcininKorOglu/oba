@@ -1,449 +1,226 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { 
-  Activity, Clock, Users, BarChart3,
-  Database, Shield, Cpu, Lock, UserX, AlertTriangle,
-  LogIn, FileSearch, FilePlus, FileEdit, Trash2, GitCompare,
-  RefreshCw, Server, Crown, Network
-} from 'lucide-react';
 import api from '../api/client';
-import Header from '../components/Header';
-import LoadingSpinner from '../components/LoadingSpinner';
+import Page from '../components/Page';
+import { Button, Facts } from '../components/controls';
 import { setServerTimezone, formatDate, formatRelativeTime } from '../utils/dateFormat';
+import { linkClass } from '../utils/styles';
+
+const refreshInterval = 5000;
 
 function formatUptime(uptime) {
-  if (!uptime) return 'N/A';
-  
-  const match = uptime.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:[\d.]+s)?$/);
+  const match = uptime?.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:[\d.]+s)?$/);
   if (!match) return uptime;
-  
-  const hours = parseInt(match[1] || '0');
-  const minutes = parseInt(match[2] || '0');
-  
-  if (hours > 24) {
-    const days = Math.floor(hours / 24);
-    const remainingHours = hours % 24;
-    return `${days}d ${remainingHours}h ${minutes}m`;
-  }
-  
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`;
-  }
-  
-  return `${minutes}m`;
+
+  const hours = parseInt(match[1] || '0', 10);
+  const minutes = parseInt(match[2] || '0', 10);
+  if (hours > 24) return `${Math.floor(hours / 24)}d ${hours % 24}h ${minutes}m`;
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
 function formatBytes(bytes) {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
+  if (!bytes) return '0 B';
   const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  return `${parseFloat((bytes / 1024 ** i).toFixed(1))} ${sizes[i]}`;
 }
 
-function formatNumber(num) {
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
-  if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
-  return num.toString();
+const formatNumber = (number) => (number ?? 0).toLocaleString('en');
+
+/** Loads all parts. A part that fails keeps its last values and stands in `unavailable`. */
+async function loadParts() {
+  const [stats, activities, cluster] = await Promise.allSettled([
+    api.getStats(),
+    api.getActivities(10),
+    api.getClusterStatus()
+  ]);
+
+  const loaded = {};
+  const unavailable = [];
+  if (stats.status === 'fulfilled') loaded.stats = stats.value;
+  else unavailable.push('server statistics');
+
+  if (activities.status === 'fulfilled') loaded.activities = activities.value.activities || [];
+  else if (activities.reason?.status === 403) loaded.activities = null; // Only an administrator may read them.
+  else unavailable.push('recent activity');
+
+  if (cluster.status === 'fulfilled') loaded.cluster = cluster.value;
+  else unavailable.push('cluster status');
+
+  return { ...loaded, unavailable };
 }
 
-function StatCard(card) {
-  const { label, value, color, subValue } = card;
+function Count({ label, value, alert = false }) {
   return (
-    <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-4">
-      <div className="flex items-center gap-3 mb-2">
-        <card.icon className={`w-5 h-5 ${color}`} />
-        <span className="text-sm text-zinc-400">{label}</span>
-      </div>
-      <p className={`text-2xl font-semibold ${color}`}>{value}</p>
-      {subValue && <p className="text-xs text-zinc-500 mt-1">{subValue}</p>}
+    <div className={`flex items-center justify-between gap-4 rounded-lg px-5 py-2.5 @lg:block @lg:py-4 ${alert ? 'bg-alert text-white' : 'bg-section-tint'}`}>
+      <dt>{label}</dt>
+      <dd className="text-2xl leading-tight font-bold @lg:text-[40px]">{formatNumber(value)}</dd>
     </div>
   );
 }
 
-function OperationCard(card) {
-  const { label, count, color } = card;
+function AccountCounts({ security }) {
   return (
-    <div className="flex items-center gap-3 p-3 bg-zinc-700/50 rounded-lg">
-      <card.icon className={`w-4 h-4 ${color}`} />
-      <span className="text-sm text-zinc-300 flex-1">{label}</span>
-      <span className="text-sm font-medium text-zinc-100">{formatNumber(count)}</span>
-    </div>
+    <dl className="grid gap-3 @lg:grid-cols-3">
+      <Count label="Locked accounts" value={security?.lockedAccounts} alert={security?.lockedAccounts > 0} />
+      <Count label="Disabled accounts" value={security?.disabledAccounts} />
+      <Count label="Failed logins in 24 hours" value={security?.failedLogins24h} />
+    </dl>
   );
 }
 
-function ActivityItem({ activity }) {
-  const getIcon = (type) => {
-    switch (type?.toLowerCase()) {
-      case 'info': return <Activity className="w-4 h-4 text-blue-400" />;
-      case 'warn': return <AlertTriangle className="w-4 h-4 text-yellow-400" />;
-      case 'error': return <AlertTriangle className="w-4 h-4 text-red-400" />;
-      default: return <Activity className="w-4 h-4 text-zinc-400" />;
-    }
-  };
+const roleOf = (id, { nodeId, leaderId, state }) => {
+  if (id === leaderId) return 'Leader';
+  return id === nodeId ? state : 'follower';
+};
 
+function ClusterServers({ cluster }) {
   return (
-    <div className="flex items-start gap-3 p-3 hover:bg-zinc-700/30 rounded-lg transition-colors">
-      {getIcon(activity.type)}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm text-zinc-200 truncate">{activity.message}</p>
-        <div className="flex items-center gap-2 mt-1">
-          {activity.user && (
-            <span className="text-xs text-zinc-500">{activity.user}</span>
-          )}
-          {activity.source && (
-            <span className="text-xs text-zinc-600">({activity.source})</span>
-          )}
-        </div>
+    <section className="mt-9">
+      <h2 className="mb-2 text-xl font-bold">Cluster</h2>
+      <table className="w-full">
+        <thead>
+          <tr className="text-left text-sm text-muted">
+            <th scope="col" className="h-9 pr-4 font-normal">Server</th>
+            <th scope="col" className="h-9 pr-4 font-normal">Address</th>
+            <th scope="col" className="h-9 font-normal">Role</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cluster.peers?.map(({ id, addr }) => (
+            <tr key={id} className="h-12 border-t border-line">
+              <td className="py-1.5 pr-4 font-semibold">
+                {id}
+                {id === cluster.nodeId && <span className="font-normal text-muted"> (answers this page)</span>}
+              </td>
+              <td className="pr-4 font-mono text-sm break-all">{addr}</td>
+              <td className={`capitalize ${id === cluster.leaderId ? 'font-semibold' : ''}`}>{roleOf(id, cluster)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-muted">Term {cluster.term}, commit index {formatNumber(cluster.commitIndex)}</p>
+    </section>
+  );
+}
+
+function ActivityList({ activities }) {
+  return (
+    <section className="mt-9">
+      <div className="mb-2 flex items-baseline justify-between gap-4">
+        <h2 className="text-xl font-bold">Recent activity</h2>
+        <Link to="/logs" className={linkClass}>Open logs</Link>
       </div>
-      <span className="text-xs text-zinc-500 whitespace-nowrap">
-        {formatRelativeTime(activity.timestamp)}
-      </span>
+      {activities.length === 0 && <p className="text-muted">No recent activity</p>}
+      <ul>
+        {activities.map(({ type, message, user, source, timestamp }, i) => (
+          <li key={i} className="flex items-baseline justify-between gap-4 border-t border-line py-2.5">
+            <div className="min-w-0">
+              <p className={`break-words ${type?.toLowerCase() === 'error' ? 'font-semibold text-alert' : ''}`}>{message}</p>
+              <p className="text-sm break-all text-muted">{[user, source?.toUpperCase()].filter(Boolean).join(', ')}</p>
+            </div>
+            <span className="shrink-0 text-sm text-muted">{formatRelativeTime(timestamp)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function SideFacts({ title, items }) {
+  return (
+    <section className="mb-7">
+      <h2 className="mb-2.5 text-[17px] font-bold">{title}</h2>
+      <Facts items={items} className="[&_dd]:text-right" />
+    </section>
+  );
+}
+
+const serverFacts = ({ status, uptime, startTime, version, connections, requests, system }) => [
+  ['Status', status === 'ok' ? 'Running' : <span key="status" className="text-alert">{status}</span>],
+  ['Running for', formatUptime(uptime)],
+  ['Started', formatDate(startTime)],
+  ['Version', version],
+  ['Connections', formatNumber(connections)],
+  ['Requests', formatNumber(requests)],
+  ['Memory in use', formatBytes(system?.memoryAlloc)],
+  ['Memory reserved', formatBytes(system?.memorySys)],
+  ['CPUs', system?.numCPU],
+  ['Goroutines', formatNumber(system?.goRoutines)],
+  ['GC cycles', formatNumber(system?.numGC)]
+];
+
+const operationFacts = (operations) => [
+  ['Binds', formatNumber(operations?.binds)],
+  ['Searches', formatNumber(operations?.searches)],
+  ['Adds', formatNumber(operations?.adds)],
+  ['Modifies', formatNumber(operations?.modifies)],
+  ['Deletes', formatNumber(operations?.deletes)],
+  ['Compares', formatNumber(operations?.compares)]
+];
+
+const storageFacts = (storage) => [
+  ['Entries', formatNumber(storage?.entryCount)],
+  ['Indexes', formatNumber(storage?.indexCount)],
+  ['Pages in use', `${formatNumber(storage?.usedPages)} of ${formatNumber(storage?.totalPages)}`],
+  ['Buffer pool', `${formatNumber(storage?.bufferPoolSize)} pages`],
+  ['Dirty pages', formatNumber(storage?.dirtyPages)],
+  ['Active transactions', formatNumber(storage?.activeTransactions)]
+];
+
+function Skeleton() {
+  return (
+    <div aria-label="Loading" className="grid gap-3 px-4 pt-3 @lg:grid-cols-3">
+      {[1, 2, 3].map(i => <div key={i} className="h-28 rounded-lg bg-line" />)}
     </div>
   );
 }
 
 export default function Dashboard() {
-  const [stats, setStats] = useState(null);
-  const [activities, setActivities] = useState([]);
-  const [clusterStatus, setClusterStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [data, setData] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchData = async (showRefresh = false) => {
-    try {
-      if (showRefresh) setRefreshing(true);
-      const [statsResult, activitiesResult, clusterResult] = await Promise.allSettled([
-        api.getStats(),
-        api.getActivities(10),
-        api.getClusterStatus()
-      ]);
-
-      const unavailable = [];
-
-      if (statsResult.status === 'fulfilled') {
-        if (statsResult.value.timezone) {
-          setServerTimezone(statsResult.value.timezone);
-        }
-        setStats(statsResult.value);
-      } else {
-        unavailable.push('stats');
-      }
-
-      if (activitiesResult.status === 'fulfilled') {
-        setActivities(activitiesResult.value.activities || []);
-      } else if (activitiesResult.reason?.status === 403) {
-        setActivities(null); // Only an administrator may read the activities.
-      } else {
-        unavailable.push('activities');
-      }
-
-      if (clusterResult.status === 'fulfilled') {
-        setClusterStatus(clusterResult.value);
-      } else {
-        unavailable.push('cluster');
-      }
-
-      if (unavailable.length === 0) {
-        setError(null);
-      } else {
-        setError(`Some dashboard data is temporarily unavailable: ${unavailable.join(', ')}`);
-      }
-    } catch {
-      setError('Failed to refresh dashboard data');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  const refresh = () => loadParts().then((parts) => {
+    if (parts.stats?.timezone) setServerTimezone(parts.stats.timezone);
+    setData(shown => ({ ...shown, ...parts }));
+  });
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(() => fetchData(), 5000);
+    refresh();
+    const interval = setInterval(refresh, refreshInterval);
     return () => clearInterval(interval);
   }, []);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await refresh();
+    setRefreshing(false);
+  };
+
+  const { stats, activities, cluster, unavailable = [] } = data ?? {};
 
   return (
-    <div>
-      <Header 
-        title="Dashboard" 
-        actions={
-          <button
-            onClick={() => fetchData(true)}
-            disabled={refreshing}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-zinc-700 hover:bg-zinc-600 rounded-lg disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        }
-      />
-
-      {error && (
-        <div className="mb-4 bg-amber-500/10 border border-amber-500/50 rounded-lg p-3 text-amber-300 text-sm">
-          {error}
-        </div>
+    <Page title="Dashboard" actions={<Button onClick={handleRefresh} disabled={refreshing}>Refresh</Button>}>
+      {!data && <Skeleton />}
+      {unavailable.length > 0 && (
+        <p role="alert" className="mx-4 mb-4 rounded-lg bg-alert px-4 py-3 font-medium text-white">
+          Not available at the moment: {unavailable.join(', ')}
+        </p>
       )}
-
-      {/* Server Status */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard 
-          icon={Activity} 
-          label="Status" 
-          value={stats?.status?.toUpperCase() || 'N/A'} 
-          color={stats?.status === 'ok' ? 'text-green-500' : 'text-red-500'} 
-        />
-        <StatCard 
-          icon={Clock} 
-          label="Uptime" 
-          value={formatUptime(stats?.uptime)} 
-          color="text-blue-500"
-          subValue={stats?.startTime ? `Started: ${formatDate(stats.startTime)}` : null}
-        />
-        <StatCard 
-          icon={Users} 
-          label="Connections" 
-          value={stats?.connections?.toString() || '0'} 
-          color="text-yellow-500" 
-        />
-        <StatCard 
-          icon={BarChart3} 
-          label="Total Requests" 
-          value={formatNumber(stats?.requests || 0)} 
-          color="text-purple-500" 
-        />
+      <div className="grid gap-x-10 gap-y-8 px-2 pt-3 @4xl:grid-cols-[minmax(0,1fr)_21rem] lg:px-4">
+        <div>
+          {stats && <AccountCounts security={stats.security} />}
+          {cluster?.enabled && <ClusterServers cluster={cluster} />}
+          {activities && <ActivityList activities={activities} />}
+        </div>
+        {stats && (
+          <div>
+            <SideFacts title="Server" items={serverFacts(stats)} />
+            <SideFacts title="LDAP operations" items={operationFacts(stats.operations)} />
+            <SideFacts title="Storage" items={storageFacts(stats.storage)} />
+          </div>
+        )}
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-        {/* Storage Stats */}
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Database className="w-5 h-5 text-cyan-500" />
-            <h2 className="text-lg font-medium text-zinc-100">Storage</h2>
-          </div>
-          <div className="space-y-3">
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Entries</span>
-              <span className="text-sm font-medium text-zinc-100">{formatNumber(stats?.storage?.entryCount || 0)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Indexes</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.storage?.indexCount || 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Pages (Used/Total)</span>
-              <span className="text-sm font-medium text-zinc-100">
-                {formatNumber(stats?.storage?.usedPages || 0)} / {formatNumber(stats?.storage?.totalPages || 0)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Buffer Pool</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.storage?.bufferPoolSize || 0} pages</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Dirty Pages</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.storage?.dirtyPages || 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Active Transactions</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.storage?.activeTransactions || 0}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Security Stats */}
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Shield className="w-5 h-5 text-orange-500" />
-            <h2 className="text-lg font-medium text-zinc-100">Security</h2>
-          </div>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between p-3 bg-zinc-700/50 rounded-lg">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-red-400" />
-                <span className="text-sm text-zinc-300">Locked Accounts</span>
-              </div>
-              <span className={`text-lg font-semibold ${stats?.security?.lockedAccounts > 0 ? 'text-red-400' : 'text-green-400'}`}>
-                {stats?.security?.lockedAccounts || 0}
-              </span>
-            </div>
-            <div className="flex items-center justify-between p-3 bg-zinc-700/50 rounded-lg">
-              <div className="flex items-center gap-2">
-                <UserX className="w-4 h-4 text-yellow-400" />
-                <span className="text-sm text-zinc-300">Disabled Accounts</span>
-              </div>
-              <span className="text-lg font-semibold text-zinc-100">
-                {stats?.security?.disabledAccounts || 0}
-              </span>
-            </div>
-            <div className="flex items-center justify-between p-3 bg-zinc-700/50 rounded-lg">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-orange-400" />
-                <span className="text-sm text-zinc-300">Failed Logins (24h)</span>
-              </div>
-              <span className={`text-lg font-semibold ${stats?.security?.failedLogins24h > 10 ? 'text-orange-400' : 'text-zinc-100'}`}>
-                {stats?.security?.failedLogins24h || 0}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* System Stats */}
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Cpu className="w-5 h-5 text-pink-500" />
-            <h2 className="text-lg font-medium text-zinc-100">System</h2>
-          </div>
-          <div className="space-y-3">
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Version</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.version || 'N/A'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Goroutines</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.system?.goRoutines || 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Memory (Alloc)</span>
-              <span className="text-sm font-medium text-zinc-100">{formatBytes(stats?.system?.memoryAlloc || 0)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">Memory (Sys)</span>
-              <span className="text-sm font-medium text-zinc-100">{formatBytes(stats?.system?.memorySys || 0)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">GC Cycles</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.system?.numGC || 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-zinc-400">CPUs</span>
-              <span className="text-sm font-medium text-zinc-100">{stats?.system?.numCPU || 0}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Cluster Status - Only show if cluster mode is enabled */}
-      {clusterStatus?.enabled && (
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5 mb-6">
-          <div className="flex items-center gap-2 mb-4">
-            <Network className="w-5 h-5 text-violet-500" />
-            <h2 className="text-lg font-medium text-zinc-100">Cluster Status</h2>
-            {clusterStatus.state === 'leader' && (
-              <span className="flex items-center gap-1 px-2 py-0.5 bg-yellow-500/20 text-yellow-400 text-xs rounded-full">
-                <Crown className="w-3 h-3" />
-                Leader
-              </span>
-            )}
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-            <div className="p-3 bg-zinc-700/50 rounded-lg">
-              <span className="text-xs text-zinc-400 block mb-1">Node ID</span>
-              <span className="text-lg font-semibold text-zinc-100">{clusterStatus.nodeId}</span>
-            </div>
-            <div className="p-3 bg-zinc-700/50 rounded-lg">
-              <span className="text-xs text-zinc-400 block mb-1">State</span>
-              <span className={`text-lg font-semibold capitalize ${
-                clusterStatus.state === 'leader' ? 'text-yellow-400' : 
-                clusterStatus.state === 'follower' ? 'text-green-400' : 'text-orange-400'
-              }`}>
-                {clusterStatus.state}
-              </span>
-            </div>
-            <div className="p-3 bg-zinc-700/50 rounded-lg">
-              <span className="text-xs text-zinc-400 block mb-1">Term</span>
-              <span className="text-lg font-semibold text-zinc-100">{clusterStatus.term}</span>
-            </div>
-            <div className="p-3 bg-zinc-700/50 rounded-lg">
-              <span className="text-xs text-zinc-400 block mb-1">Commit Index</span>
-              <span className="text-lg font-semibold text-zinc-100">{clusterStatus.commitIndex}</span>
-            </div>
-          </div>
-
-          {/* Peers */}
-          {clusterStatus.peers && clusterStatus.peers.length > 0 && (
-            <div>
-              <h3 className="text-sm font-medium text-zinc-400 mb-2">Cluster Peers</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                {clusterStatus.peers.map((peer) => (
-                  <div 
-                    key={peer.id} 
-                    className={`flex items-center gap-2 p-2 rounded-lg ${
-                      peer.id === clusterStatus.nodeId ? 'bg-violet-500/20 border border-violet-500/30' :
-                      peer.id === clusterStatus.leaderId ? 'bg-yellow-500/10 border border-yellow-500/20' :
-                      'bg-zinc-700/30'
-                    }`}
-                  >
-                    <Server className={`w-4 h-4 ${
-                      peer.id === clusterStatus.leaderId ? 'text-yellow-400' : 'text-zinc-400'
-                    }`} />
-                    <div className="flex-1 min-w-0">
-                      <span className="text-sm text-zinc-200 block">Node {peer.id}</span>
-                      <span className="text-xs text-zinc-500 truncate block">{peer.addr}</span>
-                    </div>
-                    {peer.id === clusterStatus.nodeId && (
-                      <span className="text-xs text-violet-400">(this)</span>
-                    )}
-                    {peer.id === clusterStatus.leaderId && peer.id !== clusterStatus.nodeId && (
-                      <Crown className="w-3 h-3 text-yellow-400" />
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* LDAP Operations */}
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <BarChart3 className="w-5 h-5 text-indigo-500" />
-            <h2 className="text-lg font-medium text-zinc-100">LDAP Operations</h2>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <OperationCard icon={LogIn} label="Binds" count={stats?.operations?.binds || 0} color="text-green-400" />
-            <OperationCard icon={FileSearch} label="Searches" count={stats?.operations?.searches || 0} color="text-blue-400" />
-            <OperationCard icon={FilePlus} label="Adds" count={stats?.operations?.adds || 0} color="text-cyan-400" />
-            <OperationCard icon={FileEdit} label="Modifies" count={stats?.operations?.modifies || 0} color="text-yellow-400" />
-            <OperationCard icon={Trash2} label="Deletes" count={stats?.operations?.deletes || 0} color="text-red-400" />
-            <OperationCard icon={GitCompare} label="Compares" count={stats?.operations?.compares || 0} color="text-purple-400" />
-          </div>
-        </div>
-
-        {/* Recent Activity */}
-        {activities && <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Activity className="w-5 h-5 text-emerald-500" />
-              <h2 className="text-lg font-medium text-zinc-100">Recent Activity</h2>
-            </div>
-            <Link to="/logs" className="text-sm text-zinc-400 hover:text-zinc-200">
-              View all
-            </Link>
-          </div>
-          <div className="space-y-1 max-h-64 overflow-y-auto">
-            {activities.length > 0 ? (
-              activities.map((activity, i) => (
-                <ActivityItem key={i} activity={activity} />
-              ))
-            ) : (
-              <p className="text-sm text-zinc-500 text-center py-4">No recent activity</p>
-            )}
-          </div>
-        </div>}
-      </div>
-    </div>
+    </Page>
   );
 }

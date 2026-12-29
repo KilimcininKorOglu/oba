@@ -1,250 +1,189 @@
-import { useState, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Plus, Trash2, Save } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import api from '../api/client';
-import Header from '../components/Header';
-import LoadingSpinner from '../components/LoadingSpinner';
 import BinaryValue from '../components/BinaryValue';
+import EmptyState from '../components/EmptyState';
+import Page from '../components/Page';
+import { Button, FormActions, IconButton, TextField } from '../components/controls';
 import { useToast } from '../context/ToastContext';
+import { useAnswer } from '../hooks/useAnswer';
 import { useEntryDN } from '../hooks/useEntryDN';
 import { isBinary } from '../utils/attributeValue';
 import { valueChanges } from '../utils/changes';
+import { inputClass } from '../utils/styles';
 
-export default function EntryForm() {
-  const { dn } = useParams();
+/**
+ * Returns the attributes of the form. Two rows with one name are one attribute, and
+ * the case of a name has no meaning.
+ */
+function formAttributes(rows, loaded) {
+  const names = Object.keys(loaded);
+  const result = {};
+  for (const { key, values } of rows) {
+    const filled = values.filter(v => v);
+    const typed = key.trim();
+    if (!typed || filled.length === 0) continue;
+    const known = names.find(name => name.toLowerCase() === typed.toLowerCase());
+    if (!known) names.push(typed);
+    const name = known ?? typed;
+    result[name] = [...(result[name] ?? []), ...filled];
+  }
+  return result;
+}
+
+/**
+ * Compares the form with what it showed at the start. So it takes back no change that
+ * somebody else made meanwhile. The attributes in `wholeOnly` change only as a whole.
+ */
+function entryChanges(current, loaded, wholeOnly) {
+  const names = new Set([...Object.keys(loaded), ...Object.keys(current)]);
+  return [...names].flatMap(attribute => {
+    const values = current[attribute] ?? [];
+    const changes = valueChanges(attribute, loaded[attribute] ?? [], values);
+    const removes = changes.some(change => change.operation === 'delete');
+    if (removes && wholeOnly.has(attribute.split(';')[0].toLowerCase())) {
+      return [{ operation: 'replace', attribute, values }];
+    }
+    return changes;
+  });
+}
+
+const rowsOf = (attributes) => Object.entries(attributes).map(([key, values]) => ({ key, values: [...values] }));
+
+function AttributeRow({ row, onChange, onRemove }) {
+  const setValue = (index, value) => onChange({ ...row, values: row.values.map((v, i) => (i === index ? value : v)) });
+  return (
+    <div className="grid gap-x-4 gap-y-2 border-t border-line py-4 @2xl:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="flex items-start gap-1">
+        <IconButton icon={X} label={`Remove attribute ${row.key}`} danger onClick={onRemove} className="mt-0.5" />
+        <input
+          type="text"
+          aria-label="Attribute name"
+          placeholder="Attribute name"
+          value={row.key}
+          onChange={(e) => onChange({ ...row, key: e.target.value })}
+          className={`${inputClass} font-semibold`}
+        />
+      </div>
+      <div className="space-y-2">
+        {row.values.map((value, i) => (
+          <div key={i} className="flex items-center gap-1">
+            {isBinary(value) ? (
+              <div className="min-w-0 flex-1"><BinaryValue name={row.key} value={value} /></div>
+            ) : (
+              <input
+                type="text"
+                aria-label={`Value of ${row.key || 'the attribute'}`}
+                placeholder="Value"
+                value={value}
+                onChange={(e) => setValue(i, e.target.value)}
+                className={`${inputClass} font-mono text-sm`}
+              />
+            )}
+            {row.values.length > 1 && (
+              <IconButton
+                icon={X}
+                label="Remove value"
+                danger
+                onClick={() => onChange({ ...row, values: row.values.filter((_, other) => other !== i) })}
+              />
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => onChange({ ...row, values: [...row.values, ''] })}
+          className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-section-tint hover:text-ink"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          Add value
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Edits the entry `dn` with the attributes `loaded`, or without `dn` a new entry. */
+function Editor({ dn, loaded, wholeOnly }) {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const isEdit = !!dn;
-  const decodedDN = useEntryDN();
-
-  const [loading, setLoading] = useState(isEdit);
+  const [newDN, setNewDN] = useState('');
+  const [rows, setRows] = useState(() => (dn ? rowsOf(loaded) : [{ key: 'objectClass', values: [''] }]));
   const [saving, setSaving] = useState(false);
-  const [formDN, setFormDN] = useState('');
-  const [attributes, setAttributes] = useState([{ key: 'objectClass', values: [''] }]);
-  const [loaded, setLoaded] = useState({}); // The attributes before the edit
-  const [wholeOnly, setWholeOnly] = useState(new Set()); // Attributes that change only as a whole
 
-  useEffect(() => {
-    if (isEdit) {
-      const fetchEntry = async () => {
-        try {
-          const [data, names] = await Promise.all([api.getEntry(decodedDN), api.getAttributesWithoutEquality()]);
-          setWholeOnly(names);
-          setFormDN(data.dn);
-          setLoaded(data.attributes || {});
-          const attrs = Object.entries(data.attributes || {}).map(([key, values]) => ({ key, values: [...values] }));
-          setAttributes(attrs.length > 0 ? attrs : [{ key: '', values: [''] }]);
-        } catch (err) {
-          showToast(err.message, 'error');
-        } finally {
-          setLoading(false);
-        }
-      };
-      fetchEntry();
+  const save = async () => {
+    const attributes = formAttributes(rows, loaded);
+    if (!dn) {
+      await api.addEntry(newDN, attributes);
+      return newDN;
     }
-  }, [isEdit, decodedDN, showToast]);
-
-  const addAttribute = () => {
-    setAttributes([...attributes, { key: '', values: [''] }]);
-  };
-
-  const removeAttribute = (index) => {
-    setAttributes(attributes.filter((_, i) => i !== index));
-  };
-
-  const updateAttributeKey = (index, key) => {
-    const newAttrs = [...attributes];
-    newAttrs[index].key = key;
-    setAttributes(newAttrs);
-  };
-
-  const addValue = (attrIndex) => {
-    const newAttrs = [...attributes];
-    newAttrs[attrIndex].values.push('');
-    setAttributes(newAttrs);
-  };
-
-  const removeValue = (attrIndex, valueIndex) => {
-    const newAttrs = [...attributes];
-    newAttrs[attrIndex].values = newAttrs[attrIndex].values.filter((_, i) => i !== valueIndex);
-    setAttributes(newAttrs);
-  };
-
-  const updateValue = (attrIndex, valueIndex, value) => {
-    const newAttrs = [...attributes];
-    newAttrs[attrIndex].values[valueIndex] = value;
-    setAttributes(newAttrs);
-  };
-
-  // formAttributes returns the attributes of the form. Two rows with one name are one
-  // attribute, and the case of a name has no meaning.
-  const formAttributes = () => {
-    const names = Object.keys(loaded);
-    const result = {};
-    for (const { key, values } of attributes) {
-      const filled = values.filter(v => v);
-      const typed = key.trim();
-      if (!typed || filled.length === 0) continue;
-      const known = names.find(name => name.toLowerCase() === typed.toLowerCase());
-      if (!known) names.push(typed);
-      result[known ?? typed] = [...(result[known ?? typed] ?? []), ...filled];
-    }
-    return result;
-  };
-
-  // entryChanges compares the form with what it showed at the start. So it takes back
-  // no change that somebody else made meanwhile.
-  const entryChanges = (current) => {
-    const names = new Set([...Object.keys(loaded), ...Object.keys(current)]);
-    return [...names].flatMap(attribute => {
-      const values = current[attribute] ?? [];
-      const changes = valueChanges(attribute, loaded[attribute] ?? [], values);
-      const removes = changes.some(change => change.operation === 'delete');
-      if (removes && wholeOnly.has(attribute.split(';')[0].toLowerCase())) {
-        return [{ operation: 'replace', attribute, values }];
-      }
-      return changes;
-    });
+    const changes = entryChanges(attributes, loaded, wholeOnly);
+    if (changes.length > 0) await api.modifyEntry(dn, changes);
+    return dn;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
-    const attrObj = formAttributes();
-
     try {
-      if (isEdit) {
-        const changes = entryChanges(attrObj);
-        if (changes.length > 0) {
-          await api.modifyEntry(decodedDN, changes);
-        }
-        showToast('Entry updated', 'success');
-      } else {
-        await api.addEntry(formDN, attrObj);
-        showToast('Entry created', 'success');
-      }
-      navigate('/entries');
+      const savedDN = await save();
+      showToast(dn ? 'Entry updated' : 'Entry created', 'success');
+      navigate(`/entries/${encodeURIComponent(savedDN)}`);
     } catch (err) {
       showToast(err.message, 'error');
-    } finally {
       setSaving(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
-
   return (
-    <div>
-      <Header title={isEdit ? 'Edit Entry' : 'Add Entry'} />
+    <form onSubmit={handleSubmit} className="max-w-4xl px-4 pt-3">
+      <TextField
+        label="DN"
+        required
+        className="font-mono"
+        placeholder="cn=name,ou=users,dc=example,dc=com"
+        value={dn ?? newDN}
+        disabled={dn !== null}
+        onChange={(e) => setNewDN(e.target.value)}
+      />
+      <h2 className="mt-7 mb-3 text-xl font-bold">Attributes</h2>
+      {rows.map((row, index) => (
+        <AttributeRow
+          key={index}
+          row={row}
+          onChange={(changed) => setRows(rows.map((old, i) => (i === index ? changed : old)))}
+          onRemove={() => setRows(rows.filter((_, i) => i !== index))}
+        />
+      ))}
+      <Button onClick={() => setRows([...rows, { key: '', values: [''] }])}>Add attribute</Button>
+      <div className="sticky -bottom-8 mt-6 -mb-8 border-t border-line bg-white pt-2 pb-5">
+        <FormActions
+          saving={saving}
+          saveLabel={dn ? 'Save entry' : 'Create entry'}
+          savingLabel={dn ? 'Saving...' : 'Creating...'}
+          onCancel={() => navigate(-1)}
+        />
+      </div>
+    </form>
+  );
+}
 
-      <form onSubmit={handleSubmit} className="max-w-3xl">
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-6 mb-6">
-          <label className="block text-sm font-medium text-zinc-300 mb-2">Distinguished Name (DN)</label>
-          <input
-            type="text"
-            value={formDN}
-            onChange={(e) => setFormDN(e.target.value)}
-            disabled={isEdit}
-            placeholder="cn=newuser,ou=users,dc=example,dc=com"
-            className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500 disabled:opacity-50"
-            required
-          />
-        </div>
+function EditEntry() {
+  const dn = useEntryDN();
+  const load = useCallback(() => Promise.all([api.getEntry(dn), api.getAttributesWithoutEquality()]), [dn]);
+  const { data, loading } = useAnswer(load);
+  if (loading) return <div aria-label="Loading" className="mx-4 mt-10 h-11 max-w-4xl rounded-lg bg-line" />;
+  if (!data) return <EmptyState title="Entry not found" />;
+  const [entry, wholeOnly] = data;
+  return <Editor key={dn} dn={entry.dn} loaded={entry.attributes ?? {}} wholeOnly={wholeOnly} />;
+}
 
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-6 mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-medium text-zinc-100">Attributes</h2>
-            <button
-              type="button"
-              onClick={addAttribute}
-              className="flex items-center gap-2 px-3 py-1 text-sm text-blue-500 hover:text-blue-400"
-            >
-              <Plus className="w-4 h-4" />
-              Add Attribute
-            </button>
-          </div>
-
-          <div className="space-y-4">
-            {attributes.map((attr, attrIndex) => (
-              <div key={attrIndex} className="p-4 bg-zinc-900 rounded-lg">
-                <div className="flex items-center gap-4 mb-3">
-                  <input
-                    type="text"
-                    value={attr.key}
-                    onChange={(e) => updateAttributeKey(attrIndex, e.target.value)}
-                    placeholder="Attribute name"
-                    className="flex-1 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeAttribute(attrIndex)}
-                    className="p-2 text-zinc-400 hover:text-red-500"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {attr.values.map((value, valueIndex) => (
-                    <div key={valueIndex} className="flex items-center gap-2">
-                      {isBinary(value) ? (
-                        <BinaryValue name={attr.key} value={value} />
-                      ) : (
-                        <input
-                          type="text"
-                          value={value}
-                          onChange={(e) => updateValue(attrIndex, valueIndex, e.target.value)}
-                          placeholder="Value"
-                          className="flex-1 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500 text-sm"
-                        />
-                      )}
-                      {attr.values.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeValue(attrIndex, valueIndex)}
-                          className="p-2 text-zinc-400 hover:text-red-500"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => addValue(attrIndex)}
-                    className="text-sm text-blue-500 hover:text-blue-400"
-                  >
-                    + Add value
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <button
-            type="submit"
-            disabled={saving}
-            className="flex items-center gap-2 px-6 py-2 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg"
-          >
-            {saving ? <LoadingSpinner size="sm" /> : <Save className="w-4 h-4" />}
-            {saving ? 'Saving...' : 'Save Entry'}
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="px-6 py-2 text-zinc-400 hover:text-zinc-100"
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
-    </div>
+export default function EntryForm() {
+  const { dn } = useParams();
+  return (
+    <Page title={dn ? 'Edit entry' : 'Add entry'}>
+      {dn ? <EditEntry /> : <Editor dn={null} loaded={{}} />}
+    </Page>
   );
 }

@@ -295,9 +295,9 @@ curl "http://localhost:8080/api/v1/entries/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dexamp
 
 Using Web UI:
 
-1. Navigate to Users page
-2. Find the locked user (indicated by lock icon)
-3. Click the unlock button
+1. Open **Users**
+2. Search for the user and click the row. A locked user has the status **Locked**.
+3. Click **Unlock account**
 
 ## Access Control Lists (ACL)
 

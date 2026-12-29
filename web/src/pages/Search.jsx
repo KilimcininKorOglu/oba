@@ -1,55 +1,81 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Search as SearchIcon, Download, Eye } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
-import Header from '../components/Header';
+import Page from '../components/Page';
 import Table from '../components/Table';
+import { Button, SelectField, TextField } from '../components/controls';
 import { useToast } from '../context/ToastContext';
+import { download } from '../utils/download';
+import { filled, pageOf } from '../utils/params';
+
+const defaultLimit = 100;
+const shownAttributes = 4;
+
+const emptyForm = { baseDN: '', scope: 'sub', filter: '', attributes: '', limit: String(defaultLimit), offset: '0', timeLimit: '' };
+
+function attributeNames({ attributes = {} }) {
+  const names = Object.keys(attributes);
+  return names.slice(0, shownAttributes).join(', ') + (names.length > shownAttributes ? '...' : '');
+}
+
+const columns = [
+  { header: 'DN', render: ({ dn }) => <span className="font-mono text-sm break-all">{dn}</span> },
+  {
+    header: 'Attributes',
+    className: 'hidden @3xl:table-cell',
+    render: (entry) => <span className="text-muted">{attributeNames(entry)}</span>
+  }
+];
+
+function Results({ results, loading, onPageChange }) {
+  const navigate = useNavigate();
+  const exportJSON = () => download(
+    new Blob([JSON.stringify(results.entries, null, 2)], { type: 'application/json' }),
+    'ldap-search-results.json'
+  );
+  return (
+    <section>
+      <div className="mt-6 flex min-h-11 items-center justify-between gap-4 px-4">
+        <h2 className="text-xl font-bold">Results</h2>
+        {results.entries.length > 0 && <Button onClick={exportJSON}>Export JSON</Button>}
+      </div>
+      <Table
+        label="Results"
+        columns={columns}
+        data={results.entries}
+        rowKey={({ dn }) => dn}
+        loading={loading}
+        onOpen={({ dn }) => navigate(`/entries/${encodeURIComponent(dn)}`)}
+        empty={{ title: 'No entries found' }}
+        pagination={pageOf(results.offset || 0, results.limit || defaultLimit, results.totalCount, results.hasMore)}
+        onPageChange={onPageChange}
+      />
+    </section>
+  );
+}
 
 export default function Search() {
   const { showToast } = useToast();
-  const [params, setParams] = useState({
-    baseDN: '',
-    scope: 'sub',
-    filter: '',
-    attributes: '',
-    limit: '100',
-    offset: '0',
-    timeLimit: ''
-  });
+  const [form, setForm] = useState(emptyForm);
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const fetchBaseDN = async () => {
-      try {
-        const baseDN = await api.getBaseDN();
-        setParams(prev => ({ ...prev, baseDN }));
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    };
-    fetchBaseDN();
+    api.getBaseDN().then(
+      (baseDN) => setForm(typed => ({ ...typed, baseDN: typed.baseDN || baseDN })),
+      (err) => showToast(err.message, 'error')
+    );
   }, [showToast]);
 
-  const handleSearch = async (e) => {
-    e?.preventDefault();
-    if (!params.baseDN) {
-      showToast('Base DN is required', 'error');
-      return;
-    }
+  const field = (name) => ({
+    value: form[name],
+    onChange: (e) => setForm({ ...form, [name]: e.target.value })
+  });
 
+  const search = async (params) => {
     setLoading(true);
     try {
-      const searchParams = { baseDN: params.baseDN, scope: params.scope };
-      if (params.filter) searchParams.filter = params.filter;
-      if (params.attributes) searchParams.attributes = params.attributes;
-      if (params.limit) searchParams.limit = params.limit;
-      if (params.offset) searchParams.offset = params.offset;
-      if (params.timeLimit) searchParams.timeLimit = params.timeLimit;
-
-      const data = await api.searchEntries(searchParams);
-      setResults(data);
+      setResults(await api.searchEntries(filled(params)));
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -57,200 +83,38 @@ export default function Search() {
     }
   };
 
-  const handlePageChange = async (newOffset) => {
-    const newParams = { ...params, offset: Math.max(0, newOffset).toString() };
-    setParams(newParams);
-    
-    setLoading(true);
-    try {
-      const searchParams = { baseDN: newParams.baseDN, scope: newParams.scope };
-      if (newParams.filter) searchParams.filter = newParams.filter;
-      if (newParams.attributes) searchParams.attributes = newParams.attributes;
-      if (newParams.limit) searchParams.limit = newParams.limit;
-      searchParams.offset = newParams.offset;
-      if (newParams.timeLimit) searchParams.timeLimit = newParams.timeLimit;
-
-      const data = await api.searchEntries(searchParams);
-      setResults(data);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setLoading(false);
-    }
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    search(form);
   };
 
-  const exportJSON = () => {
-    if (!results?.entries) return;
-    const blob = new Blob([JSON.stringify(results.entries, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'ldap-search-results.json';
-    a.click();
-    URL.revokeObjectURL(url);
+  const handlePageChange = (newOffset) => {
+    const params = { ...form, offset: String(Math.max(0, newOffset)) };
+    setForm(params);
+    search(params);
   };
-
-  const columns = [
-    { 
-      header: 'DN', 
-      render: (row) => (
-        <Link 
-          to={`/entries/${encodeURIComponent(row.dn)}`}
-          className="font-mono text-sm text-blue-400 hover:text-blue-300"
-        >
-          {row.dn}
-        </Link>
-      )
-    },
-    {
-      header: 'Attributes',
-      render: (row) => (
-        <span className="text-zinc-400 text-sm">
-          {Object.keys(row.attributes || {}).slice(0, 3).join(', ')}
-          {Object.keys(row.attributes || {}).length > 3 && '...'}
-        </span>
-      )
-    },
-    {
-      header: '',
-      render: (row) => (
-        <Link
-          to={`/entries/${encodeURIComponent(row.dn)}`}
-          className="p-1 text-zinc-400 hover:text-zinc-100"
-          title="View details"
-        >
-          <Eye className="w-4 h-4" />
-        </Link>
-      )
-    }
-  ];
 
   return (
-    <div>
-      <Header title="Search" />
-
-      <form onSubmit={handleSearch} className="bg-zinc-800 rounded-lg border border-zinc-700 p-6 mb-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Base DN *</label>
-            <input
-              type="text"
-              value={params.baseDN}
-              onChange={(e) => setParams({ ...params, baseDN: e.target.value })}
-              placeholder="dc=example,dc=com"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Scope</label>
-            <select
-              value={params.scope}
-              onChange={(e) => setParams({ ...params, scope: e.target.value })}
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 focus:outline-none focus:border-blue-500"
-            >
-              <option value="base">Base</option>
-              <option value="one">One Level</option>
-              <option value="sub">Subtree</option>
-            </select>
-          </div>
+    <Page title="Search">
+      <form onSubmit={handleSubmit} className="space-y-4 px-4 pt-2">
+        <div className="grid gap-4 @2xl:grid-cols-2">
+          <TextField label="Filter" optional autoFocus className="font-mono" placeholder="(objectClass=*)" {...field('filter')} />
+          <TextField label="Attributes" optional className="font-mono" placeholder="cn,mail,sn" {...field('attributes')} />
+          <TextField label="Base DN" required className="font-mono" {...field('baseDN')} />
+          <SelectField label="Scope" {...field('scope')}>
+            <option value="base">Only the base entry</option>
+            <option value="one">One level below</option>
+            <option value="sub">Base entry and all levels below</option>
+          </SelectField>
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Filter</label>
-            <input
-              type="text"
-              value={params.filter}
-              onChange={(e) => setParams({ ...params, filter: e.target.value })}
-              placeholder="(objectClass=*)"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Attributes (comma-separated)</label>
-            <input
-              type="text"
-              value={params.attributes}
-              onChange={(e) => setParams({ ...params, attributes: e.target.value })}
-              placeholder="cn,mail,sn"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
+        <div className="flex flex-wrap items-end gap-4 *:min-w-28 *:flex-1 @2xl:*:max-w-44">
+          <TextField label="Limit" type="number" min="1" {...field('limit')} />
+          <TextField label="Offset" type="number" min="0" {...field('offset')} />
+          <TextField label="Time limit (seconds)" type="number" min="0" {...field('timeLimit')} />
+          <Button type="submit" variant="primary" disabled={loading}>{loading ? 'Searching...' : 'Search'}</Button>
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Limit</label>
-            <input
-              type="number"
-              value={params.limit}
-              onChange={(e) => setParams({ ...params, limit: e.target.value })}
-              placeholder="100"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Offset</label>
-            <input
-              type="number"
-              value={params.offset}
-              onChange={(e) => setParams({ ...params, offset: e.target.value })}
-              placeholder="0"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-2">Time Limit (seconds)</label>
-            <input
-              type="number"
-              value={params.timeLimit}
-              onChange={(e) => setParams({ ...params, timeLimit: e.target.value })}
-              placeholder="0"
-              className="w-full px-4 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="flex items-center gap-2 px-6 py-2 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg"
-        >
-          <SearchIcon className="w-4 h-4" />
-          {loading ? 'Searching...' : 'Search'}
-        </button>
       </form>
-
-      {results && (
-        <div className="bg-zinc-800 rounded-lg border border-zinc-700">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-700">
-            <span className="text-sm text-zinc-400">
-              Found {results.totalCount || 0} entries
-            </span>
-            <button
-              onClick={exportJSON}
-              className="flex items-center gap-2 text-sm text-blue-500 hover:text-blue-400"
-            >
-              <Download className="w-4 h-4" />
-              Export JSON
-            </button>
-          </div>
-          <Table
-            columns={columns}
-            data={results.entries || []}
-            loading={loading}
-            emptyTitle="No results"
-            emptyDescription="No entries match your search criteria."
-            pagination={{
-              offset: results.offset || 0,
-              limit: results.limit || 100,
-              total: results.totalCount || 0,
-              hasMore: results.hasMore || false
-            }}
-            onPageChange={handlePageChange}
-          />
-        </div>
-      )}
-    </div>
+      {results && <Results results={{ ...results, entries: results.entries ?? [] }} loading={loading} onPageChange={handlePageChange} />}
+    </Page>
   );
 }

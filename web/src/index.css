@@ -1,5 +1,131 @@
 @import "tailwindcss";
 
-body {
-  @apply bg-zinc-900 text-zinc-100;
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/atkinson-hyperlegible-next-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/atkinson-hyperlegible-next-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/atkinson-hyperlegible-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/atkinson-hyperlegible-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* The palette is closed: a class of the default Tailwind colors has no effect. */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-ink: #14282d;
+  --color-petrol: #12343b;
+  --color-petrol-light: #1f4a53;
+  --color-rail: #c9dadc;
+  --color-rail-quiet: #9dbabd;
+  --color-muted: #4f6367;
+  --color-off: #66777a;
+  --color-pane: #f1f5f5;
+  --color-line: #dfe7e7;
+  --color-edge: #7c9194;
+  --color-alert: #b3261e;
+  --color-alert-dark: #8f1d17;
+  --color-good: #1f6b3a;
+  --color-warning: #855300;
+
+  --font-sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+}
+
+/* Each part of the panel has its own color, which the attribute data-section sets. */
+@theme inline {
+  --color-section: var(--section);
+  --color-section-tint: var(--section-tint);
+}
+
+:root,
+[data-section="daily"] {
+  --section: #7fcf95;
+  --section-tint: #dff3e4;
+}
+
+[data-section="directory"] {
+  --section: #f2b01e;
+  --section-tint: #fdf0cf;
+}
+
+[data-section="administration"] {
+  --section: #b19bed;
+  --section-tint: #ece6fb;
+}
+
+@layer base {
+  :root {
+    --focus: #0b3fb0;
+    accent-color: var(--color-ink);
+    caret-color: var(--color-ink);
+    scrollbar-color: var(--color-edge) transparent;
+  }
+
+  body {
+    @apply bg-white font-sans text-[15px] leading-normal text-ink;
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: var(--section);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@keyframes pane-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

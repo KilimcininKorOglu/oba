@@ -8,34 +8,27 @@ const icons = {
   info: Info
 };
 
-const colors = {
-  success: 'bg-zinc-800 border-green-500 text-green-500',
-  error: 'bg-zinc-800 border-red-500 text-red-500',
-  warning: 'bg-zinc-800 border-yellow-500 text-yellow-500',
-  info: 'bg-zinc-800 border-blue-500 text-blue-500'
-};
-
 export default function Toast() {
   const { toasts, removeToast } = useToast();
 
-  if (toasts.length === 0) return null;
-
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2">
-      {toasts.map(toast => {
-        const Icon = icons[toast.type] || Info;
+    <div role="status" className="fixed right-4 bottom-4 z-50 flex max-w-md flex-col-reverse gap-2 max-sm:left-4">
+      {toasts.map(({ id, type, message }) => {
+        const Icon = icons[type] ?? Info;
         return (
           <div
-            key={toast.id}
-            className={`flex items-center gap-3 px-4 py-3 rounded-lg border ${colors[toast.type] || colors.info}`}
+            key={id}
+            className={`flex items-center gap-3 rounded-lg py-2 pr-2 pl-4 text-white shadow-[0_10px_30px_rgb(20_40_45/0.3)] ${type === 'error' ? 'bg-alert' : 'bg-ink'}`}
           >
-            <Icon className="w-5 h-5 flex-shrink-0" />
-            <span className="text-sm text-zinc-100">{toast.message}</span>
+            <Icon className="size-5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 break-words">{message}</span>
             <button
-              onClick={() => removeToast(toast.id)}
-              className="ml-2 text-zinc-400 hover:text-zinc-100"
+              type="button"
+              aria-label="Close message"
+              onClick={() => removeToast(id)}
+              className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-white/15"
             >
-              <X className="w-4 h-4" />
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         );

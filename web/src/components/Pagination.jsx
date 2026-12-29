@@ -1,20 +1,17 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { IconButton } from './controls';
 
 export default function Pagination({ pagination: { offset, limit, total, hasMore }, count, onPageChange }) {
-  const buttonClass = 'p-2 text-zinc-400 hover:text-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed';
+  const onlyPage = offset === 0 && !hasMore;
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-700">
-      <span className="text-sm text-zinc-400">
-        Showing {offset + 1} - {Math.min(offset + count, total)} of {total}
-      </span>
-      <div className="flex gap-2">
-        <button onClick={() => onPageChange(offset - limit)} disabled={offset === 0} className={buttonClass} title="Previous page">
-          <ChevronLeft className="w-5 h-5" />
-        </button>
-        <button onClick={() => onPageChange(offset + limit)} disabled={!hasMore} className={buttonClass} title="Next page">
-          <ChevronRight className="w-5 h-5" />
-        </button>
-      </div>
+    <div className="flex min-h-14 items-center justify-between border-t border-line px-4 text-muted">
+      <span>{offset + 1} to {Math.min(offset + count, total)} of {total}</span>
+      {!onlyPage && (
+        <div className="flex gap-1">
+          <IconButton icon={ChevronLeft} label="Previous page" disabled={offset === 0} onClick={() => onPageChange(offset - limit)} />
+          <IconButton icon={ChevronRight} label="Next page" disabled={!hasMore} onClick={() => onPageChange(offset + limit)} />
+        </div>
+      )}
     </div>
   );
 }

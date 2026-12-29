@@ -1,211 +1,165 @@
-import { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, Edit, Check, X } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Pencil } from 'lucide-react';
 import api from '../api/client';
-import Header from '../components/Header';
-import LoadingSpinner from '../components/LoadingSpinner';
+import EmptyState from '../components/EmptyState';
+import Page from '../components/Page';
+import { Button, IconButton } from '../components/controls';
 import { useToast } from '../context/ToastContext';
+import { useAnswer } from '../hooks/useAnswer';
 import { useChangeToast } from '../hooks/useChangeToast';
+import { inputClass } from '../utils/styles';
+
+const loadConfig = () => api.getConfig();
 
 const sections = ['server', 'logging', 'security', 'rest', 'storage'];
 
+const sectionTitles = { server: 'Server', logging: 'Logging', security: 'Security', rest: 'REST', storage: 'Storage' };
+
+// The settings that change without a restart.
 const hotReloadableFields = {
   logging: ['level', 'format'],
   server: ['maxConnections', 'readTimeout', 'writeTimeout'],
-  security: ['rateLimit', 'passwordPolicy'],
   'security.rateLimit': ['enabled', 'maxAttempts', 'lockoutDuration'],
   'security.passwordPolicy': ['enabled', 'minLength', 'requireUppercase', 'requireLowercase', 'requireDigit', 'requireSpecial', 'maxAge', 'historyCount'],
   rest: ['rateLimit', 'tokenTTL', 'corsOrigins']
 };
 
+const isGroup = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Returns the typed text as the JSON value it stands for, else as text. */
+function parseValue(text) {
+  if (text === '') return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text; // Not JSON, for example 30s
+  }
+}
+
+function shownValue(name, value) {
+  if (/password|secret|key/i.test(name)) return '********';
+  return Array.isArray(value) ? value.join(', ') : String(value);
+}
+
+function Setting({ section, name, value, onSave }) {
+  const [text, setText] = useState(null); // null while the setting is not edited
+  const [saving, setSaving] = useState(false);
+  const editable = hotReloadableFields[section]?.includes(name);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    await onSave(section, name, parseValue(text));
+    setSaving(false);
+    setText(null);
+  };
+
+  return (
+    <div className="grid min-h-14 items-center gap-x-6 border-t border-line py-1.5 @2xl:grid-cols-[15rem_minmax(0,1fr)]">
+      <span className="font-medium">{name}</span>
+      {text === null ? (
+        <div className="flex min-h-10 items-center gap-2">
+          <span className="font-mono text-sm break-all">{shownValue(name, value)}</span>
+          {editable && (
+            <IconButton
+              icon={Pencil}
+              label={`Edit ${name}`}
+              onClick={() => setText(typeof value === 'object' ? JSON.stringify(value) : String(value))}
+            />
+          )}
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="flex flex-wrap gap-2.5">
+          <input
+            type="text"
+            autoFocus
+            aria-label={name}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setText(null); }}
+            className={`${inputClass} max-w-xs font-mono text-sm`}
+          />
+          <Button type="submit" variant="primary" disabled={saving}>Save</Button>
+          <Button onClick={() => setText(null)}>Cancel</Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** The settings of a section, and after them its groups. `path` is the address of the section. */
+function Settings({ path, settings, onSave }) {
+  const all = Object.entries(settings);
+  return (
+    <>
+      {all.filter(([, value]) => !isGroup(value)).map(([name, value]) => (
+        <Setting key={name} section={path} name={name} value={value} onSave={onSave} />
+      ))}
+      {all.filter(([, value]) => isGroup(value)).map(([name, value]) => (
+        <section key={name} className="mt-8">
+          <h2 className="mb-2 text-xl font-bold">{name}</h2>
+          <Settings path={`${path}.${name}`} settings={value} onSave={onSave} />
+        </section>
+      ))}
+    </>
+  );
+}
+
+function SectionLinks({ active }) {
+  return (
+    <nav aria-label="Sections" className="flex flex-wrap gap-1.5 px-4 pt-1 pb-5">
+      {sections.map(section => (
+        <Link
+          key={section}
+          to={`?section=${section}`}
+          aria-current={section === active ? 'page' : undefined}
+          className={`flex h-11 items-center rounded-lg px-4 font-medium ${section === active ? 'bg-section-tint text-ink' : 'text-muted hover:bg-pane hover:text-ink'}`}
+        >
+          {sectionTitles[section]}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export default function Config() {
   const { showToast } = useToast();
   const showChange = useChangeToast();
-  const [config, setConfig] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [activeSection, setActiveSection] = useState('server');
-  const [editField, setEditField] = useState(null);
-  const [editValue, setEditValue] = useState('');
+  const [searchParams] = useSearchParams();
+  const { data: config, loading, reload } = useAnswer(loadConfig);
 
-  const fetchConfig = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await api.getConfig();
-      setConfig(data);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    fetchConfig();
-  }, [fetchConfig]);
+  const asked = searchParams.get('section');
+  const section = sections.includes(asked) ? asked : sections[0];
 
   const handleReload = async () => {
     try {
       await api.reloadConfig();
-      showToast('Config reloaded from file', 'success');
-      fetchConfig();
+      showToast('Settings reloaded from the file', 'success');
+      reload();
     } catch (err) {
       showToast(err.message, 'error');
     }
   };
 
-  const isHotReloadable = (section, field) => {
-    const key = section;
-    return hotReloadableFields[key]?.includes(field);
-  };
-
-  const startEdit = (field, value) => {
-    setEditField(field);
-    setEditValue(typeof value === 'object' ? JSON.stringify(value) : String(value));
-  };
-
-  const cancelEdit = () => {
-    setEditField(null);
-    setEditValue('');
-  };
-
-  const saveEdit = async (section, field) => {
+  const handleSave = async (path, name, value) => {
     try {
-      let value = editValue;
-      if (editValue === 'true') value = true;
-      else if (editValue === 'false') value = false;
-      else if (!isNaN(Number(editValue)) && editValue !== '') value = Number(editValue);
-      else {
-        try {
-          value = JSON.parse(editValue);
-        } catch {
-          // keep as string
-        }
-      }
-
-      const answer = await api.updateConfigSection(section, { [field]: value });
-      showChange('Config updated', answer);
-      fetchConfig();
+      showChange(`${name} updated`, await api.updateConfigSection(path, { [name]: value }));
+      reload();
     } catch (err) {
       showToast(err.message, 'error');
     }
-    cancelEdit();
   };
-
-  const renderValue = (value, field) => {
-    if (field?.toLowerCase().includes('password') || field?.toLowerCase().includes('secret') || field?.toLowerCase().includes('key')) {
-      return '********';
-    }
-    if (typeof value === 'boolean') return value ? 'true' : 'false';
-    if (Array.isArray(value)) return value.join(', ');
-    if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
-  };
-
-  const renderSection = (sectionData, sectionName, prefix = '') => {
-    if (!sectionData || typeof sectionData !== 'object') return null;
-
-    return Object.entries(sectionData).map(([key, value]) => {
-      const fullKey = prefix ? `${prefix}.${key}` : key;
-      const isEditable = isHotReloadable(sectionName, key);
-      const isEditing = editField === fullKey;
-
-      if (typeof value === 'object' && !Array.isArray(value) && value !== null) {
-        return (
-          <div key={fullKey} className="mb-4">
-            <h3 className="text-sm font-medium text-zinc-400 mb-2 capitalize">{key}</h3>
-            <div className="pl-4 border-l border-zinc-700">
-              {renderSection(value, `${sectionName}.${key}`, fullKey)}
-            </div>
-          </div>
-        );
-      }
-
-      return (
-        <div key={fullKey} className="flex items-center justify-between py-2 border-b border-zinc-700/50">
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-zinc-300">{key}</span>
-            {isEditable && (
-              <span className="px-1.5 py-0.5 text-xs bg-blue-500/20 text-blue-400 rounded">hot-reload</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {isEditing ? (
-              <>
-                <input
-                  type="text"
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  className="px-2 py-1 bg-zinc-900 border border-zinc-600 rounded text-sm text-zinc-100 w-48"
-                  autoFocus
-                />
-                <button onClick={() => saveEdit(sectionName, key)} className="p-1 text-green-500 hover:text-green-400">
-                  <Check className="w-4 h-4" />
-                </button>
-                <button onClick={cancelEdit} className="p-1 text-zinc-400 hover:text-zinc-100">
-                  <X className="w-4 h-4" />
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="text-sm text-zinc-400 font-mono">{renderValue(value, key)}</span>
-                {isEditable && (
-                  <button onClick={() => startEdit(fullKey, value)} className="p-1 text-zinc-500 hover:text-zinc-100">
-                    <Edit className="w-4 h-4" />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      );
-    });
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
 
   return (
-    <div>
-      <Header
-        title="Configuration"
-        actions={
-          <div className="flex items-center gap-2">
-            <button onClick={handleReload} className="flex items-center gap-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-sm">
-              <RefreshCw className="w-4 h-4" />
-              Reload
-            </button>
-          </div>
-        }
-      />
-
-      <div className="flex gap-6">
-        <div className="w-48 flex-shrink-0">
-          <nav className="space-y-1">
-            {sections.map(section => (
-              <button
-                key={section}
-                onClick={() => setActiveSection(section)}
-                className={`w-full px-4 py-2 text-left text-sm rounded-lg capitalize ${activeSection === section ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/50'}`}
-              >
-                {section}
-              </button>
-            ))}
-          </nav>
+    <Page title="Config" actions={<Button onClick={handleReload}>Reload from file</Button>}>
+      <SectionLinks active={section} />
+      {config?.[section] && (
+        <div className="max-w-4xl px-4">
+          <Settings key={section} path={section} settings={config[section]} onSave={handleSave} />
         </div>
-
-        <div className="flex-1 bg-zinc-800 rounded-lg border border-zinc-700 p-6">
-          <h2 className="text-lg font-medium text-zinc-100 mb-4 capitalize">{activeSection}</h2>
-          {config && config[activeSection] ? (
-            renderSection(config[activeSection], activeSection)
-          ) : (
-            <p className="text-zinc-400">No configuration available for this section.</p>
-          )}
-        </div>
-      </div>
-    </div>
+      )}
+      {!config?.[section] && !loading && <EmptyState title="No settings to show" />}
+    </Page>
   );
 }
