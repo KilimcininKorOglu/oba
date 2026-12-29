@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,11 +330,12 @@ func TestLogsOfAllServersAreVisibleOnEach(t *testing.T) {
 	c.servers[1].checkMarkers("lines after the clear", "map[] []")
 }
 
-// acceptsToken tells if an endpoint for the administrator accepts the token.
+// acceptsToken tells if an endpoint for the administrator accepts the token. A
+// server that has not received the key of the cluster yet answers 503.
 func (l *liveServer) acceptsToken(token string) bool {
 	l.t.Helper()
 	resp, body := l.send(http.MethodGet, "/logs/stats", "", "Authorization", "Bearer "+token)
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusUnauthorized {
+	if !slices.Contains([]int{http.StatusOK, http.StatusUnauthorized, http.StatusServiceUnavailable}, resp.StatusCode) {
 		l.t.Fatalf("answer to a token = %d %s", resp.StatusCode, body)
 	}
 	return resp.StatusCode == http.StatusOK
