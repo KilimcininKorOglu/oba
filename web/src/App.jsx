@@ -1,7 +1,9 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { ToastProvider } from './context/ToastContext';
+import { AuthProvider } from './context/AuthProvider';
+import { useAuth } from './context/AuthContext';
+import { ToastProvider } from './context/ToastProvider';
 import Layout from './components/Layout';
+import ServerUnreachable from './components/ServerUnreachable';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Users from './pages/Users';
@@ -17,9 +19,17 @@ import Config from './pages/Config';
 import Logs from './pages/Logs';
 
 function ProtectedRoute({ children }) {
-  const { isAuthenticated, loading } = useAuth();
-  if (loading) return null;
-  return isAuthenticated ? children : <Navigate to="/login" />;
+  const { state, checkSession } = useAuth();
+  switch (state) {
+    case 'loading':
+      return null;
+    case 'signedIn':
+      return children;
+    case 'unreachable':
+      return <ServerUnreachable onRetry={checkSession} />;
+    default:
+      return <Navigate to="/login" />;
+  }
 }
 
 function AppRoutes() {

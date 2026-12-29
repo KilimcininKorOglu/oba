@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -8,39 +9,20 @@ import { escapeDNValue } from '../utils/dn';
 export default function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [baseDN, setBaseDN] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { login } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchBaseDN = async () => {
-      try {
-        const response = await fetch('/api/v1/config/public');
-        if (response.ok) {
-          const data = await response.json();
-          setBaseDN(data.baseDN || 'dc=example,dc=com');
-        } else {
-          setBaseDN('dc=example,dc=com');
-        }
-      } catch {
-        setBaseDN('dc=example,dc=com');
-      }
-    };
-    fetchBaseDN();
-  }, []);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
-    const dn = `cn=${escapeDNValue(username)},${baseDN}`;
-
     try {
-      const result = await login(dn, password);
+      const baseDN = await api.getBaseDN();
+      const result = await login(`cn=${escapeDNValue(username)},${baseDN}`, password);
       if (result.success) {
         showToast('Login successful', 'success');
         navigate('/');

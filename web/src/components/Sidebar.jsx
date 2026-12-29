@@ -1,6 +1,8 @@
 import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, FolderTree, Users, UsersRound, Search, Layers, GitCompare, Shield, Settings, FileText, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { entryName } from '../utils/dn';
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -20,12 +22,9 @@ const adminItems = [
 
 export default function Sidebar() {
   const { user, logout } = useAuth();
+  const { showToast } = useToast();
 
-  const extractUsername = (dn) => {
-    if (!dn) return '';
-    const match = dn.match(/^cn=([^,]+)/i);
-    return match ? match[1] : dn;
-  };
+  const handleLogout = () => logout().catch(err => showToast(err.message, 'error'));
 
   const linkClass = ({ isActive }) =>
     `flex items-center gap-3 px-4 py-2 text-sm rounded-lg transition-colors ${
@@ -59,10 +58,10 @@ export default function Sidebar() {
       <div className="px-3 py-4 border-t border-zinc-800">
         <div className="px-4 py-2 mb-2">
           <p className="text-xs text-zinc-500">Logged in as</p>
-          <p className="text-sm text-zinc-300 truncate">{extractUsername(user?.dn)}</p>
+          <p className="text-sm text-zinc-300 truncate">{entryName(user?.dn)}</p>
         </div>
         <button
-          onClick={logout}
+          onClick={handleLogout}
           className="flex items-center gap-3 px-4 py-2 w-full text-sm text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/50 rounded-lg"
         >
           <LogOut className="w-5 h-5" />

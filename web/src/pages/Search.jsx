@@ -23,16 +23,14 @@ export default function Search() {
   useEffect(() => {
     const fetchBaseDN = async () => {
       try {
-        const config = await api.getConfig();
-        if (config?.directory?.baseDN) {
-          setParams(prev => ({ ...prev, baseDN: config.directory.baseDN }));
-        }
+        const baseDN = await api.getBaseDN();
+        setParams(prev => ({ ...prev, baseDN }));
       } catch (err) {
-        // ignore - user can enter manually
+        showToast(err.message, 'error');
       }
     };
     fetchBaseDN();
-  }, []);
+  }, [showToast]);
 
   const handleSearch = async (e) => {
     e?.preventDefault();

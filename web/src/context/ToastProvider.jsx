@@ -1,12 +1,12 @@
-import { createContext, useContext, useState, useCallback } from 'react';
-
-const ToastContext = createContext(null);
+import { useState, useCallback, useRef } from 'react';
+import { ToastContext } from './ToastContext';
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const lastID = useRef(0);
 
   const showToast = useCallback((message, type = 'info', duration = 5000) => {
-    const id = Date.now();
+    const id = ++lastID.current;
     setToasts(prev => [...prev, { id, message, type }]);
 
     if (duration > 0) {
@@ -25,12 +25,4 @@ export function ToastProvider({ children }) {
       {children}
     </ToastContext.Provider>
   );
-}
-
-export function useToast() {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast must be used within ToastProvider');
-  }
-  return context;
 }
