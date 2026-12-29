@@ -3,6 +3,7 @@ version: 2
 before:
   hooks:
     - go mod tidy
+    - make licenses
 
 builds:
   - id: "oba"
@@ -31,6 +32,8 @@ archives:
           - zip
     files:
       - LICENSE
+      - src: bin/THIRD_PARTY_LICENSES.txt
+        strip_parent: true
       - README.md
       - config.example.yaml
       - acl.example.yaml
@@ -38,6 +41,12 @@ archives:
 
 checksum:
   name_template: 'checksums.txt'
+  extra_files:
+    - glob: bin/THIRD_PARTY_LICENSES.txt
+
+release:
+  extra_files:
+    - glob: bin/THIRD_PARTY_LICENSES.txt
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"

@@ -1,4 +1,4 @@
-.PHONY: build clean test test-race test-cover test-verbose bench run fmt vet lint help \
+.PHONY: build licenses clean test test-race test-cover test-verbose bench run fmt vet lint help \
 	docker docker-run docker-stop docker-logs \
 	up down restart logs \
 	up-cluster down-cluster restart-cluster logs-cluster clean-cluster-data verify-cluster
@@ -18,6 +18,30 @@ LDFLAGS=-s -w -X 'main.version=$(VERSION)' -X 'main.commit=$(COMMIT)' -X 'main.b
 build:
 	@mkdir -p $(BUILD_DIR)
 	go build -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)_$(GOOS)_$(GOARCH) ./$(CMD_DIR)
+
+# Writes the license texts of everything the released binaries contain: Go, the Unicode
+# data and every module, over all platforms of .goreleaser.yml. Fails when a component
+# has no license file. Homebrew keeps the license of Go one directory above GOROOT.
+licenses:
+	@mkdir -p $(BUILD_DIR)
+	@set -e; export LC_ALL=C; out=$(BUILD_DIR)/THIRD_PARTY_LICENSES.txt; \
+	goroot=$$(go env GOROOT); [ -f "$$goroot/LICENSE" ] || goroot=$$goroot/..; \
+	mods=$$(for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
+		GOOS=$${t%/*} GOARCH=$${t#*/} go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./$(CMD_DIR) || exit 1; \
+	done); \
+	unicode=$$(sed -n 's/^\/\/ \(Unicode [0-9.]*\) data.*/\1/p' internal/textprep/tables.go); \
+	[ -n "$$unicode" ] || { echo "No Unicode version in internal/textprep/tables.go" >&2; exit 1; }; \
+	{ echo "Go standard library $$(go env GOVERSION)|$$goroot"; echo "$$unicode character data|internal/textprep"; \
+		echo "$$mods" | sort -u; } | \
+	while IFS='|' read -r name dir; do \
+		[ -n "$$name" ] || continue; \
+		files=$$(find "$$dir" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort); \
+		[ -n "$$files" ] || { echo "No license file found: $$name" >&2; exit 1; }; \
+		printf '%s\n%s\n%s\n\n' "================================================================" "$$name" "================================================================"; \
+		echo "$$files" | while read -r f; do cat "$$f"; echo; done; \
+	done > $$out.tmp; \
+	mv $$out.tmp $$out; \
+	echo "License texts written: $$out"
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -101,6 +125,7 @@ verify-cluster:
 help:
 	@echo "Available targets:"
 	@echo "  build        - Build the binary to bin/"
+	@echo "  licenses     - Write the license texts for a release to bin/ (not in build.bat)"
 	@echo "  clean        - Remove build artifacts"
 	@echo "  test         - Run all tests"
 	@echo "  test-race    - Run tests with race detector"
