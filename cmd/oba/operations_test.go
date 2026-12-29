@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -177,9 +180,16 @@ func (c *ldapClient) receiveCanceled(id int) {
 // RFC 3909, 3: the canceled operation fails with canceled, and the cancel request
 // succeeds.
 func TestCancelStopsASearch(t *testing.T) {
-	c := connectAs(t, newDirectoryServer(t, nil), rootDN, rootPW)
+	log := filepath.Join(t.TempDir(), "server.log")
+	c := connectAs(t, newDirectoryServer(t, nil, func(cfg *config.Config) {
+		cfg.Logging.Level, cfg.Logging.Output = "debug", log
+	}), rootDN, rootPW)
 	search := c.startSearch()
 	c.sendCancel(search)
+	// The search can send results until the server has handled the request.
+	waitFor(t, "the server handles the cancel request", func() bool {
+		return bytes.Contains(testutil.Must(os.ReadFile(log))(t), []byte(`"cancel request"`))
+	})
 	c.receiveCanceled(search)
 	c.sendCancel(search)
 	testutil.Equal(t, "second cancel", c.receiveExtended().code, noSuchOperation)
