@@ -62,8 +62,9 @@ func TestModifyAppliesTheChangesInOrder(t *testing.T) {
 		"a phone number without its spaces": {"telephoneNumber", []Modification{
 			change(ModAdd, "telephoneNumber", "+90 555-01"), change(ModDelete, "telephoneNumber", "+9055501"),
 		}, nil},
-		"binary values that are no text":   {"jpegPhoto", []Modification{change(ModAdd, "jpegPhoto", photoA, photoB)}, []string{photoA, photoB}},
-		"unknown attributes keep the case": {"sshPublicKey", []Modification{change(ModAdd, "sshPublicKey", "AAAA", "aaaa")}, []string{"AAAA", "aaaa"}},
+		"binary values that are no text": {"jpegPhoto", []Modification{change(ModAdd, "jpegPhoto", photoA, photoB)}, []string{photoA, photoB}},
+		// RFC 2079: the rule of labeledURI is caseExactMatch.
+		"the case of an exact rule": {"labeledURI", []Modification{change(ModAdd, "labeledURI", "AAAA", "aaaa")}, []string{"AAAA", "aaaa"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newDirectory(t)

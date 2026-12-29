@@ -123,10 +123,11 @@ func (a Access) Allows(operation Right) bool {
 	})
 }
 
-// AllowsAttribute checks the operation on one attribute of the entry.
-func (a Access) AllowsAttribute(operation Right, attr string) bool {
+// AllowsAttribute checks the operation on one attribute of the entry. The names
+// are all those of its type.
+func (a Access) AllowsAttribute(operation Right, names ...string) bool {
 	return a.decide(operation, func(rule *ACL) bool {
-		return rule.AppliesToAttribute(attr) && (operation == Read || !rule.excludesAccountState(attr))
+		return rule.AppliesToAttribute(names...) && (operation == Read || !rule.excludesAccountState(names))
 	})
 }
 

@@ -143,26 +143,34 @@ func (a *ACL) WithDeny(deny bool) *ACL {
 	return a
 }
 
-// AppliesToAttribute checks if this ACL applies to the given attribute.
-// Returns true if Attributes is empty (applies to all) or if the attribute is in the list.
-// The case of the name and its options, such as ";binary", do not matter.
-func (a *ACL) AppliesToAttribute(attr string) bool {
-	name, _, _ := strings.Cut(attr, ";")
+// AppliesToAttribute tells if the rule covers the attribute. The names are those
+// of its type, because a rule can use any of them. The case of a name and its
+// options, such as ";lang-tr", do not matter.
+func (a *ACL) AppliesToAttribute(names ...string) bool {
 	return a.coversAllAttributes() || slices.ContainsFunc(a.Attributes, func(listed string) bool {
-		return strings.EqualFold(listed, name)
+		return slices.ContainsFunc(names, func(name string) bool {
+			return strings.EqualFold(withoutOptions(listed), withoutOptions(name))
+		})
 	})
+}
+
+func withoutOptions(attr string) string {
+	name, _, _ := strings.Cut(attr, ";")
+	return name
 }
 
 // accountStateAttributes disable or lock an account.
 var accountStateAttributes = []string{"obadisabled", "pwdaccountlockedtime"}
 
-// excludesAccountState tells if attr is the state of an account that this rule
-// does not let its owner change. A user who may change the own entry could else
-// lift the lock of an administrator. A rule that names the attribute allows it.
-func (a *ACL) excludesAccountState(attr string) bool {
-	name, _, _ := strings.Cut(strings.ToLower(attr), ";")
+// excludesAccountState tells if the attribute is the state of an account that
+// this rule does not let its owner change. A user who may change the own entry
+// could else lift the lock of an administrator. A rule that names the attribute
+// allows it.
+func (a *ACL) excludesAccountState(names []string) bool {
 	return !a.Deny && strings.EqualFold(a.Subject, "self") && a.coversAllAttributes() &&
-		slices.Contains(accountStateAttributes, name)
+		slices.ContainsFunc(names, func(name string) bool {
+			return slices.Contains(accountStateAttributes, strings.ToLower(withoutOptions(name)))
+		})
 }
 
 // coversAllAttributes tells if the rule is not limited to single attributes.

@@ -116,6 +116,22 @@ func TestSearchReturnsRequestedAttributes(t *testing.T) {
 	if !slices.Equal(attributes["cn"], []string{"Alice"}) || !slices.Equal(attributes["sn"], []string{"Smith"}) {
 		t.Errorf("attributes = %v, want cn and sn", attributes)
 	}
+
+	// docs/ldap-design.md: REST returns the names of the schema, and the
+	// operational attributes only with "+" or without a list.
+	for list, want := range map[string]map[string]bool{
+		"":             {"objectClass": true, "entryUUID": true, "objectclass": false},
+		"*":            {"objectClass": true, "entryUUID": false},
+		"2.5.4.3":      {"cn": true, "2.5.4.3": false, "sn": false},
+		"name":         {"cn": true, "sn": true, "objectClass": false},
+		"userPassword": {"userPassword": false},
+	} {
+		_, response := searchDNs(t, h, url.Values{"baseDN": {bulkTestDN}, "scope": {"base"}, "attributes": {list}})
+		testutil.Equal(t, "entries", len(response.Entries), 1)
+		for name, returned := range want {
+			testutil.Equal(t, list+" returns "+name, response.Entries[0].Attributes[name] != nil, returned)
+		}
+	}
 }
 
 // docs/REST_API.md: base is only the base entry, one is its direct children.

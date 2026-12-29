@@ -100,7 +100,7 @@ func (h *Handlers) writeEntry(w http.ResponseWriter, r *http.Request, status int
 		writeError(w, status, code, msg)
 		return
 	}
-	writeJSON(w, status, convertEntry(entry))
+	writeJSON(w, status, convertEntry(entry, h.allAttributes()))
 }
 
 // SetACLManager sets the ACL manager for ACL-related endpoints.
@@ -255,7 +255,7 @@ func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "get entry", "dn", dn)
-	writeJSON(w, http.StatusOK, convertEntry(entry))
+	writeJSON(w, http.StatusOK, convertEntry(entry, h.allAttributes()))
 }
 
 // HandleSearch handles GET /api/v1/search
@@ -285,9 +285,13 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 {
 		end = min(start+limit, end)
 	}
+	selection := h.allAttributes()
+	if len(attributes) > 0 {
+		selection = h.backend.Select(attributes...)
+	}
 	result := make([]*Entry, 0, end-start)
 	for _, e := range entries[start:end] {
-		result = append(result, convertEntryWithAttrs(e, attributes))
+		result = append(result, convertEntry(e, selection))
 	}
 
 	h.auditLog(r, "search", "baseDN", target.baseDN,
@@ -815,7 +819,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 
-	count, err := streamEntries(r.Context(), w, h.session(r), target)
+	count, err := h.streamEntries(r.Context(), w, h.session(r), target)
 	if err != nil {
 		h.auditLog(r, "stream search failed", "baseDN", target.baseDN, "error", err.Error())
 		return
@@ -827,7 +831,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 // streamEntries writes each search result as one JSON line and then a line with
 // the count. The status is already sent, so a search error is a line too. A
 // stream without a last line is cut off.
-func streamEntries(ctx context.Context, w http.ResponseWriter, session *backend.Session, target searchTarget) (int, error) {
+func (h *Handlers) streamEntries(ctx context.Context, w http.ResponseWriter, session *backend.Session, target searchTarget) (int, error) {
 	encoder := json.NewEncoder(w)
 	controller := http.NewResponseController(w)
 	send := func(line any) error {
@@ -843,8 +847,9 @@ func streamEntries(ctx context.Context, w http.ResponseWriter, session *backend.
 	if err != nil {
 		return 0, errors.Join(err, send(map[string]string{"error": err.Error()}))
 	}
+	selection := h.allAttributes()
 	for _, e := range entries {
-		if err := send(convertEntry(e)); err != nil {
+		if err := send(convertEntry(e, selection)); err != nil {
 			return 0, err
 		}
 	}
@@ -853,33 +858,18 @@ func streamEntries(ctx context.Context, w http.ResponseWriter, session *backend.
 
 // Helper functions
 
-func convertEntry(e *backend.Entry) *Entry {
-	return &Entry{
-		DN:         e.DN,
-		Attributes: e.Attributes,
-	}
+// allAttributes selects the operational attributes too, because the panel shows
+// for example if an account is disabled.
+func (h *Handlers) allAttributes() *backend.Selection {
+	return h.backend.Select("*", "+")
 }
 
-func convertEntryWithAttrs(e *backend.Entry, attrs []string) *Entry {
-	if len(attrs) == 0 {
-		return convertEntry(e)
+func convertEntry(e *backend.Entry, selection *backend.Selection) *Entry {
+	entry := &Entry{DN: e.DN, Attributes: make(map[string][]string)}
+	for _, attribute := range selection.Of(e) {
+		entry.Attributes[attribute.Name] = attribute.Values
 	}
-
-	filtered := make(map[string][]string)
-	for _, attr := range attrs {
-		attrLower := strings.ToLower(attr)
-		for k, v := range e.Attributes {
-			if strings.ToLower(k) == attrLower {
-				filtered[k] = v
-				break
-			}
-		}
-	}
-
-	return &Entry{
-		DN:         e.DN,
-		Attributes: filtered,
-	}
+	return entry
 }
 
 func calculateNewDN(oldDN, newRDN, newSuperior string) string {

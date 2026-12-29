@@ -238,7 +238,7 @@ func searchCompany(t *testing.T, c *ldapClient) map[string]foundEntry {
 	entries, code := c.search(searchOptions{})
 	testutil.Equal(t, "search", code, ldap.ResultSuccess)
 	for _, entry := range entries {
-		if entry.attributes["userpassword"] != nil {
+		if entry.attributes["userPassword"] != nil {
 			t.Fatalf("the client reads the password of %s", entry.dn)
 		}
 	}
@@ -259,7 +259,7 @@ func TestCompanyServicesReadOnlyWhatTheyNeed(t *testing.T) {
 	}
 
 	addresses := searchCompany(t, companyClient(t, srv, passwords, mailRelayDN))
-	if names := addresses[developerDN].names(); !slices.Equal(names, []string{"cn", "mail", "objectclass", "uid"}) {
+	if names := addresses[developerDN].names(); !slices.Equal(names, []string{"cn", "mail", "objectClass", "uid"}) {
 		t.Errorf("the mail relay reads %v", names)
 	}
 	for dn := range addresses {
@@ -274,10 +274,10 @@ func TestCompanyPeopleDoNotReadPrivateNumbers(t *testing.T) {
 	srv, passwords := newCompanyServer(t)
 	seen := searchCompany(t, companyClient(t, srv, passwords, developerDN))
 	testutil.Equal(t, "entries for a person without the service accounts", len(seen), allEntries(t)-6)
-	if seen[hrDN].attributes["mobile"] != nil || seen[hrDN].attributes["employeenumber"] != nil {
+	if seen[hrDN].attributes["mobile"] != nil || seen[hrDN].attributes["employeeNumber"] != nil {
 		t.Errorf("a person reads private numbers of a colleague: %v", seen[hrDN].names())
 	}
-	if seen[hrDN].attributes["telephonenumber"] == nil || seen[developerDN].attributes["mobile"] == nil {
+	if seen[hrDN].attributes["telephoneNumber"] == nil || seen[developerDN].attributes["mobile"] == nil {
 		t.Error("a person cannot read the office number of a colleague or the own mobile number")
 	}
 	if searchCompany(t, companyClient(t, srv, passwords, hrDN))[developerDN].attributes["mobile"] == nil {

@@ -1,0 +1,147 @@
+package backend
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
+)
+
+// ErrUndefinedAttribute is returned when a request names an attribute that the
+// schema does not know, or an option that the server does not know.
+var ErrUndefinedAttribute = errors.New("backend: undefined attribute type")
+
+// storedName returns the name under which the database keeps the attribute.
+func (b *ObaBackend) storedName(name string) (string, error) {
+	description, known := b.attributeTypes().Describe(name)
+	if !known || description.IsRange() {
+		return "", fmt.Errorf("%w: %s", ErrUndefinedAttribute, name)
+	}
+	return description.Key(), nil
+}
+
+// resolveNames replaces the attribute names of a request with the stored ones.
+// The rights and all rules then see one name for each attribute.
+func (b *ObaBackend) resolveNames(r *request) error {
+	if r.Entry != nil {
+		attributes := make(map[string][]string, len(r.Entry.Attributes))
+		for _, name := range slices.Sorted(maps.Keys(r.Entry.Attributes)) {
+			stored, err := b.storedName(name)
+			if err != nil {
+				return err
+			}
+			attributes[stored] = append(attributes[stored], r.Entry.Attributes[name]...)
+		}
+		r.Entry.Attributes = attributes
+	}
+	for i, change := range r.Changes {
+		stored, err := b.storedName(change.Attribute)
+		if err != nil {
+			return err
+		}
+		r.Changes[i].Attribute = stored
+	}
+	return nil
+}
+
+// ruleNames returns the names by which an access rule can name the attribute.
+func (b *ObaBackend) ruleNames(name string) []string {
+	if description, known := b.attributeTypes().Describe(name); known {
+		return description.Type.AllNames()
+	}
+	return []string{name}
+}
+
+// indexFilter returns the filter for the indexes. An index holds the values of
+// one type with all its options, but not those of its subtypes. So an item gets
+// the plain name of its type, or no name when no index can answer it.
+func (b *ObaBackend) indexFilter(f *filter.Filter) *filter.Filter {
+	if f == nil {
+		return nil
+	}
+	indexed := *f
+	indexed.Attribute = b.indexName(f.Attribute)
+	if f.Substring != nil {
+		substring := *f.Substring
+		substring.Attribute = b.indexName(substring.Attribute)
+		indexed.Substring = &substring
+	}
+	indexed.Child = b.indexFilter(f.Child)
+	indexed.Children = make([]*filter.Filter, len(f.Children))
+	for i, child := range f.Children {
+		indexed.Children[i] = b.indexFilter(child)
+	}
+	return &indexed
+}
+
+func (b *ObaBackend) indexName(name string) string {
+	description, known := b.attributeTypes().Describe(name)
+	if !known || b.attributeTypes().HasSubtypes(description.Type) {
+		return ""
+	}
+	return schema.Description{Type: description.Type}.Key()
+}
+
+// Attribute is an attribute of an entry as a client gets it.
+type Attribute struct {
+	Name   string // In the spelling of the schema, such as "givenName"
+	Values []string
+}
+
+// Selection tells which attributes of an entry a client asked for (RFC 4511,
+// 4.5.1.8).
+type Selection struct {
+	schema         *schema.Schema
+	allUser        bool // "*" or no list at all
+	allOperational bool // "+" (RFC 3673)
+	wanted         []schema.Description
+}
+
+// Select returns the selection for the attribute list of a request. A name that
+// the server does not know selects nothing. "1.1" is such a name, so a list with
+// it alone selects no attribute.
+func (b *ObaBackend) Select(requested ...string) *Selection {
+	s := &Selection{schema: b.attributeTypes(), allUser: len(requested) == 0}
+	for _, name := range requested {
+		switch name {
+		case "*":
+			s.allUser = true
+		case "+":
+			s.allOperational = true
+		default:
+			if description, known := s.schema.Describe(name); known {
+				s.wanted = append(s.wanted, description)
+			}
+		}
+	}
+	return s
+}
+
+// Of returns the selected attributes of an entry, ordered by name.
+func (s *Selection) Of(entry *Entry) []Attribute {
+	var selected []Attribute
+	for _, name := range slices.Sorted(maps.Keys(entry.Attributes)) {
+		description, known := s.schema.Describe(name)
+		if known && !s.selects(description) || !known && !s.allUser {
+			continue
+		}
+		attribute := Attribute{Name: name, Values: entry.Attributes[name]}
+		if known {
+			attribute.Name = description.String()
+		}
+		selected = append(selected, attribute)
+	}
+	return selected
+}
+
+func (s *Selection) selects(description schema.Description) bool {
+	if description.Type.IsOperational() && s.allOperational || !description.Type.IsOperational() && s.allUser {
+		return true
+	}
+	return slices.ContainsFunc(s.wanted, func(wanted schema.Description) bool {
+		return s.schema.Covers(wanted, description)
+	})
+}

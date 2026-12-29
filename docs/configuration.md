@@ -357,6 +357,8 @@ The ACL file and the inline rules use the same fields. The first rule that match
 
 A search returns only entries with the search right and only attributes with the read right. A `self` rule covers `obaDisabled` and `pwdAccountLockedTime` only when it names them. No search returns `userPassword`.
 
+`attributes` takes any name of an attribute or its OID. The rule then holds for all its names and options, such as `cn;lang-tr`, but not for more specific attributes: a rule for `name` does not cover `cn`.
+
 Example:
 
 ```yaml

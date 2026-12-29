@@ -195,26 +195,3 @@ func TestNormalizeForApprox(t *testing.T) {
 		})
 	}
 }
-
-func TestNormalizeAttributeName(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"lowercase", "uid", "uid"},
-		{"uppercase", "UID", "uid"},
-		{"mixed case", "objectClass", "objectclass"},
-		{"with numbers", "cn2", "cn2"},
-		{"empty", "", ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeAttributeName(tt.input)
-			if result != tt.expected {
-				t.Errorf("expected %q, got %q", tt.expected, result)
-			}
-		})
-	}
-}

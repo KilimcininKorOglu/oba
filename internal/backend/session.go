@@ -11,6 +11,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
@@ -83,7 +84,7 @@ func (s *Session) require(right acl.Right, dn string, attributes ...string) erro
 		return ErrInsufficientAccess
 	}
 	for _, name := range attributes {
-		if !access.AllowsAttribute(right, name) {
+		if !access.AllowsAttribute(right, s.backend.ruleNames(name)...) {
 			return ErrInsufficientAccess
 		}
 	}
@@ -167,14 +168,15 @@ func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
 		if isPasswordAttribute(name) {
 			continue
 		}
-		if access.AllowsAttribute(acl.Search, name) {
+		ruleNames := s.backend.ruleNames(name)
+		if access.AllowsAttribute(acl.Search, ruleNames...) {
 			searchable.SetAttribute(name, values...)
 		}
-		if access.AllowsAttribute(acl.Read, name) {
+		if access.AllowsAttribute(acl.Read, ruleNames...) {
 			shown.SetAttribute(name, toStrings(values)...)
 		}
 	}
-	if f != nil && !filter.NewEvaluator(s.backend.schema).Evaluate(f, searchable) {
+	if f != nil && !filter.NewEvaluator(s.backend.attributeTypes()).Evaluate(f, searchable) {
 		return nil
 	}
 	return shown
@@ -231,7 +233,7 @@ func (s *Session) permitAdd(entry *Entry) error {
 	if entry == nil || entry.DN == "" {
 		return ErrInvalidEntry
 	}
-	naming, err := namingValues(entry.DN)
+	naming, err := s.backend.namingValues(entry.DN)
 	if err != nil {
 		return err
 	}
@@ -284,7 +286,7 @@ func (s *Session) permitMove(oldDN, newDN string) error {
 	if err := s.require(acl.Add, newDN); err != nil {
 		return err
 	}
-	naming, err := namingValues(newDN)
+	naming, err := s.backend.namingValues(newDN)
 	if err != nil {
 		return err
 	}
@@ -296,11 +298,16 @@ func (s *Session) permitMove(oldDN, newDN string) error {
 	return nil
 }
 
-// Compare tells if the attribute has the value, by the equality rule of its type.
-// An entry without the attribute gives ErrNoSuchAttribute. The user needs the
-// compare right on the attribute. The value of a password is the plain password, and a compare
+// Compare tells if the attribute or one of its subtypes has the value, by the
+// equality rule of the type. An entry without them gives ErrNoSuchAttribute. The
+// user needs the compare right on the attribute, and subtypes without this right
+// do not count. The value of a password is the plain password, and a compare
 // counts as a login attempt, because it can find a password in the same way.
 func (s *Session) Compare(dn, attribute, value string) (bool, error) {
+	wanted, known := s.backend.attributeTypes().Describe(attribute)
+	if !known {
+		return false, fmt.Errorf("%w: %s", ErrUndefinedAttribute, attribute)
+	}
 	if err := s.require(acl.Compare, dn, attribute); err != nil {
 		return false, err
 	}
@@ -308,24 +315,40 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !entry.HasAttribute(attribute) {
+	compared := s.comparable(entry, wanted)
+	if len(compared) == 0 {
 		return false, fmt.Errorf("%w: %s", ErrNoSuchAttribute, attribute)
 	}
 	if isPasswordAttribute(attribute) {
-		return s.backend.comparePassword(entry, attribute, value)
+		return s.backend.comparePassword(entry, compared, value)
 	}
-	key := s.backend.valueKeys(attribute)
-	return slices.ContainsFunc(entry.GetAttribute(attribute), func(stored string) bool {
-		return key(stored) == key(value)
+	return slices.ContainsFunc(compared, func(name string) bool {
+		key := s.backend.valueKeys(name)
+		return slices.ContainsFunc(entry.GetAttribute(name), func(stored string) bool {
+			return key(stored) == key(value)
+		})
 	}), nil
 }
 
-func (b *ObaBackend) comparePassword(entry *Entry, attribute, value string) (bool, error) {
+// comparable returns the names of the attributes of the entry that the wanted
+// one covers and that the user may compare.
+func (s *Session) comparable(entry *Entry, wanted schema.Description) []string {
+	types := s.backend.attributeTypes()
+	return slices.DeleteFunc(entry.AttributeNames(), func(name string) bool {
+		description, known := types.Describe(name)
+		return !known || !types.Covers(wanted, description) || !entry.HasAttribute(name) ||
+			s.require(acl.Compare, entry.DN, name) != nil
+	})
+}
+
+func (b *ObaBackend) comparePassword(entry *Entry, names []string, value string) (bool, error) {
 	if b.IsAccountLocked(entry.DN) {
 		return false, ErrAccountLocked
 	}
-	matches := slices.ContainsFunc(entry.GetAttribute(attribute), func(stored string) bool {
-		return server.VerifyPassword(value, stored) == nil
+	matches := slices.ContainsFunc(names, func(name string) bool {
+		return slices.ContainsFunc(entry.GetAttribute(name), func(stored string) bool {
+			return server.VerifyPassword(value, stored) == nil
+		})
 	})
 	if !matches {
 		b.RecordAuthFailure(entry.DN)
@@ -353,7 +376,7 @@ func (s *Session) LockStatus(dn string) (bool, error) {
 // visit gets every entry that matches and also others. A nil filter gives all.
 func (b *ObaBackend) scan(baseDN string, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
 	return b.view(func(txn any) error {
-		iter := b.data.SearchByFilter(txn, baseDN, scope, f)
+		iter := b.data.SearchByFilter(txn, baseDN, scope, b.indexFilter(f))
 		defer iter.Close()
 
 		for iter.Next() {

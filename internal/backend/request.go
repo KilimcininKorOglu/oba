@@ -60,10 +60,19 @@ func (b *ObaBackend) service() replica.Service {
 	return replica.Service{Run: b.run, Errors: known}
 }
 
-func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) error {
+// readRequest decodes a request and gives each attribute its stored name.
+func (b *ObaBackend) readRequest(data []byte) (request, error) {
 	var r request
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&r); err != nil {
-		return fmt.Errorf("backend: decode a change: %w", err)
+		return request{}, fmt.Errorf("backend: decode a change: %w", err)
+	}
+	return r, b.resolveNames(&r)
+}
+
+func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) error {
+	r, err := b.readRequest(data)
+	if err != nil {
+		return err
 	}
 	allowed := func(string, string) error { return nil }
 	if !r.Own {

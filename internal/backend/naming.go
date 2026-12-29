@@ -14,8 +14,9 @@ import (
 // the entry.
 var ErrNotAllowedOnRDN = errors.New("backend: the value names the entry, only a rename can remove it")
 
-// namingValues returns the attribute values that name the entry dn.
-func namingValues(dn string) ([]radix.AttributeValue, error) {
+// namingValues returns the attribute values that name the entry dn, with the
+// stored names of the attributes. RFC 4514, 3: a name has no options.
+func (b *ObaBackend) namingValues(dn string) ([]radix.AttributeValue, error) {
 	rdn, err := radix.GetRDN(dn)
 	if err != nil {
 		return nil, ErrInvalidDN
@@ -23,6 +24,14 @@ func namingValues(dn string) ([]radix.AttributeValue, error) {
 	values, err := radix.ParseRDN(rdn)
 	if err != nil {
 		return nil, ErrInvalidDN
+	}
+	for i, value := range values {
+		if strings.Contains(value.Type, ";") {
+			return nil, ErrInvalidDN
+		}
+		if values[i].Type, err = b.storedName(value.Type); err != nil {
+			return nil, err
+		}
 	}
 	return values, nil
 }
@@ -68,7 +77,7 @@ func (b *ObaBackend) completeEntry(entry *Entry) (*Entry, error) {
 			return nil, err
 		}
 	}
-	values, err := namingValues(entry.DN)
+	values, err := b.namingValues(entry.DN)
 	if err != nil {
 		return nil, err
 	}
@@ -78,13 +87,13 @@ func (b *ObaBackend) completeEntry(entry *Entry) (*Entry, error) {
 // rename gives the entry its new DN and the values that name it. RFC 4511, 4.9:
 // deleteoldrdn removes the values of the old name, and those of the new name join
 // the entry after it, so a value of both names stays.
-func rename(entry *Entry, newDN string, req *ModifyDNRequest) error {
+func (b *ObaBackend) rename(entry *Entry, newDN string, req *ModifyDNRequest) error {
 	// The database keeps names in lowercase. The value stays as the client wrote it.
-	added, err := namingValues(req.NewRDN)
+	added, err := b.namingValues(req.NewRDN)
 	if err != nil {
 		return err
 	}
-	removed, err := namingValues(entry.DN)
+	removed, err := b.namingValues(entry.DN)
 	if err != nil {
 		return err
 	}
@@ -106,8 +115,8 @@ func removeNaming(entry *Entry, old radix.AttributeValue) {
 }
 
 // checkNaming reports a naming value that before has and after does not.
-func checkNaming(before, after *Entry) error {
-	values, err := namingValues(before.DN)
+func (b *ObaBackend) checkNaming(before, after *Entry) error {
+	values, err := b.namingValues(before.DN)
 	if err != nil {
 		return err
 	}

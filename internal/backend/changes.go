@@ -89,7 +89,7 @@ func (b *ObaBackend) applyChanges(entry *Entry, changes []Modification) error {
 			return err
 		}
 	}
-	return checkNaming(before, entry)
+	return b.checkNaming(before, entry)
 }
 
 // applyModification applies one modification to entry. A replace without values

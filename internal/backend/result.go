@@ -25,6 +25,7 @@ var ldapResults = []struct {
 	{ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
 	{ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
 	{ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},
+	{ErrUndefinedAttribute, ldap.ResultUndefinedAttributeType, ""},
 	{ErrNoSuchAttribute, ldap.ResultNoSuchAttribute, ""},
 	{ErrValueExists, ldap.ResultAttributeOrValueExists, ""},
 	{ErrNotAllowedOnRDN, ldap.ResultNotAllowedOnRDN, ""},

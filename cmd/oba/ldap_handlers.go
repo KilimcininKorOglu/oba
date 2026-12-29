@@ -15,6 +15,13 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
+// The features of RFC 3866, 4: attributes with language tags, and searches for a
+// range of tags.
+const (
+	languageTagsOID   = "1.3.6.1.4.1.4203.1.5.4"
+	languageRangesOID = "1.3.6.1.4.1.4203.1.5.5"
+)
+
 // ldapHandlers answers LDAP operations from the backend. Its interface holds no
 // operation without an access check, so each one runs in the session of the
 // connected user.
@@ -31,7 +38,8 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		WithNamingContexts(cfg.Directory.BaseDN).
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
-		WithSupportedControls(server.PersistentSearchOID))
+		WithSupportedControls(server.PersistentSearchOID).
+		WithSupportedFeatures(languageTagsOID, languageRangesOID))
 
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
@@ -193,9 +201,9 @@ func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req 
 
 	// A search that ends at a limit has entries and an error.
 	result := &server.SearchResult{OperationResult: *resultFor(session, req.BaseObject, err)}
-	selector := server.NewAttributeSelector(req.Attributes)
+	selection := h.backend.Select(req.Attributes...)
 	for _, entry := range entries {
-		result.Entries = append(result.Entries, searchEntry(entry, selector, req.TypesOnly))
+		result.Entries = append(result.Entries, searchEntry(entry, selection, req.TypesOnly))
 	}
 	return result
 }
@@ -292,7 +300,7 @@ func (v persistentSearchView) Show(conn *server.Connection, req *ldap.SearchRequ
 	if entry == nil {
 		return nil
 	}
-	return searchEntry(entry, server.NewAttributeSelector(req.Attributes), req.TypesOnly)
+	return searchEntry(entry, v.backend.Select(req.Attributes...), req.TypesOnly)
 }
 
 func (v persistentSearchView) CanFind(conn *server.Connection, dn string) bool {
@@ -339,15 +347,12 @@ func convertSearchFilter(sf *ldap.SearchFilter) *filter.Filter {
 
 // searchEntry builds a search result with the attributes that the client asked
 // for.
-func searchEntry(entry *backend.Entry, selector *server.AttributeSelector, typesOnly bool) *server.SearchEntry {
+func searchEntry(entry *backend.Entry, selection *backend.Selection, typesOnly bool) *server.SearchEntry {
 	result := &server.SearchEntry{DN: entry.DN}
-	for name, values := range entry.Attributes {
-		if !selector.Selects(name) {
-			continue
-		}
-		attribute := ldap.Attribute{Type: name}
+	for _, selected := range selection.Of(entry) {
+		attribute := ldap.Attribute{Type: selected.Name}
 		if !typesOnly {
-			for _, value := range values {
+			for _, value := range selected.Values {
 				attribute.Values = append(attribute.Values, []byte(value))
 			}
 		}

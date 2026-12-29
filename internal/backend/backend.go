@@ -66,6 +66,9 @@ type Backend interface {
 	// As returns the session of the user who logged in as bindDN.
 	As(bindDN string) *Session
 
+	// Select returns the selection for the attribute list of a search.
+	Select(requested ...string) *Selection
+
 	// CheckAccount returns an error when a logged-in user may not work any more.
 	CheckAccount(dn string) error
 
@@ -288,7 +291,7 @@ func (b *ObaBackend) isAccountDisabled(entry *Entry) bool {
 // Search returns the entries in the scope that match the filter. Without a filter
 // it returns all entries in the scope.
 func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entry, error) {
-	evaluator := filter.NewEvaluator(b.schema)
+	evaluator := filter.NewEvaluator(b.attributeTypes())
 
 	var results []*Entry
 	err := b.scan(normalizeDN(baseDN), storage.Scope(scope), f, func(stored *storage.Entry) error {

@@ -82,8 +82,3 @@ func normalizeForApprox(value []byte) []byte {
 	// Trim leading/trailing whitespace
 	return []byte(strings.TrimSpace(result.String()))
 }
-
-// normalizeAttributeName normalizes an attribute name for case-insensitive lookup.
-func normalizeAttributeName(name string) string {
-	return strings.ToLower(name)
-}

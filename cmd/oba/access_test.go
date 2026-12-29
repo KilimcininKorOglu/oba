@@ -107,7 +107,7 @@ func TestUserAccess(t *testing.T) {
 	entries, code := alice.search(searchOptions{})
 	testutil.Equal(t, "search", code, ldap.ResultSuccess)
 	testutil.Equal(t, "found entries", len(entries), 5)
-	testutil.Equal(t, "own password is shown", len(entries[aliceDN].attributes["userpassword"]), 0)
+	testutil.Equal(t, "own password is shown", len(entries[aliceDN].attributes["userPassword"]), 0)
 
 	checkRefusals(t, srv, alice)
 
@@ -141,12 +141,12 @@ func TestServerWithoutRulesDeniesAccess(t *testing.T) {
 
 // RFC 4511, 4.5.1.8: "*" selects the user attributes, "+" the operational
 // attributes (RFC 3673), "1.1" none. Without a list the client gets the user
-// attributes.
+// attributes. RFC 4512 and RFC 4519 set the spelling of the names.
 func TestSearchAttributeList(t *testing.T) {
 	srv := newDirectoryServer(t, exampleRules())
 	root := connectAs(t, srv, rootDN, rootPW)
-	user := []string{"cn", "mail", "objectclass", "sn", "uid"}
-	operational := []string{"createtimestamp", "creatorsname", "entrydn", "entryuuid", "modifiersname", "modifytimestamp"}
+	user := []string{"cn", "mail", "objectClass", "sn", "uid"}
+	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp"}
 	all := append(slices.Clone(user), operational...)
 	slices.Sort(all)
 
@@ -159,7 +159,9 @@ func TestSearchAttributeList(t *testing.T) {
 		{"star", []string{"*"}, user},
 		{"plus", []string{"+"}, operational},
 		{"both", []string{"*", "+"}, all},
-		{"names in any case", []string{"CN", "entryUUID", "missing"}, []string{"cn", "entryuuid"}},
+		{"names in any case", []string{"CN", "ENTRYUUID", "missing"}, []string{"cn", "entryUUID"}},
+		{"other names", []string{"2.5.4.3", "surname"}, []string{"cn", "sn"}},
+		{"supertype", []string{"name"}, []string{"cn", "sn"}},
 		{"none", []string{"1.1"}, []string{}},
 		{"password", []string{"userPassword"}, []string{}},
 	} {

@@ -71,21 +71,20 @@ var otherPasswordNames = []string{"userPassword;x-old", "2.5.4.35", "2.5.4.35;x-
 func TestPasswordUnderOtherNamesIsHashed(t *testing.T) {
 	b := newDirectory(t)
 	for i, name := range otherPasswordNames {
+		stored := testutil.Must(b.storedName(name))(t)
+		testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModReplace, name)}))
 		for _, kind := range []ModificationType{ModAdd, ModReplace} {
-			testutil.NoError(t, b.Modify(testAliceDN, []Modification{
-				{Type: kind, Attribute: name, Values: []string{"Other-3"}},
-			}))
-			checkHashed(t, testutil.Must(b.getEntry(testAliceDN))(t).GetAttribute(name), 1)
+			testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(kind, name, "Other-3")}))
+			checkHashed(t, testutil.Must(b.getEntry(testAliceDN))(t).GetAttribute(stored), 1)
 		}
 		user := newUser(fmt.Sprintf("uid=new%d,ou=users,dc=example,dc=com", i), fmt.Sprintf("new%d", i))
+		user.DeleteAttribute("userPassword")
 		user.SetAttribute(name, "Other-3")
 		testutil.NoError(t, b.Add(user))
-		checkHashed(t, testutil.Must(b.getEntry(user.DN))(t).GetAttribute(name), 1)
+		checkHashed(t, testutil.Must(b.getEntry(user.DN))(t).GetAttribute(stored), 1)
 
-		testutil.NoError(t, b.Modify(testAliceDN, []Modification{
-			{Type: ModDelete, Attribute: name, Values: []string{"Other-3"}},
-		}))
-		testutil.Equal(t, name+" after the delete", testutil.Must(b.getEntry(testAliceDN))(t).HasAttribute(name), false)
+		testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModDelete, name, "Other-3")}))
+		testutil.Equal(t, name+" after the delete", testutil.Must(b.getEntry(testAliceDN))(t).HasAttribute(stored), false)
 	}
 }
 

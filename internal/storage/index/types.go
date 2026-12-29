@@ -75,19 +75,17 @@ func NewEntry(dn string) *Entry {
 	}
 }
 
-// GetAttribute returns the values for the given attribute name (case-insensitive).
-// Returns nil if the attribute doesn't exist.
+// GetAttribute returns the values of the attribute with the name, in any case,
+// and with every option, such as "cn" and "cn;lang-tr" for the name "cn". A
+// search for "cn" finds both (RFC 4512, 2.5.2.1).
 func (e *Entry) GetAttribute(name string) [][]byte {
-	if e.Attributes == nil {
-		return nil
-	}
-	name = strings.ToLower(name)
-	for k, v := range e.Attributes {
-		if strings.ToLower(k) == name {
-			return v
+	var found [][]byte
+	for description, values := range e.Attributes {
+		if base, _, _ := strings.Cut(description, ";"); strings.EqualFold(base, name) {
+			found = append(found, values...)
 		}
 	}
-	return nil
+	return found
 }
 
 // HasAttribute returns true if the entry has the given attribute.

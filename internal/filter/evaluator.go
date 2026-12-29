@@ -2,6 +2,7 @@ package filter
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
@@ -11,9 +12,9 @@ type Evaluator struct {
 	schema *schema.Schema
 }
 
-// NewEvaluator creates a new filter evaluator with the given schema.
-// The schema is used for attribute syntax matching. If nil, default
-// case-insensitive string matching is used.
+// NewEvaluator creates a new filter evaluator with the given schema. The schema
+// knows the other names and the subtypes of an attribute. If nil, a filter finds
+// an attribute only by its own name.
 func NewEvaluator(s *schema.Schema) *Evaluator {
 	return &Evaluator{
 		schema: s,
@@ -127,23 +128,28 @@ func (e *Evaluator) evaluatePresent(attr string, entry *Entry) bool {
 	return len(values) > 0
 }
 
-// getAttributeValues retrieves attribute values from an entry.
-// Performs case-insensitive attribute name lookup.
+// getAttributeValues returns the values of the attribute and of its subtypes
+// (RFC 4512, 2.5). Without a schema it looks only for the name, in any case.
 func (e *Evaluator) getAttributeValues(attr string, entry *Entry) [][]byte {
-	// First try exact match
-	if values, ok := entry.Attributes[attr]; ok {
-		return values
-	}
-
-	// Try case-insensitive match
-	attrLower := normalizeAttributeName(attr)
-	for name, values := range entry.Attributes {
-		if normalizeAttributeName(name) == attrLower {
-			return values
+	covers := func(name string) bool { return strings.EqualFold(name, attr) }
+	if e.schema != nil {
+		wanted, known := e.schema.Describe(attr)
+		if !known {
+			return nil
+		}
+		covers = func(name string) bool {
+			description, known := e.schema.Describe(name)
+			return known && e.schema.Covers(wanted, description)
 		}
 	}
 
-	return nil
+	var found [][]byte
+	for name, values := range entry.Attributes {
+		if covers(name) {
+			found = append(found, values...)
+		}
+	}
+	return found
 }
 
 // GetSchema returns the evaluator's schema.

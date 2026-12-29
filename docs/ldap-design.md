@@ -85,8 +85,13 @@ A type has one canonical name: the first `NAME` of its definition. The server re
 
 - The database stores the canonical name in lowercase, with the options in lowercase and in alphabetical order.
 - LDAP and REST return the spelling of the definition, such as `givenName` and `objectClass`.
-- A request for `name` also finds its subtypes, such as `cn` and `sn`, and a request for `cn` also finds `cn;lang-tr` (RFC 4512, 2.5).
-- An unknown name is an error in a write (`undefinedAttributeType`). In a filter it makes the item undefined, and in the requested attributes it is ignored.
+- The server knows the options `lang-…` (RFC 3866) and `x-…`. A name with another option is an unknown name.
+- A write names one attribute exactly: deleting `cn` leaves `cn;lang-tr`. Two names of one attribute in a request are the same attribute, so a value may not come twice.
+- A filter, a compare and the requested attributes also find subtypes: `name` finds `cn` and `sn`, and `cn` finds `cn;lang-tr` (RFC 4512, 2.5). There, a language range such as `cn;lang-en-` finds every matching tag. Nothing can be stored under a range (RFC 3866, 3).
+- An unknown name is an error in a write and in a compare (`undefinedAttributeType`). In a filter it makes the item undefined, and in the requested attributes it is ignored.
+- An access rule can use any name of a type. It covers the attribute with all its options, but not the subtypes, so a rule for `name` does not cover `cn`.
+- Attributes with a certificate syntax are always returned with `;binary` (RFC 4523, 2). `binary` is not part of the name: `userCertificate` and `userCertificate;binary` are the same attribute (RFC 4522). For other syntaxes, `binary` is an unknown option.
+- An index holds the values of one type with all its options. It does not answer for a type that has subtypes; the search then reads the scope.
 
 ### Values
 

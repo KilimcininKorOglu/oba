@@ -58,7 +58,7 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 		if err := b.checkTree(oldDN, newDN, allowed); err != nil {
 			return nil, err
 		}
-		if err := rename(entry, newDN, req); err != nil {
+		if err := b.rename(entry, newDN, req); err != nil {
 			return nil, err
 		}
 		SetOperationalAttrs(entry, OpModify, bindDN)

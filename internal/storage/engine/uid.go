@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -165,12 +167,14 @@ func userUID(dn string, attrs map[string][][]byte) string {
 	return extractCanonicalUID(attrs)
 }
 
+// extractCanonicalUID returns the first uid. An option does not change the
+// attribute, so "uid;x-old" counts too, after the plain name.
 func extractCanonicalUID(attrs map[string][][]byte) string {
-	for name, values := range attrs {
-		if strings.ToLower(name) != "uid" {
+	for _, name := range slices.Sorted(maps.Keys(attrs)) {
+		if base, _, _ := strings.Cut(name, ";"); !strings.EqualFold(base, "uid") {
 			continue
 		}
-		for _, raw := range values {
+		for _, raw := range attrs[name] {
 			uid := strings.ToLower(strings.TrimSpace(string(raw)))
 			if uid != "" {
 				return uid

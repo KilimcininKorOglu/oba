@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
@@ -80,6 +81,14 @@ func openPeople(t *testing.T, dir string) (*ObaDB, []string) {
 				return err
 			}
 		}
+		// RFC 4512, 2.5.2.1: a search for cn finds the values with an option too.
+		tagged := person("uid=tagged,"+people, "Tag")
+		tagged.SetStringAttribute("cn;lang-tr", "Alice Smith")
+		tagged.SetStringAttribute("cn;x-a", "Zeki", "Alice Smith")
+		dns = append(dns, tagged.DN)
+		if err := db.Put(tx, tagged); err != nil {
+			return err
+		}
 		// Enough others that an index answers before a read of all entries.
 		for i := range 300 {
 			dn := fmt.Sprintf("uid=user%d,ou=many,%s", i, base)
@@ -125,8 +134,10 @@ var testFilters = map[string]*filter.Filter{
 	"approximate":         filter.NewApproxMatchFilter("cn", []byte("alice   smith")),
 }
 
+var evaluator = filter.NewEvaluator(schema.LoadDefaultSchema())
+
 func matches(f *filter.Filter, entry *storage.Entry) bool {
-	return f == nil || filter.NewEvaluator(nil).Evaluate(f, &filter.Entry{DN: entry.DN, Attributes: entry.Attributes})
+	return f == nil || evaluator.Evaluate(f, &filter.Entry{DN: entry.DN, Attributes: entry.Attributes})
 }
 
 func isInScope(t *testing.T, dn, base string, scope storage.Scope) bool {

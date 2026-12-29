@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -13,7 +14,7 @@ import (
 func TestClientsCannotSetTheAttributesOfTheServer(t *testing.T) {
 	for _, name := range []string{
 		"entryUUID", "ENTRYUUID", "entryUUID;x-option", "creatorsName", "createTimestamp",
-		"modifiersName", "modifyTimestamp", "entryDN", "structuralObjectClass",
+		"modifiersName", "modifyTimestamp", "entryDN", "structuralObjectClass", "2.5.18.3",
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newDirectory(t)
@@ -21,11 +22,13 @@ func TestClientsCannotSetTheAttributesOfTheServer(t *testing.T) {
 			added := newUser(testCarolDN, "carol")
 			added.SetAttribute(name, "forged")
 			checkUnchanged(t, b, func() {
+				// RFC 4514, 3: the name of an entry has no options.
+				base, _, _ := strings.Cut(name, ";")
 				for operation, err := range map[string]error{
 					"add":     root.Add(added),
 					"replace": root.Modify(testAliceDN, []Modification{change(ModReplace, name, "forged")}),
 					"delete":  root.Modify(testAliceDN, []Modification{change(ModDelete, name)}),
-					"rename":  root.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: name + "=forged"}),
+					"rename":  root.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: base + "=forged"}),
 				} {
 					if !errors.Is(err, ErrReadOnlyAttribute) {
 						t.Errorf("%s = %v, want %v", operation, err, ErrReadOnlyAttribute)
