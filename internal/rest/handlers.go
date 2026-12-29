@@ -227,30 +227,33 @@ func (h *Handlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
+// entryDN returns the DN in the path of the request. The router has decoded it.
+// Without a DN it writes the error and returns false.
+func entryDN(w http.ResponseWriter, r *http.Request) (string, bool) {
+	dn := Param(r, "dn")
+	if dn == "" {
+		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
+	}
+	return dn, dn != ""
+}
+
 // HandleGetEntry handles GET /api/v1/entries/{dn}
 func (h *Handlers) HandleGetEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
-		return
-	}
-
-	entry, err := h.session(r).Get(decodedDN)
+	entry, err := h.session(r).Get(dn)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "get entry", "dn", decodedDN)
+	h.auditLog(r, "get entry", "dn", dn)
 	writeJSON(w, http.StatusOK, convertEntry(entry))
 }
 
@@ -431,15 +434,8 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 	h.modifyCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
-		return
-	}
-
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
@@ -455,14 +451,14 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.session(r).Modify(decodedDN, changes); err != nil {
+	if err := h.session(r).Modify(dn, changes); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "entry modified", "dn", decodedDN, "changes", len(changes))
-	h.writeEntry(w, r, http.StatusOK, decodedDN)
+	h.auditLog(r, "entry modified", "dn", dn, "changes", len(changes))
+	h.writeEntry(w, r, http.StatusOK, dn)
 }
 
 // HandleDeleteEntry handles DELETE /api/v1/entries/{dn}
@@ -470,25 +466,18 @@ func (h *Handlers) HandleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 	h.deleteCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
-		return
-	}
-
-	if err := h.session(r).Delete(decodedDN); err != nil {
+	if err := h.session(r).Delete(dn); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "entry deleted", "dn", decodedDN)
+	h.auditLog(r, "entry deleted", "dn", dn)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -496,15 +485,8 @@ func (h *Handlers) HandleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
-		return
-	}
-
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
@@ -512,13 +494,13 @@ func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
 		{Type: backend.ModReplace, Attribute: "obaDisabled", Values: []string{"TRUE"}},
 	}
 
-	if err := h.session(r).Modify(decodedDN, changes); err != nil {
+	if err := h.session(r).Modify(dn, changes); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "user disabled", "dn", decodedDN)
+	h.auditLog(r, "user disabled", "dn", dn)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "disabled": true})
 }
 
@@ -526,28 +508,21 @@ func (h *Handlers) HandleDisableEntry(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
-		return
-	}
-
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
 	// A replace without values allows that the account is not disabled.
 	changes := []backend.Modification{{Type: backend.ModReplace, Attribute: "obaDisabled"}}
 
-	if err := h.session(r).Modify(decodedDN, changes); err != nil {
+	if err := h.session(r).Modify(dn, changes); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "user enabled", "dn", decodedDN)
+	h.auditLog(r, "user enabled", "dn", dn)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "disabled": false})
 }
 
@@ -555,25 +530,18 @@ func (h *Handlers) HandleEnableEntry(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
-		return
-	}
-
-	if err := h.session(r).UnlockAccount(decodedDN); err != nil {
+	if err := h.session(r).UnlockAccount(dn); err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	h.auditLog(r, "account unlocked", "dn", decodedDN)
+	h.auditLog(r, "account unlocked", "dn", dn)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "locked": false})
 }
 
@@ -581,41 +549,27 @@ func (h *Handlers) HandleUnlockEntry(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandleGetLockStatus(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
-		return
-	}
-
-	locked, err := h.session(r).LockStatus(decodedDN)
+	locked, err := h.session(r).LockStatus(dn)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"dn": decodedDN, "locked": locked})
+	writeJSON(w, http.StatusOK, map[string]any{"dn": dn, "locked": locked})
 }
 
 // HandleModifyDN handles POST /api/v1/entries/{dn}/move
 func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
-	dn := Param(r, "dn")
-	if dn == "" {
-		writeError(w, http.StatusBadRequest, "missing_dn", "DN is required")
-		return
-	}
-
-	decodedDN, err := url.PathUnescape(dn)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_dn", "invalid DN encoding")
+	dn, ok := entryDN(w, r)
+	if !ok {
 		return
 	}
 
@@ -632,7 +586,7 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 
 	// Use backend's ModifyDN which handles cluster mode atomically
 	modifyReq := &backend.ModifyDNRequest{
-		DN:           decodedDN,
+		DN:           dn,
 		NewRDN:       req.NewRDN,
 		DeleteOldRDN: req.DeleteOldRDN,
 		NewSuperior:  req.NewSuperior,
@@ -645,9 +599,9 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Calculate new DN for response
-	newDN := calculateNewDN(decodedDN, req.NewRDN, req.NewSuperior)
+	newDN := calculateNewDN(dn, req.NewRDN, req.NewSuperior)
 
-	h.auditLog(r, "entry moved", "oldDN", decodedDN, "newDN", newDN)
+	h.auditLog(r, "entry moved", "oldDN", dn, "newDN", newDN)
 	w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(newDN))
 	h.writeEntry(w, r, http.StatusOK, newDN)
 }

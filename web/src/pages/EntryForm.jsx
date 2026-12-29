@@ -5,13 +5,14 @@ import api from '../api/client';
 import Header from '../components/Header';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useToast } from '../context/ToastContext';
+import { useEntryDN } from '../hooks/useEntryDN';
 
 export default function EntryForm() {
   const { dn } = useParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const isEdit = !!dn;
-  const decodedDN = dn ? decodeURIComponent(dn) : '';
+  const decodedDN = useEntryDN();
 
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);

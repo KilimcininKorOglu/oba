@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Edit, Trash2, Move, Key } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -7,6 +7,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import { useToast } from '../context/ToastContext';
+import { useEntryDN } from '../hooks/useEntryDN';
 import { formatDate } from '../utils/dateFormat';
 
 const formatLdapTimestamp = (value) => {
@@ -40,7 +41,7 @@ const isTimestampAttribute = (key) => {
 };
 
 export default function EntryDetail() {
-  const { dn } = useParams();
+  const decodedDN = useEntryDN();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [entry, setEntry] = useState(null);
@@ -51,8 +52,6 @@ export default function EntryDetail() {
   const [moveData, setMoveData] = useState({ newRDN: '', newSuperior: '', deleteOldRDN: true });
   const [passwordData, setPasswordData] = useState({ newPassword: '', confirmPassword: '' });
   const [passwordError, setPasswordError] = useState('');
-
-  const decodedDN = decodeURIComponent(dn);
 
   useEffect(() => {
     const fetchEntry = async () => {

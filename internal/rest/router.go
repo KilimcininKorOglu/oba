@@ -3,6 +3,7 @@ package rest
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -97,7 +98,7 @@ func (r *Router) find(req *http.Request) (http.Handler, map[string]string) {
 		if route.Method != req.Method && req.Method != http.MethodOptions {
 			continue
 		}
-		params, ok := matchPattern(route.Pattern, req.URL.Path)
+		params, ok := matchPattern(route.Pattern, req.URL.EscapedPath())
 		if !ok {
 			continue
 		}
@@ -115,7 +116,8 @@ func withParams(ctx context.Context, params map[string]string) context.Context {
 	return context.WithValue(ctx, paramsKey{}, params)
 }
 
-// Param retrieves a URL parameter from context.
+// Param returns a parameter of the path, decoded. Do not decode it again: the
+// value itself can hold a percent sign (RFC 3986, 2.4).
 func Param(r *http.Request, name string) string {
 	params, ok := r.Context().Value(paramsKey{}).(map[string]string)
 	if !ok {
@@ -124,9 +126,10 @@ func Param(r *http.Request, name string) string {
 	return params[name]
 }
 
-// matchPattern matches a URL pattern with path parameters. The path can end with
-// one slash more than the pattern. All other slashes count, because the access
-// checks of the middleware compare the start of the path.
+// matchPattern matches a URL pattern with path parameters. The path is in its
+// escaped form and is decoded after the split, so a parameter can hold a slash.
+// The path can end with one slash more than the pattern. All other slashes count,
+// because the access checks of the middleware compare the start of the path.
 func matchPattern(pattern, path string) (map[string]string, bool) {
 	patternParts := strings.Split(pattern, "/")
 	pathParts := strings.Split(strings.TrimSuffix(path, "/"), "/")
@@ -138,10 +141,14 @@ func matchPattern(pattern, path string) (map[string]string, bool) {
 	params := make(map[string]string)
 
 	for i, part := range patternParts {
+		value, err := url.PathUnescape(pathParts[i])
+		if err != nil {
+			return nil, false
+		}
 		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
 			paramName := part[1 : len(part)-1]
-			params[paramName] = pathParts[i]
-		} else if part != pathParts[i] {
+			params[paramName] = value
+		} else if part != value {
 			return nil, false
 		}
 	}
