@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -194,26 +195,53 @@ func (s *LDAPServer) setupDirectory() error {
 }
 
 // setupTLS loads the certificate, if there is one. Each handshake asks for the
-// certificate, because ReloadTLSCert replaces it while the server runs. A server
-// with a certificate offers StartTLS too.
+// present files, because loadTLS replaces them while the server runs. A server
+// with a certificate offers StartTLS too. Only LDAP asks for the certificate of a
+// client, because a browser would ask its user for one.
 func (s *LDAPServer) setupTLS() error {
-	certFile, keyFile := s.config.Server.TLSCert, s.config.Server.TLSKey
-	if certFile == "" || keyFile == "" {
+	if s.config.Server.TLSCert == "" || s.config.Server.TLSKey == "" {
 		if !s.config.Security.AllowPlaintextBind {
 			s.logger.WithSource("system").Warn("no TLS certificate: LDAP refuses every login with a password",
 				"settings", "server.tlsCert, server.tlsKey, security.allowPlaintextBind")
 		}
 		return nil
 	}
-	tlsConfig, err := server.LoadTLSConfig(server.NewTLSConfig().WithCertFile(certFile, keyFile))
+	if err := s.loadTLS(&s.config.Server); err != nil {
+		return err
+	}
+	s.ldapTLS = &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return s.presentTLS.Load(), nil },
+	}
+	s.restTLS = s.presentTLS.Load().Clone()
+	s.restTLS.ClientAuth, s.restTLS.ClientCAs, s.restTLS.Certificates = tls.NoClientCert, nil, nil
+	s.restTLS.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return &s.presentTLS.Load().Certificates[0], nil
+	}
+	return s.handler.Extended().Register(server.NewStartTLSHandler(s.ldapTLS))
+}
+
+// loadTLS makes new connections use the certificate, the key and the client CA of
+// the configuration. After an error the old ones stay.
+func (s *LDAPServer) loadTLS(cfg *config.ServerConfig) error {
+	files := server.NewTLSConfig().WithCertFile(cfg.TLSCert, cfg.TLSKey)
+	if cfg.TLSClientCA != "" {
+		// The path comes from the configuration of the operator.
+		authority, err := os.ReadFile(cfg.TLSClientCA) // #nosec G304
+		if err != nil {
+			return fmt.Errorf("failed to read the client CA: %w", err)
+		}
+		if len(authority) == 0 {
+			return fmt.Errorf("client CA %s: %w", cfg.TLSClientCA, server.ErrInvalidClientCAPEM)
+		}
+		files.WithClientCAPEM(authority).WithClientAuth(tls.VerifyClientCertIfGiven)
+	}
+	loaded, err := server.LoadTLSConfig(files)
 	if err != nil {
 		return fmt.Errorf("failed to load TLS config: %w", err)
 	}
-	s.tlsCert.Store(&tlsConfig.Certificates[0])
-	tlsConfig.Certificates = nil
-	tlsConfig.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return s.tlsCert.Load(), nil }
-	s.tlsConfig = tlsConfig
-	return s.handler.Extended().Register(server.NewStartTLSHandler(tlsConfig))
+	s.presentTLS.Store(loaded)
+	return nil
 }
 
 // setupACL loads the ACL and makes the backend obey it. Without rules the
@@ -307,7 +335,7 @@ func (s *LDAPServer) setupREST() error {
 	s.restServer = rest.NewServer(&rest.ServerConfig{
 		Address:      cfg.Address,
 		TLSAddress:   cfg.TLSAddress,
-		TLSConfig:    s.tlsConfig,
+		TLSConfig:    s.restTLS,
 		TokenKey:     s.tokenKey(cfg.JWTSecret),
 		TokenTTL:     cfg.TokenTTL,
 		RateLimit:    cfg.RateLimit,

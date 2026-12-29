@@ -169,6 +169,11 @@ func validateTLSPair(config *ServerConfig) []error {
 			Field:   "server.tlsKey",
 			Message: "TLS key is required when TLS certificate is specified",
 		}}
+	case config.TLSClientCA != "" && config.TLSCert == "":
+		return []error{ValidationError{
+			Field:   "server.tlsClientCA",
+			Message: "a client CA needs a TLS certificate and a key of the server",
+		}}
 	default:
 		return nil
 	}

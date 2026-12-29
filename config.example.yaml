@@ -11,6 +11,9 @@ server:
   tlsCert: ""
   # Path to TLS private key file
   tlsKey: ""
+  # Path to the CA file that signs the certificates of LDAP clients, for a login
+  # without a password (SASL EXTERNAL). Empty: the server asks for none.
+  tlsClientCA: ""
   # Maximum open LDAP and LDAPS connections together (0: no limit)
   maxConnections: 10000
   # Longest time for a started message or a TLS handshake to arrive (0: no limit)

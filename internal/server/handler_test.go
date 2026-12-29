@@ -34,9 +34,9 @@ func TestHandlerSetBindHandler(t *testing.T) {
 	handler := NewHandler()
 	called := false
 
-	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *OperationResult {
+	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *BindResult {
 		called = true
-		return &OperationResult{ResultCode: ldap.ResultSuccess}
+		return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}}
 	})
 
 	result := handler.HandleBind(nil, &ldap.BindRequest{})

@@ -27,12 +27,12 @@
 //
 //	handler := server.NewHandler()
 //
-//	handler.SetBindHandler(func(conn *server.Connection, req *ldap.BindRequest) *server.OperationResult {
+//	handler.SetBindHandler(func(conn *server.Connection, req *ldap.BindRequest) *server.BindResult {
 //	    // Authenticate user
-//	    if req.Name == "cn=admin,dc=example,dc=com" && verifyPassword(req.Password) {
-//	        return &server.OperationResult{ResultCode: ldap.ResultSuccess}
+//	    if req.Name == "cn=admin,dc=example,dc=com" && verifyPassword(req.SimplePassword) {
+//	        return &server.BindResult{User: req.Name}
 //	    }
-//	    return &server.OperationResult{ResultCode: ldap.ResultInvalidCredentials}
+//	    return server.RefuseBind(ldap.ResultInvalidCredentials, "invalid credentials")
 //	})
 //
 //	handler.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {

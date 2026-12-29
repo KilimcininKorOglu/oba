@@ -28,6 +28,7 @@ var sectionSettings = map[string]map[string]setting{
 		"writeTimeout":   durationSetting(func(c *Config) *time.Duration { return &c.Server.WriteTimeout }),
 		"tlsCert":        stringSetting(func(c *Config) *string { return &c.Server.TLSCert }),
 		"tlsKey":         stringSetting(func(c *Config) *string { return &c.Server.TLSKey }),
+		"tlsClientCA":    stringSetting(func(c *Config) *string { return &c.Server.TLSClientCA }),
 	},
 	"security.ratelimit": {
 		"enabled":         boolSetting(func(c *Config) *bool { return &c.Security.RateLimit.Enabled }),

@@ -151,8 +151,8 @@ func TestConnectionLoggingBindSuccess(t *testing.T) {
 	mockConn := newMockConn()
 	logger := newTestLogger()
 	handler := NewHandler()
-	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *OperationResult {
-		return &OperationResult{ResultCode: ldap.ResultSuccess}
+	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *BindResult {
+		return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}, User: req.Name}
 	})
 	server := &Server{
 		Handler: handler,
@@ -195,11 +195,8 @@ func TestConnectionLoggingBindFailure(t *testing.T) {
 	mockConn := newMockConn()
 	logger := newTestLogger()
 	handler := NewHandler()
-	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *OperationResult {
-		return &OperationResult{
-			ResultCode:        ldap.ResultInvalidCredentials,
-			DiagnosticMessage: "invalid password",
-		}
+	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *BindResult {
+		return RefuseBind(ldap.ResultInvalidCredentials, "invalid password")
 	})
 	server := &Server{
 		Handler: handler,

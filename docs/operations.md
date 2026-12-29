@@ -247,6 +247,7 @@ Many configuration settings support hot reload without server restart.
 | `server.readTimeout`        | Yes        | File watcher / REST API |
 | `server.writeTimeout`       | Yes        | File watcher / REST API |
 | `server.tlsCert/tlsKey`     | Yes        | File watcher / REST API |
+| `server.tlsClientCA`        | Yes        | File watcher / REST API |
 | `security.rateLimit.*`      | Yes        | File watcher / REST API |
 | `security.passwordPolicy.*` | Yes        | File watcher / REST API |
 | `rest.rateLimit`            | Yes        | File watcher / REST API |

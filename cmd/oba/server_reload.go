@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
-	"fmt"
 	"slices"
 	"time"
 
@@ -81,16 +79,6 @@ func (s *LDAPServer) GetWriteTimeout() time.Duration {
 	return s.writeTimeout
 }
 
-// ReloadTLSCert makes new connections use the certificate and key of the files.
-func (s *LDAPServer) ReloadTLSCert(certFile, keyFile string) error {
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return fmt.Errorf("failed to load TLS certificate: %w", err)
-	}
-	s.tlsCert.Store(&cert)
-	return nil
-}
-
 // handleConfigReload applies the settings that differ between two versions of the
 // config. The config manager keeps the current version; s.config stays the one
 // that the server started with.
@@ -132,18 +120,18 @@ func (s *LDAPServer) reloadServerSettings(oldCfg, newCfg *config.Config) {
 }
 
 func (s *LDAPServer) reloadTLS(oldCfg, newCfg *config.Config) {
-	certFile, keyFile := newCfg.Server.TLSCert, newCfg.Server.TLSKey
-	if oldCfg.Server.TLSCert == certFile && oldCfg.Server.TLSKey == keyFile {
+	oldServer, newServer := &oldCfg.Server, &newCfg.Server
+	if oldServer.TLSCert == newServer.TLSCert && oldServer.TLSKey == newServer.TLSKey && oldServer.TLSClientCA == newServer.TLSClientCA {
 		return
 	}
-	if certFile == "" || keyFile == "" {
+	if newServer.TLSCert == "" || newServer.TLSKey == "" {
 		return
 	}
-	if err := s.ReloadTLSCert(certFile, keyFile); err != nil {
-		s.logger.Error("failed to reload TLS certificate", "error", err)
+	if err := s.loadTLS(newServer); err != nil {
+		s.logger.Error("failed to reload the TLS certificates", "error", err)
 		return
 	}
-	s.logger.Info("TLS certificate reloaded")
+	s.logger.Info("TLS certificates reloaded")
 }
 
 func (s *LDAPServer) reloadSecurity(oldCfg, newCfg *config.Config) {

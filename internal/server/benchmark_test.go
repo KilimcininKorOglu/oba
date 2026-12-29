@@ -103,10 +103,8 @@ func BenchmarkSearchSubtree(b *testing.B) {
 // BenchmarkBind benchmarks bind operations.
 func BenchmarkBind(b *testing.B) {
 	handler := NewHandler()
-	handler.SetBindHandler(func(_ *Connection, _ *ldap.BindRequest) *OperationResult {
-		return &OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+	handler.SetBindHandler(func(_ *Connection, req *ldap.BindRequest) *BindResult {
+		return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}, User: req.Name}
 	})
 
 	conn := createBenchmarkConnection(handler)

@@ -27,7 +27,6 @@ import (
 // is only in the session of a user, which checks the access rights.
 type directory interface {
 	backend.Backend
-	ParseDN(dn string) (schema.DN, error)
 	MovedDN(req *backend.ModifyDNRequest) (string, error)
 	Stats() *storage.EngineStats
 	GetLockedAccountCount() (int, error)

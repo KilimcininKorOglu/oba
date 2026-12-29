@@ -62,15 +62,7 @@ func main() {
 	// Create handler with custom bind and search handlers
 	handler := server.NewHandler()
 
-	handler.SetBindHandler(func(conn *server.Connection, req *ldap.BindRequest) *server.OperationResult {
-		if err := be.Bind(req.Name, string(req.SimplePassword)); err != nil {
-			return &server.OperationResult{
-				ResultCode:        ldap.ResultInvalidCredentials,
-				DiagnosticMessage: err.Error(),
-			}
-		}
-		return &server.OperationResult{ResultCode: ldap.ResultSuccess}
-	})
+	handler.SetBindHandler(be.handleBind)
 
 	handler.SetSearchHandler(func(_ context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		// Convert LDAP filter to internal filter
@@ -172,6 +164,16 @@ func (b *simpleBackend) Bind(dn, password string) error {
 	}
 
 	return fmt.Errorf("invalid credentials")
+}
+
+func (b *simpleBackend) handleBind(_ *server.Connection, req *ldap.BindRequest) *server.BindResult {
+	if req.AuthMethod != ldap.AuthMethodSimple {
+		return server.RefuseBind(ldap.ResultAuthMethodNotSupported, "only a simple bind is supported")
+	}
+	if err := b.Bind(req.Name, string(req.SimplePassword)); err != nil {
+		return server.RefuseBind(ldap.ResultInvalidCredentials, err.Error())
+	}
+	return &server.BindResult{User: req.Name}
 }
 
 func (b *simpleBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*backend.Entry, error) {

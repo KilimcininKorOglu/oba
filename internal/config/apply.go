@@ -113,6 +113,7 @@ func applyServerConfig(node *yamlNode, config *ServerConfig) error {
 		"tlsAddress":     setString(&config.TLSAddress),
 		"tlsCert":        setString(&config.TLSCert),
 		"tlsKey":         setString(&config.TLSKey),
+		"tlsClientCA":    setString(&config.TLSClientCA),
 		"maxConnections": setInt(&config.MaxConnections),
 		"readTimeout":    setDuration(&config.ReadTimeout),
 		"writeTimeout":   setDuration(&config.WriteTimeout),

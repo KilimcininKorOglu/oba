@@ -27,6 +27,7 @@ func (c *Config) ResolvePaths() error {
 		&c.Storage.WALDir,
 		&c.Server.TLSCert,
 		&c.Server.TLSKey,
+		&c.Server.TLSClientCA,
 		&c.Security.Encryption.KeyFile,
 		&c.ACLFile,
 		&c.Server.PIDFile,
@@ -53,6 +54,7 @@ type ServerConfig struct {
 	TLSAddress     string        `yaml:"tlsAddress"`
 	TLSCert        string        `yaml:"tlsCert"`
 	TLSKey         string        `yaml:"tlsKey"`
+	TLSClientCA    string        `yaml:"tlsClientCA"` // Signs the certificates of LDAP clients
 	MaxConnections int           `yaml:"maxConnections"`
 	ReadTimeout    time.Duration `yaml:"readTimeout"`
 	WriteTimeout   time.Duration `yaml:"writeTimeout"`

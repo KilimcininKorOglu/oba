@@ -48,7 +48,8 @@ func (a AuthMethod) String() string {
 type SASLCredentials struct {
 	// Mechanism is the SASL mechanism name (e.g., "PLAIN", "GSSAPI")
 	Mechanism string
-	// Credentials is the optional SASL credentials
+	// Credentials are nil when the client sent none, which differs from an empty
+	// value (RFC 4513, 5.2.1.3).
 	Credentials []byte
 }
 
@@ -197,7 +198,7 @@ func (r *BindRequest) Encode() ([]byte, error) {
 		}
 
 		// Write optional credentials
-		if len(r.SASLCredentials.Credentials) > 0 {
+		if r.SASLCredentials.Credentials != nil {
 			if err := saslEncoder.WriteOctetString(r.SASLCredentials.Credentials); err != nil {
 				return nil, err
 			}

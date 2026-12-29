@@ -64,6 +64,22 @@ A connection without a request stays open, because connection pools and persiste
 
 The server refuses a bind with a password on a connection without TLS with `confidentialityRequired`, before it looks at the password (RFC 4513, 2 and 6.3.3). `security.allowPlaintextBind: true` turns this off. The Docker files for tests set it, because they have no certificate for LDAP.
 
+### SASL
+
+The bind handler decides which user is logged in. The name in a SASL bind request has no effect (RFC 4513, 5.2.1.2). The server supports two mechanisms and shows in `supportedSASLMechanisms` only those that the present connection can use:
+
+| Mechanism                | Needs                                           | Without it                    |
+|--------------------------|-------------------------------------------------|-------------------------------|
+| `EXTERNAL` (RFC 4422, A) | TLS and a certificate that the client CA signed | `inappropriateAuthentication` |
+| `PLAIN` (RFC 4616)       | TLS, also with `security.allowPlaintextBind`    | `confidentialityRequired`     |
+
+`server.tlsClientCA` names the file with the client CA. With it, the server asks each LDAP client for a certificate. A client without one can still connect and log in with a password. A certificate that the CA did not sign, or that has expired, ends the handshake. The REST API does not ask for a certificate.
+
+- `EXTERNAL`: the subject of the certificate, from its last part to its first, is the DN of the user. An entry with this DN must exist, and no administrator may have closed it. The root account of the configuration has no entry, so it cannot log in this way. Failed logins with a password do not lock this way in, and a login with a certificate does not reset their count.
+- `PLAIN`: the authentication identity is the DN of the user, with or without `dn:` before it. The login then follows the same path as a simple bind, with the same lock and the same count of failed logins. The password is compared as it is, without SASLprep, as in a simple bind. A request without credentials gets an empty challenge with `saslBindInProgress`.
+- An authorization identity must name the user who logs in, as `dn:` and the DN in any spelling. Every other one is refused. An empty identity is never an anonymous login.
+- A refused login gives `invalidCredentials`.
+
 ## Schema
 
 ### Definitions

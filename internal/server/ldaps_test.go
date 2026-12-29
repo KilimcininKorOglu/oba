@@ -362,16 +362,11 @@ func TestLDAPSListener_LDAPOperations(t *testing.T) {
 
 	// Set up a bind handler that accepts anonymous binds
 	handler := NewHandler()
-	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *OperationResult {
+	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *BindResult {
 		if req.IsAnonymous() {
-			return &OperationResult{
-				ResultCode: ldap.ResultSuccess,
-			}
+			return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}}
 		}
-		return &OperationResult{
-			ResultCode:        ldap.ResultInvalidCredentials,
-			DiagnosticMessage: "invalid credentials",
-		}
+		return RefuseBind(ldap.ResultInvalidCredentials, "invalid credentials")
 	})
 	server.SetHandler(handler)
 

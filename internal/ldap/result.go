@@ -97,7 +97,7 @@ func (r *BindResponse) Encode() ([]byte, error) {
 	}
 
 	// Write serverSaslCreds [7] if present
-	if len(r.ServerSASLCreds) > 0 {
+	if r.ServerSASLCreds != nil {
 		if err := encoder.WriteTaggedValue(ContextTagServerSASLCreds, false, r.ServerSASLCreds); err != nil {
 			return nil, err
 		}

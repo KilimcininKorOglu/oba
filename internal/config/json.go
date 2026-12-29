@@ -30,6 +30,7 @@ type ServerConfigJSON struct {
 	WriteTimeout   string `json:"writeTimeout"`
 	TLSCert        string `json:"tlsCert,omitempty"`
 	TLSKey         string `json:"tlsKey,omitempty"`
+	TLSClientCA    string `json:"tlsClientCA,omitempty"`
 }
 
 // LogConfigJSON represents logging config in JSON.
@@ -132,6 +133,7 @@ func serverJSON(c *ServerConfig) ServerConfigJSON {
 		WriteTimeout:   c.WriteTimeout.String(),
 		TLSCert:        c.TLSCert,
 		TLSKey:         c.TLSKey,
+		TLSClientCA:    c.TLSClientCA,
 	}
 }
 

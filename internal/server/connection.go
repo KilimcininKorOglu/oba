@@ -293,9 +293,9 @@ func (c *Connection) handleBind(msg *request) *ldap.LDAPMessage {
 			"error", err.Error(),
 			"message_id", msg.MessageID)
 		if errors.Is(err, ldap.ErrUnknownAuthMethod) { // RFC 4511, 4.2: more choices can exist.
-			return c.createBindResponse(msg.MessageID, ldap.ResultAuthMethodNotSupported, "", "unknown authentication method")
+			return c.createBindResponse(msg.MessageID, RefuseBind(ldap.ResultAuthMethodNotSupported, "unknown authentication method"))
 		}
-		return c.createBindResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid bind request")
+		return c.createBindResponse(msg.MessageID, RefuseBind(ldap.ResultProtocolError, "invalid bind request"))
 	}
 
 	c.logger.Debug("bind request",
@@ -304,25 +304,25 @@ func (c *Connection) handleBind(msg *request) *ldap.LDAPMessage {
 		"auth_method", req.AuthMethod.String(),
 		"message_id", msg.MessageID)
 
-	// Call the handler
 	result := c.handler.HandleBind(c, req)
-
-	// Update connection state on successful bind
-	if result.ResultCode == ldap.ResultSuccess {
-		c.setUser(req.Name, !req.IsAnonymous())
-
+	switch result.ResultCode {
+	case ldap.ResultSuccess:
+		c.setUser(result.User, result.User != "")
 		c.logger.Info("bind successful",
-			"dn", req.Name,
+			"dn", result.User,
+			"auth_method", req.AuthMethod.String(),
 			"duration_ms", time.Since(start).Milliseconds())
-	} else {
+	case ldap.ResultSASLBindInProgress:
+		c.logger.Debug("bind waits for the credentials", "message_id", msg.MessageID)
+	default:
 		c.logger.Warn("bind failed",
-			"dn", req.Name,
+			"dn", result.User,
+			"auth_method", req.AuthMethod.String(),
 			"result_code", result.ResultCode.String(),
 			"error", result.DiagnosticMessage,
 			"duration_ms", time.Since(start).Milliseconds())
 	}
-
-	return c.createBindResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return c.createBindResponse(msg.MessageID, result)
 }
 
 // handleSearch handles a search request.
@@ -792,7 +792,7 @@ func (c *Connection) LocalAddr() net.Addr {
 // createErrorResponse creates a generic error response.
 func (c *Connection) createErrorResponse(messageID int, resultCode ldap.ResultCode, diagnosticMessage string) *ldap.LDAPMessage {
 	// Create a generic response - use BindResponse as a fallback
-	return c.createBindResponse(messageID, resultCode, "", diagnosticMessage)
+	return c.createBindResponse(messageID, RefuseBind(resultCode, diagnosticMessage))
 }
 
 // createBindResponse creates a BindResponse message.
@@ -802,22 +802,28 @@ func (c *Connection) createErrorResponse(messageID int, resultCode ldap.ResultCo
 //	serverSaslCreds    [7] OCTET STRING OPTIONAL
 //
 // }
-func (c *Connection) createBindResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
+func (c *Connection) createBindResponse(messageID int, result *BindResult) *ldap.LDAPMessage {
 	encoder := ber.NewBEREncoder(128)
 
 	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
+	if err := encoder.WriteEnumerated(int64(result.ResultCode)); err != nil {
 		return nil
 	}
 
 	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
+	if err := encoder.WriteOctetString([]byte(result.MatchedDN)); err != nil {
 		return nil
 	}
 
 	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
+	if err := encoder.WriteOctetString([]byte(result.DiagnosticMessage)); err != nil {
 		return nil
+	}
+
+	if result.SASLCredentials != nil {
+		if err := encoder.WriteTaggedValue(ldap.ContextTagServerSASLCreds, false, result.SASLCredentials); err != nil {
+			return nil
+		}
 	}
 
 	return &ldap.LDAPMessage{
@@ -1072,14 +1078,14 @@ func (c *Connection) RequestID() string {
 }
 
 // SetTLS sets whether the connection is using TLS, and keeps the certificate of
-// the client, if it sent one.
+// the client, if an authority of the server signed it. The handshake must be over.
 func (c *Connection) SetTLS(isTLS bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.isTLS, c.clientCert = isTLS, nil
 	if tlsConn, ok := c.conn.(*tls.Conn); ok && isTLS {
-		if certs := tlsConn.ConnectionState().PeerCertificates; len(certs) > 0 {
-			c.clientCert = certs[0]
+		if chains := tlsConn.ConnectionState().VerifiedChains; len(chains) > 0 {
+			c.clientCert = chains[0][0]
 		}
 	}
 }
@@ -1091,9 +1097,8 @@ func (c *Connection) IsTLS() bool {
 	return c.isTLS
 }
 
-// GetClientCertificate returns the client certificate if one was provided during
-// the TLS handshake. Returns nil if no client certificate was provided or if
-// the connection is not using TLS.
+// GetClientCertificate returns the verified certificate of the client, or nil when
+// there is none.
 func (c *Connection) GetClientCertificate() *x509.Certificate {
 	c.mu.Lock()
 	defer c.mu.Unlock()

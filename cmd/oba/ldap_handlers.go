@@ -49,7 +49,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 	h.SetBindHandler(handlers.bind)
 	h.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		if server.IsRootDSESearch(req) {
-			entry := server.FilterRootDSEAttributes(rootDSE.GetSearchEntry(), req.Attributes, req.TypesOnly)
+			entry := server.FilterRootDSEAttributes(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req.Attributes, req.TypesOnly)
 			return &server.SearchResult{OperationResult: *operationResult(nil), Entries: []*server.SearchEntry{entry}}
 		}
 		return handlers.search(ctx, conn, req)
@@ -137,57 +137,6 @@ func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
 		ResultCode:        ldap.ResultStrongerAuthRequired,
 		DiagnosticMessage: "the login is not valid any more",
 	}
-}
-
-// refuseBind returns the reason why a bind request cannot be a login at all, or
-// nil. Such a request is no failed login of the account that it names. A
-// password needs a confidential connection.
-func refuseBind(req *ldap.BindRequest, confidential bool) *server.OperationResult {
-	refuse := func(code ldap.ResultCode, message string) *server.OperationResult {
-		return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
-	}
-	switch {
-	case req.Version != server.LDAPVersion3:
-		return refuse(ldap.ResultProtocolError, "only LDAP version 3 is supported")
-	case req.AuthMethod != ldap.AuthMethodSimple:
-		return refuse(ldap.ResultAuthMethodNotSupported, "the SASL mechanism is not supported")
-	case len(req.SimplePassword) > 0 && !confidential:
-		return refuse(ldap.ResultConfidentialityRequired, "a login with a password needs a TLS connection")
-	case req.Name != "" && len(req.SimplePassword) == 0:
-		// RFC 4513, 5.1.2: a client could take the success for a login.
-		return refuse(ldap.ResultUnwillingToPerform, "a login needs a password")
-	case req.Name == "" && len(req.SimplePassword) > 0:
-		return refuse(ldap.ResultInvalidCredentials, "a login needs a name")
-	}
-	return nil
-}
-
-func (h *ldapHandlers) bind(conn *server.Connection, req *ldap.BindRequest) *server.OperationResult {
-	if refusal := refuseBind(req, h.allowPlaintextBind || conn.IsTLS()); refusal != nil {
-		return refusal
-	}
-	if req.IsAnonymous() {
-		return operationResult(nil)
-	}
-
-	// Check if account is locked
-	if h.backend.IsAccountLocked(req.Name) {
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultInvalidCredentials,
-			DiagnosticMessage: "account is locked due to too many failed attempts",
-		}
-	}
-
-	if err := h.backend.Bind(req.Name, string(req.SimplePassword)); err != nil {
-		h.backend.RecordAuthFailure(req.Name)
-		return &server.OperationResult{
-			ResultCode:        ldap.ResultInvalidCredentials,
-			DiagnosticMessage: "invalid credentials",
-		}
-	}
-
-	h.backend.RecordAuthSuccess(req.Name)
-	return operationResult(nil)
 }
 
 func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {

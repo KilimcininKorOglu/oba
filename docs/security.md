@@ -33,6 +33,35 @@ The `-ZZ` flag requires StartTLS to succeed. Use `-Z` to attempt StartTLS but co
 
 **Note:** StartTLS is automatically supported when TLS certificates are configured. No additional configuration is required. The root DSE then lists `1.3.6.1.4.1.1466.20037` in `supportedExtension`. A user who logged in before StartTLS stays logged in.
 
+### Login with a Certificate
+
+A program can log in with a certificate instead of a password (SASL `EXTERNAL`, RFC 4513). Name the CA that signs these certificates:
+
+```yaml
+server:
+  tlsClientCA: "/etc/oba/certs/client-ca.crt"
+```
+
+The subject of the certificate must be the DN of the entry. A certificate lists the parts from the top of the tree down to the entry:
+
+```bash
+openssl req -new -newkey rsa:3072 -nodes -keyout backup.key -out backup.csr \
+  -subj "/DC=com/DC=example/OU=services/UID=backup"
+printf 'extendedKeyUsage=clientAuth\n' > client.ext
+openssl x509 -req -days 365 -in backup.csr -CA client-ca.crt -CAkey client-ca.key \
+  -CAcreateserial -extfile client.ext -out backup.crt
+
+LDAPTLS_CERT=backup.crt LDAPTLS_KEY=backup.key LDAPTLS_CACERT=server-ca.crt \
+  ldapwhoami -Y EXTERNAL -H ldaps://ldap.example.com:636
+```
+
+- The entry `uid=backup,ou=services,dc=example,dc=com` must exist, and it must not be disabled or locked by an administrator. The root account cannot log in with a certificate.
+- Use a CA only for this purpose, because each certificate it signs is a login.
+- The server reads no revocation list. To stop a certificate, disable or delete the entry.
+- A client without a certificate can still log in with a password. A certificate of another CA ends the handshake.
+
+On a TLS connection the server also accepts SASL `PLAIN` (RFC 4616). The user name is then the DN of the entry.
+
 ### Generating Self-Signed Certificates
 
 For testing environments:

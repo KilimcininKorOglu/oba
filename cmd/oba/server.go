@@ -46,8 +46,9 @@ type LDAPServer struct {
 	changed                 chan struct{} // wakes followValues
 	listener                net.Listener
 	tlsListener             net.Listener
-	tlsConfig               *tls.Config
-	tlsCert                 atomic.Pointer[tls.Certificate] // used by tlsConfig
+	ldapTLS                 *tls.Config // nil without a certificate, as restTLS
+	restTLS                 *tls.Config
+	presentTLS              atomic.Pointer[tls.Config] // used by both at each handshake
 	persistentSearchHandler *server.PersistentSearchHandler
 	restServer              *rest.Server
 	aclManager              *acl.Manager
@@ -136,8 +137,8 @@ func (s *LDAPServer) startListeners() error {
 		s.wg.Go(func() { s.acceptConnections(listener, false) })
 	}
 
-	if address := s.config.Server.TLSAddress; address != "" && s.tlsConfig != nil {
-		listener, err := tls.Listen("tcp", address, s.tlsConfig)
+	if address := s.config.Server.TLSAddress; address != "" && s.ldapTLS != nil {
+		listener, err := tls.Listen("tcp", address, s.ldapTLS)
 		if err != nil {
 			return err
 		}

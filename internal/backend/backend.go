@@ -14,6 +14,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
 	"github.com/KilimcininKorOglu/oba/internal/password"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
@@ -69,6 +70,13 @@ type Backend interface {
 
 	// CheckAccount returns an error when a logged-in user may not work any more.
 	CheckAccount(dn string) error
+
+	// Account returns the DN of the open account with this name, for a login that
+	// needs no password.
+	Account(dn string) (string, error)
+
+	// ParseDN reads a DN.
+	ParseDN(dn string) (schema.DN, error)
 
 	// IsAccountLocked checks if an account is locked due to too many failed attempts.
 	IsAccountLocked(dn string) bool
@@ -208,11 +216,24 @@ func (b *ObaBackend) CheckAccount(dn string) error {
 	if dn == "" || b.isRoot(dn) {
 		return nil
 	}
+	_, err := b.Account(dn)
+	return err
+}
+
+// Account returns the DN of an account as it is stored. The entry must exist and
+// be open. The root account of the configuration has only its password.
+func (b *ObaBackend) Account(dn string) (string, error) {
+	if b.isRoot(dn) {
+		return "", ErrInvalidCredentials
+	}
 	entry, err := b.getEntry(dn)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return b.accountClosed(entry)
+	if err := b.accountClosed(entry); err != nil {
+		return "", err
+	}
+	return entry.DN, nil
 }
 
 // accountClosed returns an error when an administrator closed the account.

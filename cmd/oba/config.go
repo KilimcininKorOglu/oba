@@ -186,6 +186,7 @@ func applyEnvOverrides(cfg *config.Config) error {
 		"OBA_SERVER_TLS_ADDRESS":      &cfg.Server.TLSAddress,
 		"OBA_SERVER_TLS_CERT":         &cfg.Server.TLSCert,
 		"OBA_SERVER_TLS_KEY":          &cfg.Server.TLSKey,
+		"OBA_SERVER_TLS_CLIENT_CA":    &cfg.Server.TLSClientCA,
 		"OBA_DIRECTORY_BASE_DN":       &cfg.Directory.BaseDN,
 		"OBA_DIRECTORY_ROOT_DN":       &cfg.Directory.RootDN,
 		"OBA_DIRECTORY_ROOT_PASSWORD": &cfg.Directory.RootPassword,

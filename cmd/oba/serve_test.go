@@ -170,7 +170,7 @@ func TestNewServer_WithTLS(t *testing.T) {
 		t.Fatalf("failed to create server with TLS: %v", err)
 	}
 
-	if srv.tlsConfig == nil {
+	if srv.ldapTLS == nil || srv.restTLS == nil {
 		t.Error("expected non-nil TLS config")
 	}
 }

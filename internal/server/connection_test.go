@@ -600,10 +600,8 @@ func TestConnectionStateTracking(t *testing.T) {
 	handler := NewHandler()
 
 	// Set up a custom bind handler that succeeds
-	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *OperationResult {
-		return &OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+	handler.SetBindHandler(func(conn *Connection, req *ldap.BindRequest) *BindResult {
+		return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}, User: req.Name}
 	})
 
 	server := &Server{Handler: handler}
@@ -678,7 +676,7 @@ func TestCreateBindResponse(t *testing.T) {
 	mockConn := newMockConn()
 	conn := NewConnection(mockConn, nil)
 
-	response := conn.createBindResponse(1, ldap.ResultSuccess, "", "")
+	response := conn.createBindResponse(1, &BindResult{})
 	if response == nil {
 		t.Fatal("createBindResponse returned nil")
 	}

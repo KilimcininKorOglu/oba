@@ -1867,13 +1867,13 @@ PATCH /api/v1/config/{section}
 
 Hot-reloadable sections and fields:
 
-| Section                   | Fields                                                               |
-|---------------------------|----------------------------------------------------------------------|
-| `logging`                 | `level`, `format`                                                    |
-| `server`                  | `maxConnections`, `readTimeout`, `writeTimeout`, `tlsCert`, `tlsKey` |
-| `security.ratelimit`      | `enabled`, `maxAttempts`, `lockoutDuration`                          |
-| `security.passwordpolicy` | All fields                                                           |
-| `rest`                    | `rateLimit`, `tokenTTL`, `corsOrigins`                               |
+| Section                   | Fields                                                                              |
+|---------------------------|-------------------------------------------------------------------------------------|
+| `logging`                 | `level`, `format`                                                                   |
+| `server`                  | `maxConnections`, `readTimeout`, `writeTimeout`, `tlsCert`, `tlsKey`, `tlsClientCA` |
+| `security.ratelimit`      | `enabled`, `maxAttempts`, `lockoutDuration`                                         |
+| `security.passwordpolicy` | All fields                                                                          |
+| `rest`                    | `rateLimit`, `tokenTTL`, `corsOrigins`                                              |
 
 Example - Update log level:
 

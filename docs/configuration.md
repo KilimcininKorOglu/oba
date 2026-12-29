@@ -57,16 +57,17 @@ Note: LDAP timestamps (createTimestamp, modifyTimestamp) are always stored in UT
 
 ## Server Configuration
 
-| Parameter             | Type     | Default | Description                                                                   |
-|-----------------------|----------|---------|-------------------------------------------------------------------------------|
-| server.address        | string   | ":389"  | LDAP listen address                                                           |
-| server.tlsAddress     | string   | ":636"  | LDAPS listen address                                                          |
-| server.tlsCert        | string   | ""      | Path to TLS certificate file                                                  |
-| server.tlsKey         | string   | ""      | Path to TLS private key file                                                  |
-| server.maxConnections | int      | 10000   | Maximum open LDAP and LDAPS connections together (0: no limit)                |
-| server.readTimeout    | duration | 30s     | Longest time for a started message or a TLS handshake to arrive (0: no limit) |
-| server.writeTimeout   | duration | 30s     | Longest time for a client to take one message (0: no limit)                   |
-| server.pidFile        | string   | ""      | PID file path (for reload command)                                            |
+| Parameter             | Type     | Default | Description                                                                     |
+|-----------------------|----------|---------|---------------------------------------------------------------------------------|
+| server.address        | string   | ":389"  | LDAP listen address                                                             |
+| server.tlsAddress     | string   | ":636"  | LDAPS listen address                                                            |
+| server.tlsCert        | string   | ""      | Path to TLS certificate file                                                    |
+| server.tlsKey         | string   | ""      | Path to TLS private key file                                                    |
+| server.tlsClientCA    | string   | ""      | Path to the CA file that signs the certificates of LDAP clients (SASL EXTERNAL) |
+| server.maxConnections | int      | 10000   | Maximum open LDAP and LDAPS connections together (0: no limit)                  |
+| server.readTimeout    | duration | 30s     | Longest time for a started message or a TLS handshake to arrive (0: no limit)   |
+| server.writeTimeout   | duration | 30s     | Longest time for a client to take one message (0: no limit)                     |
+| server.pidFile        | string   | ""      | PID file path (for reload command)                                              |
 
 Above `maxConnections` the server closes a new connection. An LDAP client gets a notice with the result code `busy` first. A connection without a request stays open, so connection pools and persistent searches keep working.
 
@@ -534,7 +535,7 @@ Oba supports hot reload for many configuration settings without server restart. 
 |---------------------------|-------------------------------------------------|-----------------|
 | `logging`                 | `level`, `format`                               | File / REST API |
 | `server`                  | `maxConnections`, `readTimeout`, `writeTimeout` | File / REST API |
-| `server`                  | `tlsCert`, `tlsKey` (certificate reload)        | File / REST API |
+| `server`                  | `tlsCert`, `tlsKey`, `tlsClientCA`              | File / REST API |
 | `security.rateLimit`      | `enabled`, `maxAttempts`, `lockoutDuration`     | File / REST API |
 | `security.passwordPolicy` | All fields                                      | File / REST API |
 | `rest`                    | `rateLimit`, `tokenTTL`, `corsOrigins`          | File / REST API |

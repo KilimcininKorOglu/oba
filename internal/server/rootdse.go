@@ -170,8 +170,9 @@ func (p *RootDSEProvider) GetRootDSE() *RootDSE {
 	return dse
 }
 
-// GetSearchEntry returns the Root DSE as a SearchEntry for search responses.
-func (p *RootDSEProvider) GetSearchEntry() *SearchEntry {
+// GetSearchEntry returns the Root DSE as a SearchEntry for search responses. The
+// SASL mechanisms are those that the connection of the client can use now.
+func (p *RootDSEProvider) GetSearchEntry(saslMechanisms ...string) *SearchEntry {
 	dse := p.GetRootDSE()
 
 	entry := &SearchEntry{Attributes: []ldap.Attribute{}}
@@ -194,6 +195,7 @@ func (p *RootDSEProvider) GetSearchEntry() *SearchEntry {
 	add("supportedExtension", dse.SupportedExtension...)
 	add("supportedControl", dse.SupportedControl...)
 	add("supportedFeatures", dse.SupportedFeatures...)
+	add("supportedSASLMechanisms", saslMechanisms...)
 	add("subschemaSubentry", p.config.SubschemaSubentry)
 	add("vendorName", dse.VendorName)
 	add("vendorVersion", dse.VendorVersion)

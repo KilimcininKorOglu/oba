@@ -50,7 +50,7 @@ func parseDurations(fields []durationField) []error {
 
 func (c *ServerConfigJSON) copyTo(config *ServerConfig) {
 	config.Address, config.TLSAddress = c.Address, c.TLSAddress
-	config.TLSCert, config.TLSKey = c.TLSCert, c.TLSKey
+	config.TLSCert, config.TLSKey, config.TLSClientCA = c.TLSCert, c.TLSKey, c.TLSClientCA
 	config.MaxConnections = c.MaxConnections
 }
 

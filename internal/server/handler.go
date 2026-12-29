@@ -36,8 +36,20 @@ type SearchResult struct {
 	Entries []*SearchEntry
 }
 
+// BindResult represents the result of a bind operation.
+type BindResult struct {
+	OperationResult
+	// User is the DN of the user who tried to log in, and who is logged in after a
+	// success. It is empty for an anonymous bind. The name in the request is no
+	// proof, because a SASL bind has to ignore it.
+	User string
+	// SASLCredentials go to the client. Nil sends none, which differs from an
+	// empty value (RFC 4513, 5.2.1.3).
+	SASLCredentials []byte
+}
+
 // BindHandler handles bind requests.
-type BindHandler func(conn *Connection, req *ldap.BindRequest) *OperationResult
+type BindHandler func(conn *Connection, req *ldap.BindRequest) *BindResult
 
 // SearchHandler handles search requests. The context ends when nobody waits for
 // the result any more.
@@ -144,12 +156,9 @@ func (h *Handler) SetCompareHandler(handler CompareHandler) {
 }
 
 // HandleBind handles a bind request.
-func (h *Handler) HandleBind(conn *Connection, req *ldap.BindRequest) *OperationResult {
+func (h *Handler) HandleBind(conn *Connection, req *ldap.BindRequest) *BindResult {
 	if h.bindHandler == nil {
-		return &OperationResult{
-			ResultCode:        ldap.ResultUnwillingToPerform,
-			DiagnosticMessage: "bind handler not configured",
-		}
+		return RefuseBind(ldap.ResultUnwillingToPerform, "bind handler not configured")
 	}
 	return h.bindHandler(conn, req)
 }
@@ -222,17 +231,17 @@ func (h *Handler) HandleCompare(conn *Connection, req *ldap.CompareRequest) *Ope
 
 // Default handlers that return "unwilling to perform"
 
-func defaultBindHandler(_ *Connection, req *ldap.BindRequest) *OperationResult {
+func defaultBindHandler(_ *Connection, req *ldap.BindRequest) *BindResult {
 	// Allow anonymous binds by default
 	if req.IsAnonymous() {
-		return &OperationResult{
-			ResultCode: ldap.ResultSuccess,
-		}
+		return &BindResult{OperationResult: OperationResult{ResultCode: ldap.ResultSuccess}}
 	}
-	return &OperationResult{
-		ResultCode:        ldap.ResultInvalidCredentials,
-		DiagnosticMessage: "authentication not configured",
-	}
+	return RefuseBind(ldap.ResultInvalidCredentials, "authentication not configured")
+}
+
+// RefuseBind returns the result of a bind that logs nobody in.
+func RefuseBind(code ldap.ResultCode, message string) *BindResult {
+	return &BindResult{OperationResult: OperationResult{ResultCode: code, DiagnosticMessage: message}}
 }
 
 func defaultSearchHandler(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
