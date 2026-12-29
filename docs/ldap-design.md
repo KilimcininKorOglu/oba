@@ -1,0 +1,113 @@
+# LDAP Design
+
+This document defines two parts of the LDAP server: the life of a connection, and the schema with the names and values that depend on it. The code must follow it. Change this document first when the design changes. `docs/cluster-design.md` defines how a change reaches the database.
+
+## Connections
+
+### Structure
+
+Each connection has two goroutines:
+
+- The **reader** reads messages, checks their form and puts each request into a queue. It handles `Abandon`, `Cancel` and `Unbind` itself, at once.
+- The **worker** takes the requests from the queue and runs them one at a time, in the order in which they arrived. So a client that sends a write and then a search finds its own change.
+
+A persistent search leaves the worker and runs beside it until it ends. One lock protects the output, so messages of different operations never mix.
+
+The queue holds at most 64 requests, and together they are not larger than one message of the largest allowed size. When it is full, the reader waits. A client can thus never make the server hold an unlimited amount of data.
+
+### Operations
+
+The connection keeps each operation from its arrival to its last response, under its message ID. An operation is waiting, running or finished, and it has a context that ends when the operation is stopped.
+
+| Event                               | Waiting request            | Running search          | Persistent search       | Running write |
+|-------------------------------------|----------------------------|-------------------------|-------------------------|---------------|
+| `Abandon` of this operation         | dropped, no response       | stops, no more messages | stops, no more messages | continues     |
+| `Cancel` of this operation          | `canceled`                 | stops, `canceled`       | stops, `canceled`       | `tooLate`     |
+| `Bind` arrives                      | runs before the bind       | stops, no more messages | stops, no more messages | completes     |
+| `Unbind`, or the connection is lost | writes run, others dropped | stops                   | stops                   | completes     |
+| The server stops                    | dropped                    | stops                   | stops                   | completes     |
+
+- `Abandon`, `Bind`, `Unbind`, `StartTLS` and `Cancel` cannot be abandoned or canceled (RFC 4511, 4.11; RFC 3909, 3). `Cancel` answers `cannotCancel` for them and `noSuchOperation` for an unknown ID.
+- A request with the message ID 0, or with the ID of an operation that is not finished, is a protocol error (RFC 4511, 4.1.1.1).
+- `StartTLS` gets `operationsError` when another operation is not finished (RFC 4513, 3.1.1). The reader reads nothing after `StartTLS` until the handshake is over, so no plain text enters the protected session.
+- The rights of an operation are those of the user at the time when it starts.
+
+### End of a Connection
+
+When the server ends a connection on its own, it sends a Notice of Disconnection (RFC 4511, 4.4.1) with the reason:
+
+| Reason                                        | Result code            |
+|-----------------------------------------------|------------------------|
+| A message has a wrong form or an unknown type | `protocolError`        |
+| The account of the user was closed            | `strongerAuthRequired` |
+| The server stops                              | `unavailable`          |
+| The server has too many connections           | `busy`                 |
+
+At a stop, the server closes the listeners, tells each connection to end and waits only for running writes. An idle client does not delay the stop.
+
+### Limits
+
+| Setting                 | Meaning                                                                                                 |
+|-------------------------|---------------------------------------------------------------------------------------------------------|
+| `server.maxConnections` | Open LDAP and LDAPS connections together. A new connection above the limit is closed. 0 means no limit. |
+| `server.readTimeout`    | Longest time from the first byte of a message to its last, and for a TLS handshake. 0 means no limit.   |
+| `server.writeTimeout`   | Longest time for the client to take one message. 0 means no limit.                                      |
+
+A connection without a request stays open, because connection pools and persistent searches depend on it. A changed setting holds for the next message or the next connection. No open connection is closed because of a lower limit.
+
+### Passwords Without Encryption
+
+The server refuses a bind with a password on a connection without TLS with `confidentialityRequired`, before it looks at the password (RFC 4513, 2 and 6.3.3). `security.allowPlaintextBind: true` turns this off. The Docker files for tests set it, because they have no certificate for LDAP.
+
+## Schema
+
+### Definitions
+
+The schema has two parts:
+
+- **Standard definitions** are in the program. They come from the RFCs, plus the attributes of Oba itself, such as `obaDisabled`. Attributes that only the server uses are operational, so they need no object class.
+- **Own definitions** come from the operator, in a file in the LDIF form of RFC 4512, 4.2 (`directory.schemaFile`). The leader checks them and stores them in the replicated database as a named value, so all servers have the same schema.
+
+An own definition can add attribute types and object classes. It cannot change or remove a standard definition or a stored own definition, because stored entries depend on it. A wrong definition is refused as a whole, with the reason, and the old schema stays.
+
+The schema is always enforced. No setting turns it off.
+
+### Attribute Names
+
+A type has one canonical name: the first `NAME` of its definition. The server resolves every name that comes from outside, in any case, as another name or as the OID, at the edge of the backend. After that, all code sees only the canonical name. This holds for add, modify, compare, filters, requested attributes, the names in a DN and the attribute lists of access rules.
+
+- The database stores the canonical name in lowercase, with the options in lowercase and in alphabetical order.
+- LDAP and REST return the spelling of the definition, such as `givenName` and `objectClass`.
+- A request for `name` also finds its subtypes, such as `cn` and `sn`, and a request for `cn` also finds `cn;lang-tr` (RFC 4512, 2.5).
+- An unknown name is an error in a write (`undefinedAttributeType`). In a filter it makes the item undefined, and in the requested attributes it is ignored.
+
+### Values
+
+Each matching rule has one function that turns a value into its comparison form, after the string preparation of RFC 4518. Two values are equal when their forms are the same bytes. Equality, ordering and substring filters, compare, modify, single values and the index keys all use this function. The stored value stays as the client wrote it.
+
+An index key is the comparison form of the equality rule. So an index gives the same result as a scan. When a rule changes, `MetadataPageType` gets a new value and the server builds the indexes again from the entries.
+
+A filter has three results: true, false and undefined (RFC 4511, 4.5.1.7). Only true returns an entry. `not` of undefined stays undefined.
+
+### Names of Entries
+
+One parser reads DNs by RFC 4514. It gives a list of names, each with a set of types and values. From this list come two texts:
+
+- The **key**: canonical types in lowercase, values in the comparison form of their equality rule, the parts of a name with several values in alphabetical order, and one form of escapes. The tree, the access rules, the lockouts and the root account use only the key.
+- The **written name**: as the client wrote it, stored in the entry. LDAP and REST return it. An entry below shows the written names of the entries above it.
+
+### Checks
+
+The leader checks an entry before the change enters the log, for add, modify and rename:
+
+- each object class is known, there is exactly one structural class chain, and the superior classes are added
+- each required attribute is there, and each other attribute is allowed
+- each value has the syntax of its type, and a single-valued attribute has one value
+- the structural class does not change, and the server sets `structuralObjectClass`
+- only the server sets the attributes with `NO-USER-MODIFICATION`
+
+The result codes are those of RFC 4511, appendix A: `objectClassViolation`, `undefinedAttributeType`, `invalidAttributeSyntax`, `constraintViolation` and `objectClassModsProhibited`. The message names the attribute.
+
+The servers that apply the change do not check the schema again, so an entry that is in the log is always applied.
+
+A client reads the schema at `cn=subschema`, which `subschemaSubentry` names in the root DSE and in each entry (RFC 4512, 4.2 and 5.1).
