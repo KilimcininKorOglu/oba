@@ -120,7 +120,10 @@ func TestCompanyIsConsistent(t *testing.T) {
 // The README is the list of accounts that a person reads.
 func TestCompanyReadmeListsEveryAccount(t *testing.T) {
 	readme := string(testutil.Must(os.ReadFile(companyDir + "README.md"))(t))
-	policy := password.DefaultPolicy()
+	policy := &password.Policy{
+		Enabled: true, MinLength: 8,
+		RequireUppercase: true, RequireLowercase: true, RequireDigit: true,
+	}
 	accounts := 0
 	for _, entry := range companyEntries(t) {
 		secret := firstValue(entry, "userPassword")

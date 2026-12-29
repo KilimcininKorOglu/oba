@@ -22,7 +22,7 @@ func TestGeneratedPasswordMeetsThePolicy(t *testing.T) {
 		}
 		seen[password] = true
 	}
-	if password := testutil.Must(DisabledPolicy().Generate())(t); len(password) < 16 {
+	if password := testutil.Must(new(Policy).Generate())(t); len(password) < 16 {
 		t.Errorf("password without a policy = %q, want 16 characters or more", password)
 	}
 }
