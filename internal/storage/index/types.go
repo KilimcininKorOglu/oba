@@ -134,8 +134,9 @@ type IndexMetadata struct {
 	RootPageID storage.PageID
 }
 
-// DefaultIndexedAttributes returns the list of attributes that should be indexed by default.
-// These are commonly searched attributes in LDAP.
+// DefaultIndexedAttributes returns the attributes that every database has an index
+// for: those that clients often search, and those with links between entries. Each
+// move and each delete looks for the links to its entry.
 func DefaultIndexedAttributes() []string {
 	return []string{
 		"objectclass",
@@ -144,6 +145,13 @@ func DefaultIndexedAttributes() []string {
 		"sn",
 		"mail",
 		"memberof",
+		"manager",
+		"member",
+		"owner",
+		"roleoccupant",
+		"secretary",
+		"seealso",
+		"uniquemember",
 	}
 }
 

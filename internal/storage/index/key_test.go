@@ -17,7 +17,7 @@ func TestCandidatesFollowTheMatchingRules(t *testing.T) {
 	defer cleanup()
 	im := testutil.Must(NewIndexManager(pm))(t)
 	long := strings.Repeat("Uzun", MaxIndexedSize)
-	for _, attribute := range []string{"telephonenumber", "labeleduri", "member", "customattr"} {
+	for _, attribute := range []string{"telephonenumber", "labeleduri", "customattr"} {
 		testutil.NoError(t, im.CreateIndex(attribute, IndexEquality))
 	}
 	for dn, attributes := range map[string]map[string]string{

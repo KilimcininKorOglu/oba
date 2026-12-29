@@ -178,13 +178,16 @@ Oba creates the following files in the data directory:
 
 Oba automatically creates indexes for commonly searched attributes. The following indexes are created by default:
 
-| Attribute   | Index Type | Description                |
-|-------------|------------|----------------------------|
-| objectClass | Equality   | Fast objectClass filtering |
-| uid         | Equality   | User identifier lookups    |
-| cn          | Equality   | Common name searches       |
-| mail        | Equality   | Email address lookups      |
-| member      | Equality   | Group membership queries   |
+| Attribute                    | Index Type | Description                                      |
+|------------------------------|------------|--------------------------------------------------|
+| objectClass                  | Equality   | Fast objectClass filtering                       |
+| uid                          | Equality   | User identifier lookups                          |
+| cn, sn                       | Equality   | Name searches                                    |
+| mail                         | Equality   | Email address lookups                            |
+| memberOf                     | Equality   | Used only when own definitions add the attribute |
+| member, uniqueMember         | Equality   | Group membership queries                         |
+| manager, secretary           | Equality   | Links between persons                            |
+| owner, roleOccupant, seeAlso | Equality   | Other links between entries                      |
 
 A search uses an equality index for a filter such as `(uid=alice)` and for a text with a known start such as `(cn=ali*)`, in any case of the letters. An AND filter needs one part with an index, an OR filter needs an index for every part. All other filters, for example `(cn=*ali*)`, `(mail=*)` and NOT, read every entry of the scope.
 

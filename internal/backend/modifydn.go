@@ -69,14 +69,53 @@ func (s *Session) move(from, to schema.DN, deleteOld bool, bindDN string) (repli
 	if err := s.begin(stored); err != nil {
 		return nil, err
 	}
-	if err := s.backend.checkTree(from, to, s.permitMove); err != nil {
-		return nil, err
-	}
-	move, err := s.backend.moved(convertFromStorageEntry(stored), to, deleteOld, bindDN)
+	var tree []schema.DN
+	err = s.backend.checkTree(from, to, func(name, moved schema.DN) error {
+		tree = append(tree, name)
+		return s.permitMove(name, moved)
+	})
 	if err != nil {
 		return nil, err
 	}
-	return s.finish(move, move.Entry)
+	linked, err := s.backend.linksToMoved(tree, from, to)
+	if err != nil {
+		return nil, err
+	}
+	entry := convertFromStorageEntry(stored)
+	if own, found := linked[from.Key()]; found {
+		entry = own.entry // The move stores this entry itself.
+		delete(linked, from.Key())
+	}
+	move, err := s.backend.moved(entry, to, deleteOld, bindDN)
+	if err != nil {
+		return nil, err
+	}
+	operation, err := s.withLinks(move, linked, bindDN)
+	if err != nil {
+		return nil, err
+	}
+	return s.finish(operation, move.Entry)
+}
+
+// linksToMoved returns the entries with links to the tree at from, as they are
+// after its move.
+func (b *ObaBackend) linksToMoved(tree []schema.DN, from, to schema.DN) (map[schema.Key]linkedEntry, error) {
+	if from.Key() == to.Key() {
+		return nil, nil // Only the spelling changes.
+	}
+	placed, err := b.placed(&storage.Entry{DN: to.String()})
+	if err != nil {
+		return nil, err
+	}
+	if to, err = b.entryName(placed.DN); err != nil {
+		return nil, err
+	}
+	return b.linksTo(tree, func(link schema.DN) (string, bool) {
+		if !link.Key().IsWithin(from.Key()) {
+			return "", false
+		}
+		return link.Lowest(link.Depth() - from.Depth()).Below(to).String(), true
+	})
 }
 
 // moved returns the move of an entry to its new DN.

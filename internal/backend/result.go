@@ -56,6 +56,7 @@ var ldapResults = []struct {
 	{ErrInvalidEntry, ldap.ResultInvalidDNSyntax, "the entry has no DN"},
 	{ErrAccountLocked, ldap.ResultUnwillingToPerform, "the account is locked"},
 	{ErrBelowItself, ldap.ResultUnwillingToPerform, ""},
+	{ErrLinkRequired, ldap.ResultUnwillingToPerform, ""},
 	{ErrReadOnlyEntry, ldap.ResultUnwillingToPerform, ""},
 	{ErrNoSyncBase, ldap.ResultUnwillingToPerform, "the entry has no entryUUID"},
 	{ErrRefreshRequired, ldap.ResultSyncRefreshRequired, "the server cannot tell what changed"},

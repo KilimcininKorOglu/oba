@@ -1071,11 +1071,21 @@ If the entry has children (non-leaf entry):
 }
 ```
 
+The delete also removes the links to the entry, such as its `member` value in a group. When another entry must keep its link, for example because the entry is the only member of a group, nothing changes and the message names that entry:
+
+```json
+{
+  "error": "link_required",
+  "code": 409,
+  "message": "backend: another entry must keep its link to this one, such as a group its only member: cn=staff,ou=groups,dc=example,dc=com"
+}
+```
+
 ---
 
 ### Modify DN (Move/Rename)
 
-Rename an entry or move it to a different location in the directory tree.
+Rename an entry or move it to a different location in the directory tree. The entries below it move too, and links to all of them, such as the `member` values of groups, get the new names.
 
 #### Request
 

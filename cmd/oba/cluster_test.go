@@ -193,6 +193,23 @@ func (c *serverCluster) checkAdministration(id uint64, dn string) {
 	testutil.Equal(c.t, "rules after the change", len(s.aclManager.GetRules()), rules+1)
 }
 
+// checkLinks deletes the only member of a group. The leader refuses it, and each
+// server must tell its client the name of the group.
+func (c *serverCluster) checkLinks(id uint64) {
+	c.t.Helper()
+	s, root := c.servers[id], c.root(id)
+	uid := fmt.Sprintf("member%d", id)
+	dn, group := "uid="+uid+","+usersDN, fmt.Sprintf("cn=group%d,ou=groups,dc=example,dc=com", id)
+	testutil.Equal(c.t, "add the member", root.add(dn, userAttributes(uid)), ldap.ResultSuccess)
+	testutil.Equal(c.t, "add the group", root.add(group, map[string]string{"objectClass": "groupOfNames", "member": dn}), ldap.ResultSuccess)
+	testutil.Equal(c.t, "delete over LDAP", root.delete(dn), ldap.ResultUnwillingToPerform)
+	resp, body := s.send(http.MethodDelete, "/entries/"+url.PathEscape(dn), "")
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"link_required"`) || !strings.Contains(body, group) {
+		c.t.Errorf("server %d: delete over REST = %d %s, want a conflict with %s", id, resp.StatusCode, body, group)
+	}
+	connectAs(c.t, s.LDAPServer, dn, userSecret) // The member is still there.
+}
+
 // docs/cluster-design.md, promise 3.
 func TestEachWriteWorksOnEachServer(t *testing.T) {
 	c := newServerCluster(t, 3)
@@ -201,6 +218,7 @@ func TestEachWriteWorksOnEachServer(t *testing.T) {
 	for id := range c.servers {
 		waitFor(t, "the base entries", c.servers[id].hasBaseEntries)
 		c.checkWrites(id)
+		c.checkLinks(id)
 		c.checkEqual()
 	}
 }

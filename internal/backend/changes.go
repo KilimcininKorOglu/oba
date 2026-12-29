@@ -14,12 +14,13 @@ func (b *ObaBackend) Delete(dn string) error {
 	return b.submit(context.Background(), request{Action: deleteAction, Own: true, DN: dn})
 }
 
-func (s *Session) delete(ctx context.Context, w replica.Writer, dn string) error {
+// delete removes an entry and the links to it for the user bindDN.
+func (s *Session) delete(ctx context.Context, w replica.Writer, dn, bindDN string) error {
 	name, err := s.backend.entryName(dn)
 	if err != nil {
 		return err
 	}
-	return write(ctx, w, name.Key(), func() (replica.Operation, error) {
+	return backendError(w.WriteTree(ctx, func() (replica.Operation, error) {
 		stored, err := s.backend.getStored(name.Key())
 		if err != nil {
 			return nil, err
@@ -27,8 +28,19 @@ func (s *Session) delete(ctx context.Context, w replica.Writer, dn string) error
 		if err := s.begin(stored); err != nil {
 			return nil, err
 		}
-		return s.finish(replica.Delete{DN: dn}, nil)
-	})
+		linked, err := s.backend.linksTo([]schema.DN{name}, func(link schema.DN) (string, bool) {
+			return "", link.Key() == name.Key()
+		})
+		if err != nil {
+			return nil, err
+		}
+		delete(linked, name.Key()) // It goes with its own links.
+		operation, err := s.withLinks(replica.Delete{DN: dn}, linked, bindDN)
+		if err != nil {
+			return nil, err
+		}
+		return s.finish(operation, nil)
+	}))
 }
 
 // Modify modifies an existing entry.

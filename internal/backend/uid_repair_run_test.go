@@ -56,8 +56,8 @@ func (s *looseStore) Write(_ context.Context, _ string, build func() (replica.Op
 	return nil
 }
 
-func (s *looseStore) WriteTree(context.Context, func() (replica.Operation, error)) error {
-	return errors.New("the repair must not move entries")
+func (s *looseStore) WriteTree(ctx context.Context, build func() (replica.Operation, error)) error {
+	return s.Write(ctx, "", build)
 }
 
 func (s *looseStore) Try(func(any, func(replica.Operation) error) error) error {

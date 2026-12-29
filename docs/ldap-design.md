@@ -140,6 +140,19 @@ An entry of the class `referral` tells that another server holds the subtree wit
 - The server that gets the request answers with a referral, and the leader checks again before a change. A write refuses a `ref` value that holds no URI or a wrong LDAP URL. The server does not check whether the other server exists.
 - References do not count for the size limit. In a paged search they come with the first page. A persistent search sends them with its first results, and reports no changes at or below a referral. It does report that the referral entry itself was deleted.
 
+### Links Between Entries
+
+Some attributes name another entry, such as `member` a user and `manager` another user. When this entry moves or goes, the server changes the links to it in the same command. So no group keeps the name of an entry that is no longer there.
+
+- The attributes are `member`, `uniqueMember`, `manager`, `owner`, `roleOccupant`, `secretary` and `seeAlso`, also with options.
+- **Move**: each link to the entry or to an entry below it gets the new name. A link that then stands in the attribute twice stays once. A move that changes only the spelling leaves the links as they are, because they are equal.
+- **Delete**: the links to the entry are removed. When an entry would not be valid without its link, such as a group without its only member, the delete gives `unwillingToPerform` and changes nothing. The message names those entries that the user may find.
+- The user needs only the rights for the move or the delete itself, not for the entries with the links. These entries get a new `modifyTimestamp`, and `modifiersName` is the user.
+- In a transaction each update sees the links as the update before it left them. So a client can delete a group and its only member together, the group first.
+- All changed entries belong to the command, so they count for its size limit.
+- These names do not follow: `creatorsName` and `modifiersName`, because they tell what happened, the target of an alias, a `uniqueMember` with a bit string after the name, own attributes, and the access rules.
+- An add or a modify can still name an entry that does not exist (RFC 4519 asks for no check).
+
 ### Paged Results
 
 A client can read the result of a search in pages (RFC 2696). The first page fixes the list of entries. The server keeps only their names, and reads the entries for each page.

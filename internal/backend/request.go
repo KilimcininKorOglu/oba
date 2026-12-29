@@ -134,7 +134,7 @@ func (s *Session) change(ctx context.Context, w replica.Writer, r *request) erro
 	case modifyAction:
 		return s.modify(ctx, w, r.DN, r.Changes, r.User)
 	case deleteAction:
-		return s.delete(ctx, w, r.DN)
+		return s.delete(ctx, w, r.DN, r.User)
 	case moveAction:
 		return s.moveTree(ctx, w, r.Move, r.User)
 	}

@@ -29,9 +29,9 @@ var (
 // Metadata page constants.
 const (
 	// MetadataPageType is a marker byte for index metadata pages. It names the
-	// format, so give it a new value when the keys change: the database then
-	// rebuilds the indexes.
-	MetadataPageType byte = 0xAE
+	// format, so give it a new value when the keys or the default indexes change:
+	// the database then rebuilds the indexes.
+	MetadataPageType byte = 0xAF
 
 	// MaxAttributeNameLength is the maximum length of an attribute name.
 	MaxAttributeNameLength = 256

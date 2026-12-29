@@ -71,6 +71,8 @@ The leader holds a lock on the entries of a command from the first check until t
 
 A move renames the entry and everything below it in one transaction. It works the same with one and with three members.
 
+A move or a delete can change other entries that name the entry (see "Links Between Entries" in `docs/ldap-design.md`). The leader finds them and puts a modify for each one into the same command, before the move or the delete. So a delete also holds the lock for the whole tree.
+
 **A transaction of a client** (see "Transactions" in `docs/ldap-design.md`) is one command with all its updates, so each server applies all of them or none.
 
 - Each update must see the result of the ones before it. The leader therefore tries them first: it applies them one after the other in a transaction of the database that it always takes back. The checks of each update read through this transaction.
