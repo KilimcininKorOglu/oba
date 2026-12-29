@@ -230,7 +230,7 @@ func (a *Authenticator) ValidateToken(token string) (*JWTClaims, error) {
 		return nil, ErrInvalidToken
 	}
 
-	if time.Now().Unix() > claims.ExpiresAt {
+	if time.Now().Unix() >= claims.ExpiresAt { // RFC 7519, 4.1.4: "on or after".
 		return nil, ErrTokenExpired
 	}
 

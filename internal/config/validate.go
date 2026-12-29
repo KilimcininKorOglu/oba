@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
@@ -116,14 +117,22 @@ func ValidateMemberAddress(addr string) error {
 	return nil
 }
 
-// validateRESTConfig validates the limits of the REST API.
+// minTokenKeySize is the size of a SHA-256 value. A shorter key is not allowed
+// for HS256 (RFC 7518, 3.2), because it can be guessed from a token.
+const minTokenKeySize = 32
+
+// validateRESTConfig validates the token key and the limits of the REST API.
 func validateRESTConfig(config *RESTConfig) []error {
 	var errs []error
+	if size := len(config.JWTSecret); size > 0 && size < minTokenKeySize {
+		errs = append(errs, ValidationError{Field: "rest.jwtSecret", Message: fmt.Sprintf(
+			"has %d bytes and needs at least %d: create one with 'openssl rand -hex 32', or leave it empty for a random key", size, minTokenKeySize)})
+	}
 	if config.RateLimit < 0 {
 		errs = append(errs, ValidationError{Field: "rest.rateLimit", Message: "must be non-negative"})
 	}
-	if config.TokenTTL <= 0 {
-		errs = append(errs, ValidationError{Field: "rest.tokenTTL", Message: "must be positive"})
+	if config.TokenTTL < time.Second { // A token counts whole seconds.
+		errs = append(errs, ValidationError{Field: "rest.tokenTTL", Message: "must be at least 1s"})
 	}
 	return errs
 }

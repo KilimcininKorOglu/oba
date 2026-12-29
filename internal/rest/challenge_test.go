@@ -2,6 +2,7 @@ package rest
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,6 +62,16 @@ func TestSchemeIgnoresCase(t *testing.T) {
 	} {
 		rec := ask(t, s, "GET", entryPath(accessTestBob), authorization, "")
 		testutil.Equal(t, "status with "+authorization[:8], rec.Code, http.StatusOK)
+	}
+}
+
+// RFC 7519, 4.1.4: a token is no longer good at the second of its exp claim.
+func TestTokenEndsAtItsExpiration(t *testing.T) {
+	s := newAccessTestServer(t)
+	s.auth.SetTokenTTL(0)
+	ended := testutil.Must(s.auth.generateToken(accessTestBob))(t)
+	if _, err := s.auth.ValidateToken(ended); !errors.Is(err, ErrTokenExpired) {
+		t.Errorf("token that ends now: %v, want %v", err, ErrTokenExpired)
 	}
 }
 

@@ -122,15 +122,15 @@ rest:
 
 ### Configuration Options
 
-| Option        | Type     | Default | Description                                   |
-|---------------|----------|---------|-----------------------------------------------|
-| `enabled`     | bool     | `false` | Enable or disable the REST API                |
-| `address`     | string   | `:8080` | HTTP listen address                           |
-| `tlsAddress`  | string   | `""`    | HTTPS listen address (empty to disable)       |
-| `jwtSecret`   | string   | `""`    | Key that signs the tokens (empty: random key) |
-| `tokenTTL`    | duration | `24h`   | JWT token validity period                     |
-| `rateLimit`   | int      | `100`   | Max requests per second per IP (0 = disabled) |
-| `corsOrigins` | []string | `["*"]` | Allowed CORS origins                          |
+| Option        | Type     | Default | Description                                                      |
+|---------------|----------|---------|------------------------------------------------------------------|
+| `enabled`     | bool     | `false` | Enable or disable the REST API                                   |
+| `address`     | string   | `:8080` | HTTP listen address                                              |
+| `tlsAddress`  | string   | `""`    | HTTPS listen address (empty to disable)                          |
+| `jwtSecret`   | string   | `""`    | Key that signs the tokens, at least 32 bytes (empty: random key) |
+| `tokenTTL`    | duration | `24h`   | JWT token validity period                                        |
+| `rateLimit`   | int      | `100`   | Max requests per second per IP (0 = disabled)                    |
+| `corsOrigins` | []string | `["*"]` | Allowed CORS origins                                             |
 
 ---
 

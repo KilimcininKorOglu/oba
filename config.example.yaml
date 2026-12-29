@@ -131,8 +131,9 @@ rest:
   address: ":8080"
   # HTTPS listen address (uses server.tlsCert and server.tlsKey)
   tlsAddress: ""
-  # Key that signs the tokens (generate with: openssl rand -hex 32). Empty: the
-  # server creates a random key, and all servers of a cluster share it
+  # Key that signs the tokens, at least 32 bytes (generate with: openssl rand
+  # -hex 32). Empty: the server creates a random key, and all servers of a
+  # cluster share it
   jwtSecret: ""
   # Token TTL (time-to-live)
   tokenTTL: 24h
