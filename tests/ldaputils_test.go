@@ -7,39 +7,20 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // TestLdapUtils tests compatibility with ldap-utils command-line tools.
 func TestLdapUtils(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping ldap-utils test in short mode")
-	}
-
 	// Check if ldapsearch is available
 	if _, err := exec.LookPath("ldapsearch"); err != nil {
 		t.Skip("ldapsearch not found, skipping ldap-utils tests")
 	}
 
-	// Start test server
-	srv, err := NewTestServer(nil)
-	if err != nil {
-		t.Fatalf("failed to create test server: %v", err)
-	}
-
-	if err := srv.Start(); err != nil {
-		t.Fatalf("failed to start test server: %v", err)
-	}
-	defer testutil.Run(t, srv.Stop)
-
-	// Wait for server to start
-	time.Sleep(100 * time.Millisecond)
-
-	// Setup test data
-	setupLdapUtilsTestData(t, srv)
+	srv := startServer(t)
+	addPeople(t, srv)
+	addTestEntry(t, srv, adminsDN, []string{"groupOfNames", "top"}, "cn", "admins", "member", aliceDN)
 
 	t.Run("ldapsearch", func(t *testing.T) {
 		testLdapsearch(t, srv.Address())
@@ -61,43 +42,6 @@ func TestLdapUtils(t *testing.T) {
 	t.Run("ldapwhoami", func(t *testing.T) {
 		testLdapwhoami(t, srv.Address())
 	})
-}
-
-// setupLdapUtilsTestData adds test entries for ldap-utils tests.
-func setupLdapUtilsTestData(t *testing.T, srv *TestServer) {
-	be := srv.Backend()
-
-	// Base entry and OUs are created by bootstrap, only add user/group entries
-
-	// Add user entries
-	alice := backend.NewEntry("uid=alice,ou=users,dc=test,dc=com")
-	alice.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	alice.SetAttribute("uid", "alice")
-	alice.SetAttribute("cn", "Alice Smith")
-	alice.SetAttribute("sn", "Smith")
-	alice.SetAttribute("mail", "alice@test.com")
-	if err := be.Add(alice); err != nil {
-		t.Fatalf("failed to add alice: %v", err)
-	}
-
-	bob := backend.NewEntry("uid=bob,ou=users,dc=test,dc=com")
-	bob.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	bob.SetAttribute("uid", "bob")
-	bob.SetAttribute("cn", "Bob Jones")
-	bob.SetAttribute("sn", "Jones")
-	bob.SetAttribute("mail", "bob@test.com")
-	if err := be.Add(bob); err != nil {
-		t.Fatalf("failed to add bob: %v", err)
-	}
-
-	// Add admin group
-	admins := backend.NewEntry("cn=admins,ou=groups,dc=test,dc=com")
-	admins.SetAttribute("objectclass", "groupOfNames", "top")
-	admins.SetAttribute("cn", "admins")
-	admins.SetAttribute("member", "uid=alice,ou=users,dc=test,dc=com")
-	if err := be.Add(admins); err != nil {
-		t.Fatalf("failed to add admins group: %v", err)
-	}
 }
 
 // testLdapsearch tests ldapsearch command compatibility.

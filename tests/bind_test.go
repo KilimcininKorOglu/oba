@@ -13,23 +13,7 @@ import (
 
 // TestIntegrationBind tests bind operations end-to-end.
 func TestIntegrationBind(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	// Start test server
-	srv, err := NewTestServer(nil)
-	if err != nil {
-		t.Fatalf("failed to create test server: %v", err)
-	}
-
-	if err := srv.Start(); err != nil {
-		t.Fatalf("failed to start test server: %v", err)
-	}
-	defer testutil.Run(t, srv.Stop)
-
-	// Wait for server to start
-	time.Sleep(100 * time.Millisecond)
+	srv := startServer(t)
 
 	t.Run("anonymous_bind", func(t *testing.T) {
 		testAnonymousBind(t, srv)
@@ -91,10 +75,8 @@ func testSimpleBindSuccess(t *testing.T, srv *TestServer) {
 	}
 	defer testutil.Close(t, conn)
 
-	cfg := srv.Config()
-
 	// Send simple bind request with correct credentials
-	bindReq := createBindRequest(1, 3, cfg.RootDN, cfg.RootPassword)
+	bindReq := createBindRequest(1, 3, rootDN, rootPassword)
 	if err := sendMessage(conn, bindReq); err != nil {
 		t.Fatalf("failed to send bind request: %v", err)
 	}
@@ -119,10 +101,8 @@ func testSimpleBindWrongPassword(t *testing.T, srv *TestServer) {
 	}
 	defer testutil.Close(t, conn)
 
-	cfg := srv.Config()
-
 	// Send simple bind request with wrong password
-	bindReq := createBindRequest(1, 3, cfg.RootDN, "wrongpassword")
+	bindReq := createBindRequest(1, 3, rootDN, "wrongpassword")
 	if err := sendMessage(conn, bindReq); err != nil {
 		t.Fatalf("failed to send bind request: %v", err)
 	}

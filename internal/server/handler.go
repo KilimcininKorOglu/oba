@@ -7,6 +7,9 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
 
+// LDAPVersion3 is the only protocol version that the server supports.
+const LDAPVersion3 = 3
+
 // OperationResult represents the result of an LDAP operation.
 type OperationResult struct {
 	// ResultCode is the LDAP result code

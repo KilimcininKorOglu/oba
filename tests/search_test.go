@@ -5,9 +5,7 @@ import (
 	"net"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
@@ -16,26 +14,8 @@ import (
 
 // TestIntegrationSearch tests search operations end-to-end.
 func TestIntegrationSearch(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	// Start test server
-	srv, err := NewTestServer(nil)
-	if err != nil {
-		t.Fatalf("failed to create test server: %v", err)
-	}
-
-	if err := srv.Start(); err != nil {
-		t.Fatalf("failed to start test server: %v", err)
-	}
-	defer testutil.Run(t, srv.Stop)
-
-	// Wait for server to start
-	time.Sleep(100 * time.Millisecond)
-
-	// Add test entries
-	setupSearchTestData(t, srv)
+	srv := startServer(t)
+	addPeople(t, srv)
 
 	t.Run("search_base_scope", func(t *testing.T) {
 		testSearchBaseScope(t, srv)
@@ -62,35 +42,6 @@ func TestIntegrationSearch(t *testing.T) {
 	})
 }
 
-// setupSearchTestData adds test entries to the server.
-func setupSearchTestData(t *testing.T, srv *TestServer) {
-	be := srv.Backend()
-
-	// Base entry and OUs are created by bootstrap, so we skip them
-	// and only add user entries
-
-	// Add user entries
-	alice := backend.NewEntry("uid=alice,ou=users,dc=test,dc=com")
-	alice.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	alice.SetAttribute("uid", "alice")
-	alice.SetAttribute("cn", "Alice Smith")
-	alice.SetAttribute("sn", "Smith")
-	alice.SetAttribute("mail", "alice@test.com")
-	if err := be.Add(alice); err != nil {
-		t.Fatalf("failed to add alice: %v", err)
-	}
-
-	bob := backend.NewEntry("uid=bob,ou=users,dc=test,dc=com")
-	bob.SetAttribute("objectclass", "inetOrgPerson", "person", "top")
-	bob.SetAttribute("uid", "bob")
-	bob.SetAttribute("cn", "Bob Jones")
-	bob.SetAttribute("sn", "Jones")
-	bob.SetAttribute("mail", "bob@test.com")
-	if err := be.Add(bob); err != nil {
-		t.Fatalf("failed to add bob: %v", err)
-	}
-}
-
 // testSearchBaseScope tests base scope search.
 func testSearchBaseScope(t *testing.T, srv *TestServer) {
 	conn, err := net.Dial("tcp", srv.Address())
@@ -100,7 +51,7 @@ func testSearchBaseScope(t *testing.T, srv *TestServer) {
 	defer testutil.Close(t, conn)
 
 	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
 
@@ -138,7 +89,7 @@ func testSearchOneLevelScope(t *testing.T, srv *TestServer) {
 	defer testutil.Close(t, conn)
 
 	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
 
@@ -173,7 +124,7 @@ func testSearchSubtreeScope(t *testing.T, srv *TestServer) {
 	defer testutil.Close(t, conn)
 
 	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
 
@@ -208,7 +159,7 @@ func testSearchWithFilter(t *testing.T, srv *TestServer) {
 	defer testutil.Close(t, conn)
 
 	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
 
@@ -243,7 +194,7 @@ func testSearchNonexistentBase(t *testing.T, srv *TestServer) {
 	defer testutil.Close(t, conn)
 
 	// First bind
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
 

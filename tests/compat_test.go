@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
@@ -24,13 +23,7 @@ const (
 
 // TestClientCompatibility tests compatibility with various LDAP clients.
 func TestClientCompatibility(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping compatibility test in short mode")
-	}
-
-	srv := testutil.Must(NewTestServer(nil))(t)
-	testutil.NoError(t, srv.Start())
-	defer testutil.Run(t, srv.Stop)
+	srv := startServer(t)
 	setupCompatTestData(t, srv)
 
 	for name, test := range map[string]func(*testing.T, *TestServer){
@@ -47,26 +40,10 @@ func TestClientCompatibility(t *testing.T) {
 	}
 }
 
-// addTestEntry adds an entry. The attributes are pairs of a name and a value,
-// and a name may repeat.
-func addTestEntry(t *testing.T, srv *TestServer, dn string, objectClasses []string, attributes ...string) {
-	t.Helper()
-	values := map[string][]string{"objectclass": objectClasses}
-	for pair := range slices.Chunk(attributes, 2) {
-		values[pair[0]] = append(values[pair[0]], pair[1])
-	}
-	entry := backend.NewEntry(dn)
-	for name, list := range values {
-		entry.SetAttribute(name, list...)
-	}
-	testutil.NoError(t, srv.Backend().Add(entry))
-}
-
 // setupCompatTestData adds test entries for compatibility tests. The server
 // creates the base entry and the OUs itself.
 func setupCompatTestData(t *testing.T, srv *TestServer) {
 	t.Helper()
-	person := []string{"inetOrgPerson", "person", "top"}
 	addTestEntry(t, srv, aliceDN, person, "uid", "alice", "cn", "Alice Smith", "sn", "Smith",
 		"mail", "alice@test.com", "description", "Test user Alice", "telephoneNumber", "+1-555-0101")
 	addTestEntry(t, srv, bobDN, person, "uid", "bob", "cn", "Bob Jones", "sn", "Jones",
@@ -89,7 +66,7 @@ func dialTestServer(t *testing.T, srv *TestServer) net.Conn {
 func dialAsRoot(t *testing.T, srv *TestServer) net.Conn {
 	t.Helper()
 	conn := dialTestServer(t, srv)
-	testutil.NoError(t, performBind(conn, srv.Config().RootDN, srv.Config().RootPassword))
+	testutil.NoError(t, performBind(conn, rootDN, rootPassword))
 	return conn
 }
 
@@ -135,10 +112,10 @@ func testProtocolCompliance(t *testing.T, srv *TestServer) {
 		dn, password string
 		want         ldap.ResultCode
 	}{
-		{"ldap_v3_bind", 1, 3, srv.Config().RootDN, srv.Config().RootPassword, ldap.ResultSuccess},
+		{"ldap_v3_bind", 1, 3, rootDN, rootPassword, ldap.ResultSuccess},
 		{"anonymous_bind", 1, 3, "", "", ldap.ResultSuccess},
 		{"message_id_tracking", 42, 3, "", "", ldap.ResultSuccess},
-		{"invalid_credentials", 1, 3, srv.Config().RootDN, "wrongpassword", ldap.ResultInvalidCredentials},
+		{"invalid_credentials", 1, 3, rootDN, "wrongpassword", ldap.ResultInvalidCredentials},
 		{"protocol_error_ldap_v2", 1, 2, "", "", ldap.ResultProtocolError},
 	}
 	for _, tt := range tests {
@@ -311,7 +288,7 @@ func searchRepeatedly(srv *TestServer, count int) (err error) {
 			err = closeErr
 		}
 	}()
-	if err := performBind(conn, srv.Config().RootDN, srv.Config().RootPassword); err != nil {
+	if err := performBind(conn, rootDN, rootPassword); err != nil {
 		return err
 	}
 	for i := range count {
