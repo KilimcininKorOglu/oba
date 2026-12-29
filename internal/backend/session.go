@@ -11,6 +11,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -49,6 +50,7 @@ type Session struct {
 	user    schema.Key
 	root    bool
 	closed  bool // The account may not work any more, see CheckAccount.
+	refer   bool // See WithReferrals.
 }
 
 // As returns the session of the user who logged in as bindDN. An empty DN is an
@@ -67,7 +69,7 @@ func (b *ObaBackend) As(bindDN string) *Session {
 		s.closed = false
 		return s
 	}
-	if entry, err := b.getEntry(bindDN); err == nil {
+	if entry, err := b.accountEntry(bindDN); err == nil {
 		s.bindDN, s.closed = entry.DN, b.accountClosed(entry) != nil
 	}
 	return s
@@ -128,8 +130,12 @@ type SearchRequest struct {
 	Order *Order // nil for the order of the tree
 
 	// FollowAliases searches the targets of the aliases below the base instead of
-	// the aliases. FollowBase does this for the base.
+	// the aliases. FindBase does this for the base.
 	FollowAliases bool
+
+	// Refer gets the URIs of each subtree in the scope that another server holds.
+	// Only a session with referrals calls it. It can be nil.
+	Refer func(uris []string)
 }
 
 // followsAliases tells if the search has aliases to follow. A search of the base
@@ -238,6 +244,9 @@ func (s *Session) Get(dn string) (*Entry, error) {
 // sees only the attributes that the user may search, so a client cannot guess
 // the values of the others. Nobody can search or read a password.
 func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
+	if s.isHiddenPart(stored.Key) {
+		return nil
+	}
 	return s.show(stored, f, filter.NewEvaluator(s.backend.attributeTypes()))
 }
 
@@ -275,7 +284,7 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 // CanFind tells if the user may find an entry with this DN.
 func (s *Session) CanFind(dn string) bool {
 	name, err := s.backend.entryName(dn)
-	return err == nil && s.access(name.Key()).Allows(acl.Search)
+	return err == nil && s.access(name.Key()).Allows(acl.Search) && !s.isHiddenPart(name.Key())
 }
 
 // Exists tells if there is an entry dn that the user may find.
@@ -290,7 +299,7 @@ func (s *Session) Exists(dn string) (bool, error) {
 
 // find returns an entry, or nil when there is none that the user may find.
 func (s *Session) find(key schema.Key) (*storage.Entry, error) {
-	if !s.access(key).Allows(acl.Search) {
+	if !s.access(key).Allows(acl.Search) || s.isHiddenPart(key) {
 		return nil, nil
 	}
 	entry, err := s.backend.getShown(key)
@@ -326,8 +335,20 @@ func (s *Session) Add(entry *Entry) error {
 
 // submit makes a change with the rights of the user.
 func (s *Session) submit(r request) error {
-	r.User = s.bindDN
-	return s.backend.submit(context.Background(), r)
+	r.User, r.Refer = s.bindDN, s.refer
+	// The other server has its own schema, so this comes before every other check.
+	if err := s.locateDN(r.target()); errors.Is(err, ErrReferral) {
+		return err
+	}
+	err := s.backend.submit(context.Background(), r)
+	if !errors.Is(err, ErrReferral) {
+		return err
+	}
+	// The leader knew the referral first. Its answer does not hold the URIs.
+	if err := s.locateDN(r.target()); errors.Is(err, ErrReferral) {
+		return err
+	}
+	return replica.ErrUnavailable
 }
 
 func (s *Session) permitAdd(entry *Entry) error {
@@ -384,6 +405,9 @@ func (s *Session) permitMove(from, to schema.DN) error {
 	if err := s.require(acl.Add, to.Key()); err != nil {
 		return err
 	}
+	if s.isHiddenPart(from.Key()) {
+		return ErrMultipleServers
+	}
 	for _, value := range to.Name().Values {
 		if err := s.backend.checkWritable(value.Type); err != nil {
 			return err
@@ -398,6 +422,10 @@ func (s *Session) permitMove(from, to schema.DN) error {
 // do not count. The value of a password is the plain password, and a compare
 // counts as a login attempt, because it can find a password in the same way.
 func (s *Session) Compare(dn, attribute, value string) (bool, error) {
+	located := s.locateDN(dn)
+	if errors.Is(located, ErrReferral) {
+		return false, located
+	}
 	wanted, known := s.backend.attributeTypes().Describe(attribute)
 	if !known {
 		return false, fmt.Errorf("%w: %s", ErrUndefinedAttribute, attribute)
@@ -406,7 +434,7 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := s.require(acl.Compare, target.Key(), attribute); err != nil {
+	if err := cmp.Or(s.require(acl.Compare, target.Key(), attribute), located); err != nil {
 		return false, err
 	}
 	stored, err := s.backend.getShown(target.Key())
@@ -424,14 +452,22 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if isPasswordAttribute(attribute) {
 		return s.backend.comparePassword(entry, compared, value)
 	}
-	comparison, found := s.backend.attributeTypes().Equality(wanted.Type)
-	if !found {
-		return false, fmt.Errorf("%w: %s", ErrNoEqualityRule, attribute)
-	}
-	if _, valid := comparison.Assertion([]byte(value)); !valid {
-		return false, fmt.Errorf("%w: %s", ErrInvalidValue, attribute)
+	if err := s.backend.checkAssertion(wanted.Type, attribute, value); err != nil {
+		return false, err
 	}
 	return slices.ContainsFunc(compared, func(name string) bool { return s.backend.hasValue(entry, name, value) }), nil
+}
+
+// checkAssertion tells if the equality rule of the type takes the value.
+func (b *ObaBackend) checkAssertion(attributeType *schema.AttributeType, attribute, value string) error {
+	comparison, found := b.attributeTypes().Equality(attributeType)
+	if !found {
+		return fmt.Errorf("%w: %s", ErrNoEqualityRule, attribute)
+	}
+	if _, valid := comparison.Assertion([]byte(value)); !valid {
+		return fmt.Errorf("%w: %s", ErrInvalidValue, attribute)
+	}
+	return nil
 }
 
 // hasValue tells if the attribute of the entry has the value of a request.

@@ -99,7 +99,9 @@ func (c *Connection) firstPage(msg *request, req *ldap.SearchRequest, size int32
 	req.Paged = true
 	result := c.handler.HandleSearch(msg.ctx, c, req)
 	if result.Pages != nil {
-		return c.nextPage(msg, pagedSearch{request: keyOf(msg), pages: result.Pages, sorted: result.Sorted}, size)
+		page := c.nextPage(msg, pagedSearch{request: keyOf(msg), pages: result.Pages, sorted: result.Sorted}, size)
+		page.References = result.References
+		return page
 	}
 	if result.ResultCode == ldap.ResultSuccess { // It has no more than one page.
 		result.addControl(PagedResultsOID, &PagedResultsControl{Size: estimate(len(result.Entries))})

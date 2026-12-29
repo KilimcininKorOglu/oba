@@ -164,6 +164,8 @@ type SearchRequest struct {
 	// Sort is the wanted order of the result, or nil (RFC 2891). It comes from a
 	// control as well.
 	Sort *Sort
+
+	Options Options
 }
 
 // Sort asks for a sorted result.

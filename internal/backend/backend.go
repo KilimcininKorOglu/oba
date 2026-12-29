@@ -200,7 +200,7 @@ func (b *ObaBackend) Bind(dn, password string) error {
 		return b.verifyRootPassword(password)
 	}
 
-	entry, err := b.getEntry(dn)
+	entry, err := b.accountEntry(dn)
 	if errors.Is(err, ErrEntryNotFound) || errors.Is(err, ErrInvalidDN) {
 		entry = NewEntry(dn) // It has no password, so the login fails below.
 	} else if err != nil {
@@ -213,6 +213,23 @@ func (b *ObaBackend) Bind(dn, password string) error {
 		return err
 	}
 	return b.accountClosed(entry)
+}
+
+// accountEntry returns the entry of a user. An entry that another server holds is
+// no account of this one, so it counts as missing.
+func (b *ObaBackend) accountEntry(dn string) (*Entry, error) {
+	name, err := b.entryName(dn)
+	if err != nil {
+		return nil, err
+	}
+	elsewhere, err := b.isElsewhere(name.Key())
+	if err != nil {
+		return nil, err
+	}
+	if elsewhere {
+		return nil, ErrEntryNotFound
+	}
+	return b.getEntry(dn)
 }
 
 // CheckAccount returns an error when the user who logged in as dn may not work
@@ -233,7 +250,7 @@ func (b *ObaBackend) Account(dn string) (string, error) {
 	if b.isRoot(dn) {
 		return "", ErrInvalidCredentials
 	}
-	entry, err := b.getEntry(dn)
+	entry, err := b.accountEntry(dn)
 	if err != nil {
 		return "", err
 	}

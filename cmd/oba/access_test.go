@@ -65,11 +65,17 @@ func newDirectoryServer(t *testing.T, rules []config.ACLRuleConfig, options ...f
 	return srv
 }
 
-// entriesOf returns all entries as the root account sees them.
+// entriesOf returns all entries as the root account sees them, those below a
+// referral included.
 func entriesOf(t *testing.T, srv *LDAPServer) map[string]foundEntry {
 	t.Helper()
-	entries, code := connectAs(t, srv, rootDN, rootPW).search(searchOptions{attributes: []string{"*", "+"}})
-	testutil.Equal(t, "search as root", code, ldap.ResultSuccess)
+	answer := connectAs(t, srv, rootDN, rootPW).searchWith(searchOptions{attributes: []string{"*", "+"}}, manage())
+	testutil.Equal(t, "search as root", answer.code, ldap.ResultSuccess)
+	testutil.Equal(t, "references with ManageDsaIT", len(answer.references), 0)
+	entries := make(map[string]foundEntry)
+	for _, entry := range answer.entries {
+		entries[entry.dn] = entry
+	}
 	return entries
 }
 

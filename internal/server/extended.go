@@ -111,19 +111,7 @@ func ParseExtendedRequest(data []byte) (*ExtendedRequest, error) {
 // }
 func createExtendedResponse(messageID int, resp *ExtendedResponse) *ldap.LDAPMessage {
 	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resp.Result.ResultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(resp.Result.MatchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(resp.Result.DiagnosticMessage)); err != nil {
+	if err := resp.Result.encode(encoder); err != nil {
 		return nil
 	}
 

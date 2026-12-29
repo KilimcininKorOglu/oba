@@ -91,12 +91,7 @@ func (r *requests) isCanceled(req *request) bool {
 	return req.canceled
 }
 
-// canceledResponse returns the last response of a canceled operation. Each response
-// begins with the fields of LDAPResult and needs no others.
-func (c *Connection) canceledResponse(req *request) *ldap.LDAPMessage {
-	response := c.createErrorResponse(req.MessageID, ldap.ResultCanceled, "the client canceled the operation")
-	if response != nil {
-		response.Operation.Tag = req.operation.response
-	}
-	return response
+// canceledResponse returns the last response of a canceled operation.
+func (req *request) canceledResponse() *ldap.LDAPMessage {
+	return req.refuse(ldap.ResultCanceled, "the client canceled the operation")
 }

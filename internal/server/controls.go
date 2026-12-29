@@ -11,8 +11,33 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
 
-// PagedResultsOID names the control for a search result in pages (RFC 2696).
-const PagedResultsOID = "1.2.840.113556.1.4.319"
+const (
+	// PagedResultsOID names the control for a search result in pages (RFC 2696).
+	PagedResultsOID = "1.2.840.113556.1.4.319"
+
+	// ManageDsaITOID names the control that makes referral entries normal ones (RFC
+	// 3296, 3).
+	ManageDsaITOID = "2.16.840.1.113730.3.4.2"
+)
+
+// errControlValue is returned for a control with a value that it must not have.
+var errControlValue = errors.New("server: the control has no value")
+
+// readOptions returns what the controls of a request change for its operation. It
+// ignores those that do not fit the operation, because they are not critical.
+func (op operation) readOptions(controls []ldap.Control) (ldap.Options, error) {
+	var options ldap.Options
+	for _, control := range controls {
+		if control.OID != ManageDsaITOID || !slices.Contains(op.controls, control.OID) {
+			continue
+		}
+		if len(control.Value) > 0 {
+			return options, fmt.Errorf("%w: %s", errControlValue, control.OID)
+		}
+		options.ManageDSA = true
+	}
+	return options, nil
+}
 
 // ErrInvalidPageSize is returned for a page size outside of 0..maxInt.
 var ErrInvalidPageSize = errors.New("server: invalid page size")

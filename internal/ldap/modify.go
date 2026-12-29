@@ -63,6 +63,8 @@ type ModifyRequest struct {
 	Object string
 	// Changes contains the list of modifications to apply
 	Changes []Modification
+
+	Options Options
 }
 
 // Errors for ModifyRequest parsing

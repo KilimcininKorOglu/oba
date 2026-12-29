@@ -26,6 +26,8 @@ type ModifyDNRequest struct {
 	DeleteOldRDN bool
 	// NewSuperior is the optional new parent DN (for moving entries)
 	NewSuperior string
+
+	Options Options
 }
 
 // Errors for ModifyDNRequest parsing

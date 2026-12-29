@@ -76,8 +76,9 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("search request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid search request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid search request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("search request",
 		"base_dn", req.BaseObject,
@@ -99,7 +100,7 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 		result = c.handler.HandleSearch(msg.ctx, c, req)
 	}
 
-	if err := c.sendEntries(msg, result.Entries); err != nil {
+	if err := c.sendFound(msg, result); err != nil {
 		c.logger.Info("search ended early",
 			"base_dn", req.BaseObject,
 			"reason", err.Error(),
@@ -108,7 +109,11 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 	}
 	c.logSearch(req, result, time.Since(start))
 	result.addSortResult(result.Sorted)
-	return c.searchDone(msg.MessageID, result)
+	done := msg.result(&result.OperationResult)
+	if done != nil {
+		done.Controls = result.controls
+	}
+	return done
 }
 
 func (c *Connection) logSearch(req *ldap.SearchRequest, result *SearchResult, duration time.Duration) {
@@ -128,15 +133,6 @@ func (c *Connection) logSearch(req *ldap.SearchRequest, result *SearchResult, du
 		"duration_ms", duration.Milliseconds())
 }
 
-// searchDone makes the last response of a search.
-func (c *Connection) searchDone(messageID int, result *SearchResult) *ldap.LDAPMessage {
-	done := c.createSearchDoneResponse(messageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
-	if done != nil {
-		done.Controls = result.controls
-	}
-	return done
-}
-
 // startPersistentSearch lets a persistent search run beside the worker.
 func (c *Connection) startPersistentSearch(msg *request, req *ldap.SearchRequest, ctrl *PersistentSearchControl) {
 	c.logger.Info("starting persistent search",
@@ -151,11 +147,16 @@ func (c *Connection) startPersistentSearch(msg *request, req *ldap.SearchRequest
 	})
 }
 
-// sendEntries sends the results of a search. It returns an error when the search
-// was stopped or the connection has ended.
-func (c *Connection) sendEntries(msg *request, entries []*SearchEntry) error {
-	for _, entry := range entries {
+// sendFound sends the entries and references of a search. It returns an error when
+// the search was stopped or the connection has ended.
+func (c *Connection) sendFound(msg *request, result *SearchResult) error {
+	for _, entry := range result.Entries {
 		if err := c.send(msg, c.createSearchEntryResponse(msg.MessageID, entry)); err != nil {
+			return err
+		}
+	}
+	for _, uris := range result.References {
+		if err := c.send(msg, createReferenceResponse(msg.MessageID, uris)); err != nil {
 			return err
 		}
 	}

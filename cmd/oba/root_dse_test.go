@@ -25,9 +25,9 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 		"namingContexts":       {"dc=example,dc=com"},
 		"supportedLDAPVersion": {"3"},
 		"subschemaSubentry":    {"cn=subschema"},
-		// RFC 2696, 2: paged results. RFC 2891, 1.1: sorting. The last one is the
-		// persistent search.
-		"supportedControl": {"1.2.840.113556.1.4.319", "1.2.840.113556.1.4.473", server.PersistentSearchOID},
+		// RFC 2696, 2: paged results. RFC 2891, 1.1: sorting. RFC 3296, 3:
+		// ManageDsaIT. The last one is the persistent search.
+		"supportedControl": {"1.2.840.113556.1.4.319", "1.2.840.113556.1.4.473", "2.16.840.1.113730.3.4.2", server.PersistentSearchOID},
 		// RFC 3673, 2: "+". RFC 4526, 2: true and false filters. RFC 3866, 4:
 		// language tags and language ranges.
 		"supportedFeatures": {"1.3.6.1.4.1.4203.1.5.1", "1.3.6.1.4.1.4203.1.5.3", "1.3.6.1.4.1.4203.1.5.4", "1.3.6.1.4.1.4203.1.5.5"},

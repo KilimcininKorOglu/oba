@@ -14,6 +14,8 @@ import (
 type DeleteRequest struct {
 	// DN is the distinguished name of the entry to delete
 	DN string
+
+	Options Options
 }
 
 // Errors for DeleteRequest parsing

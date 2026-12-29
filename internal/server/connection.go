@@ -215,7 +215,11 @@ func (c *Connection) dispatchMessage(msg *request) *ldap.LDAPMessage {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
 	if oid := op.unavailableControl(msg.Controls); oid != "" {
-		return c.refuseControl(msg, op, oid)
+		return c.refuseControl(msg, ldap.ResultUnavailableCriticalExtension, "critical control not available: "+oid)
+	}
+	var err error
+	if msg.options, err = op.readOptions(msg.Controls); err != nil {
+		return c.refuseControl(msg, ldap.ResultProtocolError, err.Error())
 	}
 	return op.handle(c, msg)
 }
@@ -236,13 +240,23 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls: []string{PersistentSearchOID, PagedResultsOID, SortRequestOID}, interruptible: true,
+		controls: []string{ManageDsaITOID, PersistentSearchOID, PagedResultsOID, SortRequestOID}, interruptible: true,
 	},
-	ldap.ApplicationAddRequest:      {handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse},
-	ldap.ApplicationDelRequest:      {handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse},
-	ldap.ApplicationModifyRequest:   {handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse},
-	ldap.ApplicationModifyDNRequest: {handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse},
-	ldap.ApplicationCompareRequest:  {handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse},
+	ldap.ApplicationAddRequest: {
+		handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse, controls: []string{ManageDsaITOID},
+	},
+	ldap.ApplicationDelRequest: {
+		handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse, controls: []string{ManageDsaITOID},
+	},
+	ldap.ApplicationModifyRequest: {
+		handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse, controls: []string{ManageDsaITOID},
+	},
+	ldap.ApplicationModifyDNRequest: {
+		handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse, controls: []string{ManageDsaITOID},
+	},
+	ldap.ApplicationCompareRequest: {
+		handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse, controls: []string{ManageDsaITOID},
+	},
 	ldap.ApplicationExtendedRequest: {handle: (*Connection).handleExtended, response: ldap.ApplicationExtendedResponse},
 }
 
@@ -259,19 +273,24 @@ func (op operation) unavailableControl(controls []ldap.Control) string {
 }
 
 // refuseControl answers a request that the server does not perform because of a
-// critical control.
-func (c *Connection) refuseControl(msg *request, op operation, oid string) *ldap.LDAPMessage {
-	if op.response == ldap.ApplicationBindResponse {
+// control.
+func (c *Connection) refuseControl(msg *request, code ldap.ResultCode, reason string) *ldap.LDAPMessage {
+	if msg.operation.response == ldap.ApplicationBindResponse {
 		c.setUser("", false) // RFC 4513, 4: a bind that fails ends the old login.
 	}
-	c.Logger().Warn("critical control not available",
-		"operation", msg.OperationType().String(), "control", oid, "message_id", msg.MessageID)
-	// Each response begins with the fields of LDAPResult and needs no others.
-	answer := c.createErrorResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "critical control not available")
-	if answer != nil {
-		answer.Operation.Tag = op.response
-	}
-	return answer
+	c.Logger().Warn("control refused",
+		"operation", msg.OperationType().String(), "reason", reason, "message_id", msg.MessageID)
+	return msg.refuse(code, reason)
+}
+
+// refuse creates the response to a request that the server does not perform. Each
+// response begins with the fields of LDAPResult and needs no others.
+func (req *request) refuse(code ldap.ResultCode, reason string) *ldap.LDAPMessage {
+	return req.result(&OperationResult{ResultCode: code, DiagnosticMessage: reason})
+}
+
+func (req *request) result(result *OperationResult) *ldap.LDAPMessage {
+	return createResultResponse(req.MessageID, req.operation.response, result)
 }
 
 // setUser sets the user whose rights the next operations have. The paged searches
@@ -338,8 +357,9 @@ func (c *Connection) handleAdd(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("add request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createAddResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid add request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid add request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("add request",
 		"entry", req.Entry,
@@ -362,7 +382,7 @@ func (c *Connection) handleAdd(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	return c.createAddResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return msg.result(result)
 }
 
 // handleDelete handles a delete request.
@@ -374,8 +394,9 @@ func (c *Connection) handleDelete(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("delete request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createDeleteResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid delete request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid delete request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("delete request",
 		"dn", req.DN,
@@ -397,7 +418,7 @@ func (c *Connection) handleDelete(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	return c.createDeleteResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return msg.result(result)
 }
 
 // handleModify handles a modify request.
@@ -409,8 +430,9 @@ func (c *Connection) handleModify(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("modify request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createModifyResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid modify request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid modify request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("modify request",
 		"object", req.Object,
@@ -434,7 +456,7 @@ func (c *Connection) handleModify(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	return c.createModifyResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return msg.result(result)
 }
 
 // handleModifyDN handles a modifydn request.
@@ -446,8 +468,9 @@ func (c *Connection) handleModifyDN(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("modifydn request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createModifyDNResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid modifydn request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid modifydn request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("modifydn request",
 		"entry", req.Entry,
@@ -473,7 +496,7 @@ func (c *Connection) handleModifyDN(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	return c.createModifyDNResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return msg.result(result)
 }
 
 // handleCompare handles a compare request.
@@ -485,8 +508,9 @@ func (c *Connection) handleCompare(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("compare request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
-		return c.createCompareResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid compare request")
+		return msg.refuse(ldap.ResultProtocolError, "invalid compare request")
 	}
+	req.Options = msg.options
 
 	c.logger.Debug("compare request",
 		"dn", req.DN,
@@ -517,7 +541,7 @@ func (c *Connection) handleCompare(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	return c.createCompareResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
+	return msg.result(result)
 }
 
 // handleExtended handles an extended request. The log gets no value of a request,
@@ -749,35 +773,6 @@ func (c *Connection) createBindResponse(messageID int, result *BindResult) *ldap
 	}
 }
 
-// createSearchDoneResponse creates a SearchResultDone message.
-// SearchResultDone ::= [APPLICATION 5] LDAPResult
-func (c *Connection) createSearchDoneResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationSearchResultDone,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
 // createSearchEntryResponse creates a SearchResultEntry message.
 // SearchResultEntry ::= [APPLICATION 4] SEQUENCE {
 //
@@ -829,151 +824,6 @@ func (c *Connection) createSearchEntryResponse(messageID int, entry *SearchEntry
 		MessageID: messageID,
 		Operation: &ldap.RawOperation{
 			Tag:  ldap.ApplicationSearchResultEntry,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
-// createAddResponse creates an AddResponse message.
-// AddResponse ::= [APPLICATION 9] LDAPResult
-func (c *Connection) createAddResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationAddResponse,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
-// createDeleteResponse creates a DelResponse message.
-// DelResponse ::= [APPLICATION 11] LDAPResult
-func (c *Connection) createDeleteResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationDelResponse,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
-// createModifyResponse creates a ModifyResponse message.
-// ModifyResponse ::= [APPLICATION 7] LDAPResult
-func (c *Connection) createModifyResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationModifyResponse,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
-// createModifyDNResponse creates a ModifyDNResponse message.
-// ModifyDNResponse ::= [APPLICATION 13] LDAPResult
-func (c *Connection) createModifyDNResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationModifyDNResponse,
-			Data: encoder.Bytes(),
-		},
-	}
-}
-
-// createCompareResponse creates a CompareResponse message.
-// CompareResponse ::= [APPLICATION 15] LDAPResult
-func (c *Connection) createCompareResponse(messageID int, resultCode ldap.ResultCode, matchedDN, diagnosticMessage string) *ldap.LDAPMessage {
-	encoder := ber.NewBEREncoder(128)
-
-	// Write resultCode (ENUMERATED)
-	if err := encoder.WriteEnumerated(int64(resultCode)); err != nil {
-		return nil
-	}
-
-	// Write matchedDN (LDAPDN - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(matchedDN)); err != nil {
-		return nil
-	}
-
-	// Write diagnosticMessage (LDAPString - OCTET STRING)
-	if err := encoder.WriteOctetString([]byte(diagnosticMessage)); err != nil {
-		return nil
-	}
-
-	return &ldap.LDAPMessage{
-		MessageID: messageID,
-		Operation: &ldap.RawOperation{
-			Tag:  ldap.ApplicationCompareResponse,
 			Data: encoder.Bytes(),
 		},
 	}

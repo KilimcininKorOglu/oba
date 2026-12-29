@@ -109,10 +109,10 @@ func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.Exten
 	if change.UserIdentity != nil {
 		dn = string(change.UserIdentity)
 	}
-	generated, err := h.backend.As(conn.BindDN()).ChangePassword(dn, optional(change.OldPassword), optional(change.NewPassword))
+	session := openSession(h.backend, conn, ldap.Options{})
+	generated, err := session.ChangePassword(dn, optional(change.OldPassword), optional(change.NewPassword))
 	if err != nil {
-		code, message := backend.LDAPResult(err)
-		return server.RefuseExtended(code, message), nil
+		return &server.ExtendedResponse{Result: *operationResult(err)}, nil
 	}
 	response := &server.ExtendedResponse{Result: *operationResult(nil)}
 	if generated != "" {
@@ -135,7 +135,29 @@ func optional(field []byte) *string {
 // nil.
 func operationResult(err error) *server.OperationResult {
 	code, message := backend.LDAPResult(err)
-	return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
+	result := &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
+	if referral, ok := errors.AsType[*backend.ReferralError](err); ok {
+		result.Referral = referral.URIs("")
+	}
+	return result
+}
+
+// sessions is the part of a backend that opens sessions.
+type sessions interface {
+	As(bindDN string) *backend.Session
+}
+
+// openSession returns the session for an operation of the connected user.
+func openSession(b sessions, conn *server.Connection, options ldap.Options) *backend.Session {
+	return sessionOf(b, conn.BindDN(), options)
+}
+
+func sessionOf(b sessions, user string, options ldap.Options) *backend.Session {
+	session := b.As(user)
+	if options.ManageDSA {
+		return session
+	}
+	return session.WithReferrals()
 }
 
 // resultFor returns the LDAP result of an operation on dn. When the entry is
@@ -190,12 +212,12 @@ func (h *ldapHandlers) order(sort *ldap.Sort) (*backend.Order, *server.SortResul
 }
 
 func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest, order *backend.Order) *server.SearchResult {
-	session := h.backend.As(conn.BindDN())
-	base, err := findBase(session, req)
-	if err != nil {
-		return h.searchResult(session, req, nil, err)
+	session := openSession(h.backend, conn, req.Options)
+	base, refused := findBase(session, req)
+	if refused != nil {
+		return &server.SearchResult{OperationResult: *refused}
 	}
-	req.BaseObject = base.DN
+	var references [][]string
 	request := backend.SearchRequest{
 		BaseDN:        base.DN,
 		Scope:         storage.Scope(req.Scope),
@@ -204,24 +226,44 @@ func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req 
 		TimeLimit:     time.Duration(req.TimeLimit) * time.Second,
 		Order:         order,
 		FollowAliases: req.DerefAliases == ldap.DerefInSearching || req.DerefAliases == ldap.DerefAlways,
+		Refer:         func(uris []string) { references = append(references, uris) },
 	}
+	var result *server.SearchResult
 	if req.Paged {
-		return h.searchPages(ctx, conn.BindDN(), request, req, base)
+		result = h.searchPages(ctx, session, conn.BindDN(), request, req)
+	} else {
+		entries, err := session.Search(ctx, request)
+		result = h.searchResult(session, req, entries, err)
 	}
-	entries, err := session.Search(ctx, request)
-	if err == nil && len(entries) == 0 {
-		err = checkBase(ctx, session, base)
+	result.References = references
+	if result.ResultCode == ldap.ResultSuccess && result.Pages == nil && len(result.Entries)+len(references) == 0 {
+		result.OperationResult = *resultFor(session, req.BaseObject, checkBase(ctx, session, base))
 	}
-	return h.searchResult(session, req, entries, err)
+	return result
 }
 
-// findBase returns the base of a search, without its aliases when the client asks
-// for that.
-func findBase(session *backend.Session, req *ldap.SearchRequest) (backend.SearchBase, error) {
-	if req.DerefAliases == ldap.DerefFindingBaseObj || req.DerefAliases == ldap.DerefAlways {
-		return session.FollowBase(req.BaseObject)
+// scopeWords are the names of the scopes in an LDAP URL (RFC 4516, 2).
+var scopeWords = map[ldap.SearchScope]string{
+	ldap.ScopeBaseObject: "base", ldap.ScopeSingleLevel: "one", ldap.ScopeWholeSubtree: "sub",
+}
+
+// findBase finds the base of a search and puts it into the request, without its
+// aliases when the client asks for that. It returns the result when there is
+// nothing to search.
+func findBase(session *backend.Session, req *ldap.SearchRequest) (backend.SearchBase, *server.OperationResult) {
+	follow := req.DerefAliases == ldap.DerefFindingBaseObj || req.DerefAliases == ldap.DerefAlways
+	base, err := session.FindBase(req.BaseObject, follow)
+	if base.DN != "" {
+		req.BaseObject = base.DN
 	}
-	return backend.SearchBase{DN: req.BaseObject}, nil
+	if err == nil {
+		return base, nil
+	}
+	refused := resultFor(session, req.BaseObject, err)
+	if referral, ok := errors.AsType[*backend.ReferralError](err); ok {
+		refused.Referral = referral.URIs(scopeWords[req.Scope])
+	}
+	return base, refused
 }
 
 // searchResult makes the result of a search. A search that ends at a limit has
@@ -236,12 +278,8 @@ func (h *ldapHandlers) searchResult(session *backend.Session, req *ldap.SearchRe
 }
 
 // searchPages begins a search whose result the client reads in pages.
-func (h *ldapHandlers) searchPages(ctx context.Context, user string, request backend.SearchRequest, req *ldap.SearchRequest, base backend.SearchBase) *server.SearchResult {
-	session := h.backend.As(user)
+func (h *ldapHandlers) searchPages(ctx context.Context, session *backend.Session, user string, request backend.SearchRequest, req *ldap.SearchRequest) *server.SearchResult {
 	found, err := session.Find(ctx, request)
-	if err == nil && found.Size() == 0 {
-		err = checkBase(ctx, session, base)
-	}
 	if err != nil || found.Size() == 0 {
 		return h.searchResult(session, req, nil, err)
 	}
@@ -262,7 +300,7 @@ func (p *searchPages) Size() int { return p.found.Size() }
 
 // Next implements server.Pages.
 func (p *searchPages) Next(ctx context.Context, size int) (*server.SearchResult, bool) {
-	session := p.handlers.backend.As(p.user)
+	session := sessionOf(p.handlers.backend, p.user, p.req.Options)
 	entries, more, err := p.found.Next(ctx, session, size)
 	return p.handlers.searchResult(session, p.req, entries, err), more
 }
@@ -292,12 +330,12 @@ func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *serve
 			entry.AddAttributeValue(attr.Type, value)
 		}
 	}
-	session := h.backend.As(conn.BindDN())
+	session := openSession(h.backend, conn, req.Options)
 	return resultFor(session, req.Entry, session.Add(entry))
 }
 
 func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-	session := h.backend.As(conn.BindDN())
+	session := openSession(h.backend, conn, req.Options)
 	return resultFor(session, req.DN, session.Delete(req.DN))
 }
 
@@ -310,12 +348,12 @@ func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) 
 			Values:    toStrings(change.Attribute.Values),
 		}
 	}
-	session := h.backend.As(conn.BindDN())
+	session := openSession(h.backend, conn, req.Options)
 	return resultFor(session, req.Object, session.Modify(req.Object, changes))
 }
 
 func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
-	session := h.backend.As(conn.BindDN())
+	session := openSession(h.backend, conn, req.Options)
 	err := session.ModifyDN(&backend.ModifyDNRequest{
 		DN:           req.Entry,
 		NewRDN:       req.NewRDN,
@@ -330,7 +368,7 @@ func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNReque
 }
 
 func (h *ldapHandlers) compare(conn *server.Connection, req *ldap.CompareRequest) *server.OperationResult {
-	session := h.backend.As(conn.BindDN())
+	session := openSession(h.backend, conn, req.Options)
 	matches, err := session.Compare(req.DN, req.Attribute, string(req.Value))
 	switch {
 	case err != nil:
@@ -348,11 +386,9 @@ type persistentSearchView struct {
 }
 
 func (v persistentSearchView) Watch(conn *server.Connection, req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *server.OperationResult) {
-	base, err := findBase(v.backend.As(conn.BindDN()), req)
-	if err != nil {
-		return nil, operationResult(err)
+	if _, refused := findBase(openSession(v.backend, conn, req.Options), req); refused != nil {
+		return nil, refused
 	}
-	req.BaseObject = base.DN
 	sub, err := v.backend.Watch(req.BaseObject, storage.Scope(req.Scope), operations...)
 	if err != nil {
 		return nil, operationResult(err)
@@ -367,15 +403,15 @@ func (v persistentSearchView) Search(ctx context.Context, conn *server.Connectio
 }
 
 func (v persistentSearchView) Show(conn *server.Connection, req *ldap.SearchRequest, stored *storage.Entry) *server.SearchEntry {
-	entry := v.backend.As(conn.BindDN()).Show(stored, convertSearchFilter(req.Filter))
+	entry := openSession(v.backend, conn, req.Options).Show(stored, convertSearchFilter(req.Filter))
 	if entry == nil {
 		return nil
 	}
 	return searchEntry(entry, v.backend.Select(req.Attributes...), req.TypesOnly)
 }
 
-func (v persistentSearchView) CanFind(conn *server.Connection, dn string) bool {
-	return v.backend.As(conn.BindDN()).CanFind(dn)
+func (v persistentSearchView) CanFind(conn *server.Connection, req *ldap.SearchRequest, dn string) bool {
+	return openSession(v.backend, conn, req.Options).CanFind(dn)
 }
 
 // toStrings converts attribute values to strings.

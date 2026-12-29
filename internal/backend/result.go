@@ -27,6 +27,8 @@ var ldapResults = []struct {
 	{ErrAliasParent, ldap.ResultAliasProblem, "an alias has no entries below it"},
 	{ErrAliasAccess, ldap.ResultAliasDereferencingProblem, "the alias cannot be followed"},
 	{ErrAliasLoop, ldap.ResultLoopDetect, "the aliases do not end"},
+	{ErrReferral, ldap.ResultReferral, "another server holds the entry"},
+	{ErrMultipleServers, ldap.ResultAffectsMultipleDSAs, "another server holds a part of the tree"},
 	{ErrNotAllowedOnNonLeaf, ldap.ResultNotAllowedOnNonLeaf, "entry has children"},
 	{ErrSizeLimitExceeded, ldap.ResultSizeLimitExceeded, "size limit exceeded"},
 	{ErrTimeLimitExceeded, ldap.ResultTimeLimitExceeded, "time limit exceeded"},

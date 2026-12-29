@@ -95,6 +95,9 @@ func (b *ObaBackend) protectChanges(changes []Modification, bindDN string) ([]Mo
 // nothing changes. Without a new password it generates one and returns it. Both
 // are plain passwords, also when they look like a hash.
 func (s *Session) ChangePassword(dn string, oldPassword, newPassword *string) (generated string, err error) {
+	if err := s.locateDN(dn); errors.Is(err, ErrReferral) {
+		return "", err
+	}
 	if newPassword == nil {
 		policy := cmp.Or(s.backend.GetPasswordPolicy(), password.DisabledPolicy())
 		if generated, err = policy.Generate(); err != nil {

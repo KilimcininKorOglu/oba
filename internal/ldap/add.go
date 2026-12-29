@@ -36,6 +36,8 @@ type AddRequest struct {
 	Entry string
 	// Attributes contains the attributes for the new entry
 	Attributes []Attribute
+
+	Options Options
 }
 
 // Errors for AddRequest parsing

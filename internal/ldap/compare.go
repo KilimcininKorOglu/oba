@@ -28,6 +28,8 @@ type CompareRequest struct {
 	Attribute string
 	// Value is the assertion value to compare against
 	Value []byte
+
+	Options Options
 }
 
 // Errors for CompareRequest parsing

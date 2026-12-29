@@ -18,6 +18,9 @@ type OperationResult struct {
 	MatchedDN string
 	// DiagnosticMessage is an optional diagnostic message
 	DiagnosticMessage string
+	// Referral names the servers that hold the entry. Only the result code referral
+	// has it (RFC 4511, 4.1.10).
+	Referral []string
 }
 
 // SearchEntry represents a single search result entry.
@@ -34,6 +37,9 @@ type SearchResult struct {
 	OperationResult
 	// Entries contains the search result entries
 	Entries []*SearchEntry
+	// References holds the URIs of each subtree that another server holds (RFC
+	// 4511, 4.5.3).
+	References [][]string
 	// Pages replaces Entries for a request with Paged. A handler can also give all
 	// entries at once.
 	Pages Pages

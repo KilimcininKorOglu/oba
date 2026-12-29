@@ -175,7 +175,7 @@ type PersistentSearchBackend interface {
 	// may not find the entry or the request does not match it.
 	Show(conn *Connection, req *ldap.SearchRequest, entry *storage.Entry) *SearchEntry
 	// CanFind tells if the user may know that an entry with this DN exists.
-	CanFind(conn *Connection, dn string) bool
+	CanFind(conn *Connection, req *ldap.SearchRequest, dn string) bool
 }
 
 // PersistentSearchHandler handles persistent search requests.
@@ -198,18 +198,16 @@ func (h *PersistentSearchHandler) Handle(
 	ctrl *PersistentSearchControl,
 ) {
 	if h.backend == nil {
-		h.sendSearchDone(conn, msg, ldap.ResultUnwillingToPerform, "persistent search not configured")
+		h.sendSearchDone(conn, msg, &OperationResult{
+			ResultCode: ldap.ResultUnwillingToPerform, DiagnosticMessage: "persistent search not configured",
+		})
 		return
 	}
 
 	// Subscribe to changes
 	sub, refused := h.backend.Watch(conn, req, watchedOperations(ctrl.ChangeTypes))
 	if refused != nil {
-		h.sendSearchDone(conn, msg, refused.ResultCode, refused.DiagnosticMessage)
-		return
-	}
-	if sub == nil {
-		h.sendSearchDone(conn, msg, ldap.ResultUnwillingToPerform, "failed to subscribe")
+		h.sendSearchDone(conn, msg, refused)
 		return
 	}
 	h.active.Add(1)
@@ -221,16 +219,16 @@ func (h *PersistentSearchHandler) Handle(
 	// Send initial results if not changesOnly
 	if !ctrl.ChangesOnly {
 		if result := h.sendInitialResults(conn, msg, req); result.ResultCode != ldap.ResultSuccess {
-			h.sendSearchDone(conn, msg, result.ResultCode, result.DiagnosticMessage)
+			h.sendSearchDone(conn, msg, &result)
 			return
 		}
 	}
 
 	if err := h.streamChanges(conn, msg, req, sub, ctrl.ReturnECs); err != nil {
-		h.sendSearchDone(conn, msg, ldap.ResultOperationsError, err.Error())
+		h.sendSearchDone(conn, msg, &OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()})
 		return
 	}
-	h.sendSearchDone(conn, msg, ldap.ResultSuccess, "")
+	h.sendSearchDone(conn, msg, &OperationResult{ResultCode: ldap.ResultSuccess})
 }
 
 // streamChanges sends change events until the subscription or the operation ends.
@@ -280,10 +278,8 @@ func watchedOperations(changeTypes int) []stream.OperationType {
 // Any result other than success ends the search.
 func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, msg *request, req *ldap.SearchRequest) OperationResult {
 	result := h.backend.Search(msg.ctx, conn, req)
-	for _, entry := range result.Entries {
-		if err := h.sendSearchEntry(conn, msg, entry, nil); err != nil {
-			return OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
-		}
+	if err := conn.sendFound(msg, result); err != nil {
+		return OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
 	}
 	return result.OperationResult
 }
@@ -299,7 +295,7 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 ) error {
 	// For delete operations, we can't send the entry or apply the filter (it's gone)
 	if event.Operation == stream.OpDelete {
-		if !h.backend.CanFind(conn, event.DN) {
+		if !h.backend.CanFind(conn, req, event.DN) {
 			return nil
 		}
 		// Send a minimal entry with just the DN
@@ -326,14 +322,14 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 
 	var ecn *EntryChangeNotification
 	if returnECs {
-		ecn = h.changeNotification(conn, event)
+		ecn = h.changeNotification(conn, req, event)
 	}
 	return h.sendSearchEntry(conn, msg, searchEntry, ecn)
 }
 
 // changeNotification describes the change of an entry that still exists. It names
 // the previous DN only to a user who may find it.
-func (h *PersistentSearchHandler) changeNotification(conn *Connection, event *stream.ChangeEvent) *EntryChangeNotification {
+func (h *PersistentSearchHandler) changeNotification(conn *Connection, req *ldap.SearchRequest, event *stream.ChangeEvent) *EntryChangeNotification {
 	ecn := &EntryChangeNotification{ChangeNumber: event.Token}
 	switch event.Operation {
 	case stream.OpInsert:
@@ -342,7 +338,7 @@ func (h *PersistentSearchHandler) changeNotification(conn *Connection, event *st
 		ecn.ChangeType = ChangeTypeModify
 	case stream.OpModifyDN:
 		ecn.ChangeType = ChangeTypeModDN
-		if h.backend.CanFind(conn, event.OldDN) {
+		if h.backend.CanFind(conn, req, event.OldDN) {
 			ecn.PreviousDN = event.OldDN
 		}
 	}
@@ -373,8 +369,8 @@ func (h *PersistentSearchHandler) sendSearchEntry(
 // sendSearchDone sends a SearchResultDone message. The search is over in any
 // case, so a failed write is only logged. A client that stopped the search or
 // closed the connection expects no message.
-func (h *PersistentSearchHandler) sendSearchDone(conn *Connection, msg *request, resultCode ldap.ResultCode, message string) {
-	err := conn.reply(msg, conn.createSearchDoneResponse(msg.MessageID, resultCode, "", message))
+func (h *PersistentSearchHandler) sendSearchDone(conn *Connection, msg *request, result *OperationResult) {
+	err := conn.reply(msg, msg.result(result))
 	if err != nil && !errors.Is(err, errStopped) && !errors.Is(err, ErrConnectionClosed) && !errors.Is(err, net.ErrClosed) {
 		conn.Logger().Warn("persistent search done write error",
 			"error", err.Error(),

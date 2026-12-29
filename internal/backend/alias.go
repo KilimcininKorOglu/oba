@@ -48,19 +48,27 @@ type SearchBase struct {
 	target string // The entry that this alias names
 }
 
-// FollowBase replaces the aliases in the name of a search base (RFC 4512, 2.6). It
-// does not tell if the entry exists.
-func (s *Session) FollowBase(dn string) (SearchBase, error) {
+// FindBase returns the base of a search, and replaces the aliases in its name when
+// the client asks for that (RFC 4512, 2.6). It does not tell if the entry exists,
+// but it returns an error when another server holds it. The base comes with that
+// error too.
+func (s *Session) FindBase(dn string, followAliases bool) (SearchBase, error) {
 	name, err := s.backend.ParseDN(dn)
 	if err != nil {
 		return SearchBase{}, err
 	}
-	var base SearchBase
+	base := SearchBase{DN: dn}
 	err = s.backend.view(func(txn any) error {
+		if !followAliases {
+			return s.locate(txn, name)
+		}
 		var err error
 		_, base, err = s.follow(txn, name)
 		return err
 	})
+	if errors.Is(err, ErrEntryNotFound) {
+		err = s.MissingBase(base)
+	}
 	return base, err
 }
 
@@ -79,10 +87,13 @@ func (s *Session) MissingBase(base SearchBase) error {
 	return &AliasError{DN: base.alias, err: ErrAliasTarget}
 }
 
-// follow returns the name without its aliases.
+// follow returns the name without its aliases, or the error of locate.
 func (s *Session) follow(txn any, name schema.DN) (schema.DN, SearchBase, error) {
 	base := SearchBase{DN: name.String()}
 	for range maxAliasSteps {
+		if err := s.locate(txn, name); err != nil {
+			return schema.DN{}, base, err
+		}
 		entry, below, err := s.backend.nearest(txn, name)
 		if err != nil || !s.isVisibleAlias(entry) {
 			return name, base, err
@@ -137,10 +148,13 @@ type region struct {
 type regions struct {
 	list  []region
 	bases map[schema.Key]bool // The bases whose own entry is in the search
+
+	cut     map[schema.Key]*storage.Entry // The referral entries in the regions
+	targets []*ReferralError              // The targets of aliases on other servers
 }
 
 func newRegions(base schema.DN, scope storage.Scope) *regions {
-	r := &regions{bases: make(map[schema.Key]bool)}
+	r := &regions{bases: make(map[schema.Key]bool), cut: make(map[schema.Key]*storage.Entry)}
 	r.add(base, scope)
 	return r
 }
@@ -170,7 +184,8 @@ func (r *regions) isBelow(name schema.DN) bool {
 	return false
 }
 
-// separate returns the regions without those inside another one.
+// separate returns the regions without those inside another one, so that no two of
+// them have a common entry.
 func (r *regions) separate() []region {
 	if r.list[0].scope != storage.ScopeSubtree {
 		return r.list
@@ -185,24 +200,23 @@ func (r *regions) separate() []region {
 }
 
 // scanRegions calls visit for the entries of the search, as scan does. When the
-// request follows aliases, the target of an alias takes its place.
+// request follows aliases, the target of an alias takes its place. The entries of
+// other servers are left out.
 func (s *Session) scanRegions(ctx context.Context, limit timeLimit, base schema.DN, req *SearchRequest, visit func(*storage.Entry) error) error {
-	visitTarget := func(stored *storage.Entry) error {
-		if stored.Key != base.Key() && s.isVisibleAlias(stored) {
-			return limit.check(ctx)
-		}
-		return visit(stored)
-	}
-	if !req.followsAliases() {
-		visitTarget = visit
-	}
 	return s.backend.view(func(txn any) error {
-		parts, err := s.regions(ctx, txn, limit, base, req)
+		found, err := s.regions(ctx, txn, limit, base, req)
 		if err != nil {
 			return err
 		}
-		for _, part := range parts {
-			if err := s.backend.scanShown(txn, part.base, part.scope, req.Filter, visitTarget); err != nil {
+		visitShown := func(stored *storage.Entry) error {
+			followed := req.followsAliases() && stored.Key != base.Key() && s.isVisibleAlias(stored)
+			if followed || found.isCut(stored.Key) {
+				return limit.check(ctx)
+			}
+			return visit(stored)
+		}
+		for _, part := range found.separate() {
+			if err := s.backend.scanShown(txn, part.base, part.scope, req.Filter, visitShown); err != nil {
 				return err
 			}
 		}
@@ -211,67 +225,77 @@ func (s *Session) scanRegions(ctx context.Context, limit timeLimit, base schema.
 }
 
 // regions returns the scope of the search, and the targets of the aliases in it
-// when the request follows them (RFC 4511, 4.5.1.3). No two regions have a common
-// entry.
-func (s *Session) regions(ctx context.Context, txn any, limit timeLimit, base schema.DN, req *SearchRequest) ([]region, error) {
+// when the request follows them (RFC 4511, 4.5.1.3). It also gives the references
+// to other servers.
+func (s *Session) regions(ctx context.Context, txn any, limit timeLimit, base schema.DN, req *SearchRequest) (*regions, error) {
 	found := newRegions(base, req.Scope)
-	if !req.followsAliases() {
-		return found.list, nil
-	}
-	scope := storage.ScopeSubtree
-	if req.Scope == storage.ScopeOneLevel {
-		scope = storage.ScopeBase
-	}
 	for i := 0; i < len(found.list); i++ {
-		targets, err := s.aliasTargets(ctx, txn, limit, found.list[i])
-		if err != nil {
-			return nil, err
+		in := found.list[i]
+		if in.scope == storage.ScopeBase {
+			continue // It has only its base.
 		}
-		for _, target := range targets {
-			if !found.holds(target) {
-				found.add(target, scope)
+		if s.refer {
+			if err := s.cutReferrals(ctx, txn, limit, found, in); err != nil {
+				return nil, err
+			}
+		}
+		if req.followsAliases() {
+			if err := s.addTargets(ctx, txn, limit, found, in); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return found.separate(), nil
+	return found, s.giveReferences(found, req.Scope, req.Refer)
 }
 
-// aliasTargets returns the names behind the aliases below the base of a region. It
-// leaves out an alias that leads nowhere.
-func (s *Session) aliasTargets(ctx context.Context, txn any, limit timeLimit, in region) ([]schema.DN, error) {
-	aliases, err := s.aliasesIn(ctx, txn, limit, in)
+// addTargets adds the targets of the aliases in a region. It leaves out an alias
+// that leads nowhere.
+func (s *Session) addTargets(ctx context.Context, txn any, limit timeLimit, found *regions, in region) error {
+	aliases, err := s.aliasesIn(ctx, txn, limit, found, in)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var targets []schema.DN
 	for _, alias := range aliases {
 		if err := limit.check(ctx); err != nil {
-			return nil, err
+			return err
 		}
 		name, err := s.backend.ParseDN(alias)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		target, _, err := s.follow(txn, name)
-		if _, leadsNowhere := errors.AsType[*AliasError](err); leadsNowhere {
-			continue
+		if err := found.addTarget(target, err); err != nil {
+			return err
 		}
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
 	}
-	return targets, nil
+	return nil
 }
 
-func (s *Session) aliasesIn(ctx context.Context, txn any, limit timeLimit, in region) ([]string, error) {
-	if in.scope == storage.ScopeBase {
-		return nil, nil
+// addTarget adds what follow returned for an alias.
+func (r *regions) addTarget(target schema.DN, err error) error {
+	if referral, ok := errors.AsType[*ReferralError](err); ok {
+		r.targets = append(r.targets, referral)
+		return nil
 	}
+	if _, leadsNowhere := errors.AsType[*AliasError](err); leadsNowhere || errors.Is(err, ErrEntryNotFound) {
+		return nil
+	}
+	if err != nil || r.holds(target) {
+		return err
+	}
+	scope := storage.ScopeSubtree
+	if r.list[0].scope == storage.ScopeOneLevel {
+		scope = storage.ScopeBase
+	}
+	r.add(target, scope)
+	return nil
+}
+
+func (s *Session) aliasesIn(ctx context.Context, txn any, limit timeLimit, found *regions, in region) ([]string, error) {
 	var aliases []string
 	wanted := filter.NewEqualityFilter(attrObjectClass, []byte(schema.AliasClass))
 	err := s.backend.scanIn(txn, in.base, in.scope, wanted, func(stored *storage.Entry) error {
-		if stored.Key != in.base.Key() && s.isVisibleAlias(stored) {
+		if stored.Key != in.base.Key() && s.isVisibleAlias(stored) && !found.isCut(stored.Key) {
 			aliases = append(aliases, stored.DN)
 		}
 		return limit.check(ctx)

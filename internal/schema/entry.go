@@ -22,14 +22,27 @@ const (
 	// AliasClass is the class of an entry that is another name for an entry
 	// (RFC 4512, 2.6).
 	AliasClass = "alias"
+
+	// ReferralClass is the class of an entry whose subtree another server holds
+	// (RFC 3296, 2.1).
+	ReferralClass = "referral"
 )
 
-// IsAlias tells if a stored entry is an alias. A stored entry names all its
-// classes.
+// IsAlias tells if a stored entry is an alias.
 func (s *Schema) IsAlias(attributes map[string][][]byte) bool {
-	alias := s.GetObjectClass(AliasClass)
+	return s.hasClass(attributes, AliasClass)
+}
+
+// IsReferral tells if a stored entry is a referral.
+func (s *Schema) IsReferral(attributes map[string][][]byte) bool {
+	return s.hasClass(attributes, ReferralClass)
+}
+
+// hasClass looks only at the values, because a stored entry names all its classes.
+func (s *Schema) hasClass(attributes map[string][][]byte, name string) bool {
+	class := s.GetObjectClass(name)
 	return slices.ContainsFunc(attributes["objectclass"], func(value []byte) bool {
-		return s.GetObjectClass(string(value)) == alias
+		return s.GetObjectClass(string(value)) == class
 	})
 }
 

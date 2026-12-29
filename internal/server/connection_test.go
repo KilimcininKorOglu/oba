@@ -688,19 +688,6 @@ func TestCreateBindResponse(t *testing.T) {
 	}
 }
 
-func TestCreateSearchDoneResponse(t *testing.T) {
-	mockConn := newMockConn()
-	conn := NewConnection(mockConn, nil)
-
-	response := conn.createSearchDoneResponse(1, ldap.ResultSuccess, "", "")
-	if response == nil {
-		t.Fatal("createSearchDoneResponse returned nil")
-	}
-	if response.Operation.Tag != ldap.ApplicationSearchResultDone {
-		t.Errorf("Expected SearchResultDone tag, got %d", response.Operation.Tag)
-	}
-}
-
 func TestCreateSearchEntryResponse(t *testing.T) {
 	mockConn := newMockConn()
 	conn := NewConnection(mockConn, nil)
@@ -722,41 +709,14 @@ func TestCreateSearchEntryResponse(t *testing.T) {
 	}
 }
 
-func TestCreateAddResponse(t *testing.T) {
-	mockConn := newMockConn()
-	conn := NewConnection(mockConn, nil)
-
-	response := conn.createAddResponse(1, ldap.ResultSuccess, "", "")
-	if response == nil {
-		t.Fatal("createAddResponse returned nil")
-	}
-	if response.Operation.Tag != ldap.ApplicationAddResponse {
-		t.Errorf("Expected AddResponse tag, got %d", response.Operation.Tag)
-	}
-}
-
-func TestCreateDeleteResponse(t *testing.T) {
-	mockConn := newMockConn()
-	conn := NewConnection(mockConn, nil)
-
-	response := conn.createDeleteResponse(1, ldap.ResultSuccess, "", "")
-	if response == nil {
-		t.Fatal("createDeleteResponse returned nil")
-	}
-	if response.Operation.Tag != ldap.ApplicationDelResponse {
-		t.Errorf("Expected DelResponse tag, got %d", response.Operation.Tag)
-	}
-}
-
-func TestCreateModifyResponse(t *testing.T) {
-	mockConn := newMockConn()
-	conn := NewConnection(mockConn, nil)
-
-	response := conn.createModifyResponse(1, ldap.ResultSuccess, "", "")
-	if response == nil {
-		t.Fatal("createModifyResponse returned nil")
-	}
-	if response.Operation.Tag != ldap.ApplicationModifyResponse {
-		t.Errorf("Expected ModifyResponse tag, got %d", response.Operation.Tag)
-	}
+// RFC 4511, 4.1.9: the result code, the matchedDN, the message and the referral
+// [3], a sequence of URIs.
+func TestResultResponse(t *testing.T) {
+	response := createResultResponse(1, ldap.ApplicationDelResponse, &OperationResult{
+		ResultCode: ldap.ResultReferral, MatchedDN: "o=a", DiagnosticMessage: "m", Referral: []string{"ldap://b/", "x:y"},
+	})
+	testutil.Equal(t, "message ID", response.MessageID, 1)
+	testutil.Equal(t, "operation", response.Operation.Tag, ldap.ApplicationDelResponse)
+	testutil.Equal(t, "fields", string(response.Operation.Data),
+		"\x0a\x01\x0a"+"\x04\x03o=a"+"\x04\x01m"+"\xa3\x10"+"\x04\x09ldap://b/"+"\x04\x03x:y")
 }

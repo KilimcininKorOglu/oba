@@ -30,7 +30,7 @@ func (b *failingSearchBackend) Show(*Connection, *ldap.SearchRequest, *storage.E
 	return nil
 }
 
-func (b *failingSearchBackend) CanFind(*Connection, string) bool { return false }
+func (b *failingSearchBackend) CanFind(*Connection, *ldap.SearchRequest, string) bool { return false }
 
 // RFC 4511 section 4.5.2: a search ends with a SearchResultDone. Without it the
 // client waits forever.

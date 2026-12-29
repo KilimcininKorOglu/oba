@@ -45,7 +45,10 @@ func (b *ObaBackend) checkEntry(entry *Entry) error {
 	}
 	entry.SetAttribute(attrStructuralClass, structural)
 	entry.SetAttribute(attrObjectClass, classes.Values...)
-	return classes.Check(entry.Attributes)
+	if err := classes.Check(entry.Attributes); err != nil {
+		return err
+	}
+	return checkReferences(entry)
 }
 
 // AddDefinitions adds the definitions of a schema file to the schema of all

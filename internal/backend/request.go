@@ -35,6 +35,7 @@ type request struct {
 	Action action
 	User   string // The DN of the user who makes the change
 	Own    bool   // The work of a server itself, which needs no rights
+	Refer  bool   // See Session.WithReferrals
 
 	DN      string
 	Entry   *Entry
@@ -112,7 +113,8 @@ func (b *ObaBackend) authorize(r *request) (func(from, to schema.DN) error, erro
 		return func(schema.DN, schema.DN) error { return nil }, nil
 	}
 	session := b.As(r.User)
-	return session.permitMove, session.permit(r)
+	session.refer = r.Refer
+	return session.permitMove, session.checkReferral(r)
 }
 
 // permit checks a request against the rights of its user.

@@ -30,6 +30,8 @@ type searchAnswer struct {
 	entries  []foundEntry
 	code     ldap.ResultCode
 	controls []ldap.Control
+	// references holds the URIs of each reference, separated by spaces.
+	references []string
 }
 
 func (c *ldapClient) searchWith(options searchOptions, controls ...ldap.Control) searchAnswer {
@@ -41,6 +43,10 @@ func (c *ldapClient) searchWith(options searchOptions, controls ...ldap.Control)
 		if message.Operation.Tag == ldap.ApplicationSearchResultDone {
 			answer.code, answer.controls = resultCode(c.t, message), message.Controls
 			return answer
+		}
+		if message.Operation.Tag == ldap.ApplicationSearchResultReference {
+			answer.references = append(answer.references, readURIs(c.t, message.Operation.Data))
+			continue
 		}
 		entry := parseEntry(c.t, message)
 		answer.dns, answer.entries = append(answer.dns, entry.dn), append(answer.entries, entry)

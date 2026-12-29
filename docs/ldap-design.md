@@ -99,6 +99,19 @@ An entry of the class `alias` is another name for the entry in its `aliasedObjec
 - An alias has no entries below it. The rule belongs to the ordered write, so an add or a move below an alias gives `aliasProblem` on each server.
 - A persistent search follows the base. It reports no changes at the targets of aliases below the base, because they are outside of its scope.
 
+### Referrals
+
+An entry of the class `referral` tells that another server holds the subtree with its name (RFC 3296). Its `ref` values are the URIs of that subtree. An LDAP client gets the URIs instead of the entry, and nothing at or below it.
+
+- An operation on a name at or below such an entry gives `referral` with the URIs. In a search, each such entry in the scope gives one `SearchResultReference`, whether the filter matches or not. The target of an alias can give one too.
+- The DN in a URI is the DN in `ref`, plus the part of the wanted name that is below the referral entry. The attributes, scope and filter of `ref` are left out, and its extensions stay. A URI for a search names the scope: that of the request for the base, and for a reference `sub`, or `base` in a search of one level. A URI of another scheme stays as it is.
+- With the control `ManageDsaIT`, the server treats these entries as normal ones. REST always does, because it manages the entries of this server. Entries below a referral are possible only this way.
+- The user must be able to find the entry and read its `ref`. For any other user the subtree is missing: a search leaves it out, and an operation gives `noSuchObject`, or `insufficientAccessRights` without the right to do it.
+- A move to a name at or below a referral, and a move of a tree with a referral in it, gives `affectsMultipleDSAs`.
+- A bind with a name at or below a referral gives `invalidCredentials`.
+- The server that gets the request answers with a referral, and the leader checks again before a change. A write refuses a `ref` value that holds no URI or a wrong LDAP URL. The server does not check whether the other server exists.
+- References do not count for the size limit. In a paged search they come with the first page. A persistent search sends them with its first results, and reports no changes at or below a referral. It does report that the referral entry itself was deleted.
+
 ### Paged Results
 
 A client can read the result of a search in pages (RFC 2696). The first page fixes the list of entries. The server keeps only their names, and reads the entries for each page.

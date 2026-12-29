@@ -21,6 +21,7 @@ var errStopped = errors.New("server: the operation was stopped")
 type request struct {
 	*ldap.LDAPMessage
 	operation operation
+	options   ldap.Options // From the controls
 	// ctx ends when nobody waits for the result any more.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -363,7 +364,7 @@ func (c *Connection) reply(req *request, msg *ldap.LDAPMessage) error {
 		err = errStopped
 	}
 	if errors.Is(err, errStopped) && c.requests.isCanceled(req) {
-		return c.write(c.canceledResponse(req), func() bool { return true })
+		return c.write(req.canceledResponse(), func() bool { return true })
 	}
 	return err
 }
