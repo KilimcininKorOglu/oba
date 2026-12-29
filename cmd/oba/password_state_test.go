@@ -68,23 +68,6 @@ func TestLDIFKeepsTheStateOfPasswords(t *testing.T) {
 	cfg.Security.PasswordPolicy.MaxAge = 90 * 24 * time.Hour
 	cfg.Security.PasswordPolicy.HistoryCount = 2
 
-	restore := func(state string) error {
-		cfg.Storage.DataDir = filepath.Join(t.TempDir(), "new")
-		file := filepath.Join(t.TempDir(), "data.ldif")
-		testutil.NoError(t, os.WriteFile(file, []byte(topRecord+userRecord+alice+state), 0o600))
-		_, err := importLDIF(cfg, file, backup.LDIFOptions{})
-		return err
-	}
-	for name, state := range map[string]string{
-		"plain text in the history": "pwdHistory: 20200101000000Z#1.3.6.1.4.1.1466.115.121.1.40#5#plain\n",
-		"wrong length":              "pwdHistory: 20200101000000Z#1.3.6.1.4.1.1466.115.121.1.40#7#" + presetHash + "\n",
-		"two times":                 "pwdChangedTime: 20200101000000Z\npwdChangedTime: 20210101000000Z\n",
-	} {
-		if err := restore(state); !errors.Is(err, backend.ErrInvalidValue) {
-			t.Errorf("%s: error = %v, want %v", name, err, backend.ErrInvalidValue)
-		}
-	}
-
 	for name, tt := range map[string]struct {
 		state   string
 		history []string
@@ -93,7 +76,10 @@ func TestLDIFKeepsTheStateOfPasswords(t *testing.T) {
 		"with a state":    {"pwdChangedTime: 20200102000000Z\npwdHistory: " + old + "\n", []string{old}, backend.ErrPasswordExpired},
 		"without a state": {"", []string{}, nil},
 	} {
-		testutil.NoError(t, restore(tt.state))
+		cfg.Storage.DataDir = filepath.Join(t.TempDir(), "new")
+		file := filepath.Join(t.TempDir(), "data.ldif")
+		testutil.NoError(t, os.WriteFile(file, []byte(topRecord+userRecord+alice+tt.state), 0o600))
+		testutil.Must(importLDIF(cfg, file, backup.LDIFOptions{}))(t)
 		srv := testutil.Must(newOfflineServer(cfg, cfg.Storage.DataDir))(t)
 		if err := srv.backend.Bind(aliceDN, "123"); !errors.Is(err, tt.login) {
 			t.Errorf("%s: login = %v, want %v", name, err, tt.login)

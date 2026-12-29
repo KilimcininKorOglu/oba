@@ -197,6 +197,9 @@ func TestWrongLDIFRestoresNothing(t *testing.T) {
 		"no surname":              {topRecord + userRecord + strings.ReplaceAll(alice, "sn: Smith\n", ""), schema.ErrObjectClass},
 		"no DN":                   {topRecord + "dn: users\nou: users\n", backend.ErrInvalidDN},
 		"an empty DN":             {topRecord + "dn:\nou: users\n", backend.ErrInvalidDN},
+		"a plain old password":    {topRecord + userRecord + alice + "pwdHistory: 20200101000000Z#1.3.6.1.4.1.1466.115.121.1.40#5#plain\n", backend.ErrInvalidValue},
+		"a cut old password":      {topRecord + userRecord + alice + "pwdHistory: 20200101000000Z#1.3.6.1.4.1.1466.115.121.1.40#53#" + presetHash + "\n", backend.ErrInvalidValue},
+		"two password times":      {topRecord + userRecord + alice + "pwdChangedTime: 20200101000000Z\npwdChangedTime: 20210101000000Z\n", backend.ErrInvalidValue},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := directoryConfig()

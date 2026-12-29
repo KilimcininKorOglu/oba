@@ -58,7 +58,7 @@ ldapadd -H ldap://other.example.com -D "cn=admin,dc=example,dc=com" -W -f /backu
 
 The server can run during the export. The configuration names the data directory and the encryption key. `--data-dir` takes the place of the directory in the configuration, and is enough for a database without encryption.
 
-- The file is not encrypted and holds the password hashes. Only its owner can read it. Keep it like a password.
+- The file is not encrypted and holds the hashes of the present and the old passwords, with their age. Only its owner can read it. Keep it like a password.
 - The file does not hold the settings and the access rules that were changed at run time, the own schema and the failed logins. A native backup holds all of them.
 - With `--user-attributes` the file has only what a client can write to every server. The new server gives new `entryUUID` values and times. A closed account (`obaDisabled`, `pwdAccountLockedTime`) is open there, so close it again.
 - `--compress` uses a format that only `oba restore` reads.

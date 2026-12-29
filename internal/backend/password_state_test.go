@@ -71,6 +71,18 @@ func TestAgeCountsWithoutPolicy(t *testing.T) {
 	checkError(t, "old password", b.Bind(testCarolDN, "Other-1"), ErrPasswordExpired)
 }
 
+// The users from before the server kept the time must not lose their access at once.
+func TestPasswordOfUnknownAgeDoesNotExpire(t *testing.T) {
+	b, wait := newAgingDirectory(t, password.Policy{MaxAge: passwordAge})
+	key := testutil.Must(b.entryName(testCarolDN))(t).Key()
+	testutil.NoError(t, b.modifyEntry(t.Context(), b.store, key, func(entry *Entry) error {
+		entry.DeleteAttribute(attrPasswordChanged)
+		return nil
+	}))
+	wait(2 * passwordAge)
+	testutil.NoError(t, b.Bind(testCarolDN, testUserPW))
+}
+
 func TestExpiredUserSetsNewPassword(t *testing.T) {
 	b, wait := newAgingDirectory(t, password.Policy{MaxAge: passwordAge})
 	wait(2 * passwordAge)
