@@ -107,9 +107,7 @@ func (it *sliceIterator) Close()                {}
 
 func newRepairBackend(t *testing.T) *ObaBackend {
 	t.Helper()
-	db := &looseStore{entries: make(map[string]*storage.Entry)}
-
-	entries := []struct{ dn, uid, class string }{
+	return newLooseBackend(t, []looseEntry{
 		// A uid is only valid below ou=users.
 		{"cn=staff" + repairGroups, "staff", "groupofnames"},
 		// The uid does not match the RDN.
@@ -123,7 +121,14 @@ func newRepairBackend(t *testing.T) *ObaBackend {
 		{"uid=carol" + repairUsers, "dave", "inetorgperson"},
 		{"cn=carol" + repairUsers, "carol", "inetorgperson"},
 		{"cn=dave" + repairUsers, "dave", "inetorgperson"},
-	}
+	})
+}
+
+type looseEntry struct{ dn, uid, class string }
+
+func newLooseBackend(t *testing.T, entries []looseEntry) *ObaBackend {
+	t.Helper()
+	db := &looseStore{entries: make(map[string]*storage.Entry)}
 	for _, e := range entries {
 		entry := storage.NewEntry(e.dn)
 		entry.Key = testutil.Must(schema.Default().ParseDN(e.dn))(t).Key()
@@ -169,6 +174,35 @@ func TestRepairUIDUniqueness(t *testing.T) {
 	testutil.Equal(t, "UIDEntries", report.UIDEntries, 7)
 	testutil.Equal(t, "DuplicateUIDs", report.DuplicateUIDs, 1)
 	testutil.Equal(t, "Fixed", report.Fixed, 4)
+	testutil.Equal(t, "Failed", report.Failed, 0)
+}
+
+// docs/cluster-design.md: the rule holds for every value of uid. An entry may have
+// more uids than the one of its name, and a second uid can be a duplicate too.
+func TestRepairReadsEveryUID(t *testing.T) {
+	b := newLooseBackend(t, []looseEntry{
+		{"uid=alice" + repairUsers, "asmith", "inetorgperson"},
+		{"uid=bob" + repairUsers, "bob", "inetorgperson"},
+		{"cn=robert" + repairUsers, "robert", "inetorgperson"},
+		{"cn=staff" + repairGroups, "staff", "groupofnames"},
+	})
+	entries := b.data.(*looseStore).entries
+	add := func(dn, name, value string) {
+		entries[dn].Attributes[name] = append(entries[dn].Attributes[name], []byte(value))
+	}
+	add("uid=alice"+repairUsers, "uid", "alice")
+	add("cn=robert"+repairUsers, "uid;x-old", "Bob")
+	add("cn=staff"+repairGroups, "uid;x-old", "team")
+
+	report := testutil.Must(b.RepairUIDUniqueness(false, "cn=admin,dc=example,dc=com"))(t)
+
+	testutil.Equal(t, "entries", len(entries), 3)
+	alice := entries["uid=alice"+repairUsers]
+	testutil.Equal(t, "uids of alice", fmt.Sprintf("%s", alice.Attributes["uid"]), "[asmith alice]")
+	testutil.Equal(t, "bob stays", entries["uid=bob"+repairUsers] != nil, true)
+	staff := entries["cn=staff"+repairGroups]
+	testutil.Equal(t, "uids of the group", staff.HasAttribute("uid") || staff.HasAttribute("uid;x-old"), false)
+	testutil.Equal(t, "Fixed", report.Fixed, 2)
 	testutil.Equal(t, "Failed", report.Failed, 0)
 }
 

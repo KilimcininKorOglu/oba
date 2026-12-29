@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -44,31 +43,43 @@ func (n *uidNames) remove(uid, dn string) {
 }
 
 // createVersion stores the new data of an entry. A user gets it only when no
-// other user has the same uid. The lock covers the check and the write, so two
+// other user has one of its uids. The lock covers the check and the write, so two
 // transactions cannot take one uid.
 func (db *ObaDB) createVersion(txn *tx.Transaction, entry *storage.Entry, data []byte) (storage.PageID, error) {
 	key := string(entry.Key)
-	uid := userUID(key, entry.Attributes)
-	if uid != "" {
+	uids := userUIDs(key, entry.Attributes)
+	if len(uids) > 0 {
 		db.uids.mu.Lock()
 		defer db.uids.mu.Unlock()
-		if err := db.checkUIDUnique(txn, key, uid); err != nil {
+		if err := db.checkUIDsUnique(txn, key, uids); err != nil {
 			return 0, err
 		}
 	}
 	pageID, _, err := db.versionStore.CreateVersionWithLocation(txn, key, data)
-	if err == nil && uid != "" {
+	if err != nil {
+		return 0, err
+	}
+	for _, uid := range uids {
 		db.uids.add(uid, key)
 	}
-	return pageID, err
+	return pageID, nil
 }
 
-// checkUIDUnique returns ErrUIDNotUnique if a user other than dn has the uid.
-// The caller holds the lock of db.uids.
-func (db *ObaDB) checkUIDUnique(txn *tx.Transaction, dn, uid string) error {
+// checkUIDsUnique returns ErrUIDNotUnique if a user other than dn has one of the
+// uids. The caller holds the lock of db.uids.
+func (db *ObaDB) checkUIDsUnique(txn *tx.Transaction, dn string, uids []string) error {
 	if err := db.prepareUIDs(txn); err != nil {
 		return err
 	}
+	for _, uid := range uids {
+		if err := db.checkUIDUnique(txn, dn, uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (db *ObaDB) checkUIDUnique(txn *tx.Transaction, dn, uid string) error {
 	for other := range db.uids.dns[uid] {
 		if other == dn {
 			continue
@@ -110,12 +121,12 @@ func (db *ObaDB) loadUIDs() error {
 	names := make(map[string]map[string]struct{})
 	db.uids.dns = names
 	for _, state := range db.versionStore.CommittedEntries() {
-		uid, err := db.stateUID(state)
+		uids, err := db.stateUIDs(state)
 		if err != nil {
 			db.uids.dns = nil
 			return err
 		}
-		if uid != "" {
+		for _, uid := range uids {
 			db.uids.add(uid, state.DN)
 		}
 	}
@@ -125,16 +136,16 @@ func (db *ObaDB) loadUIDs() error {
 
 // hasUID tells if the user has the uid for txn. A change of txn itself counts
 // at once. A change of another transaction can still go either way, so both the
-// old and the new uid are taken. The name goes when no state has the uid.
+// old and the new uids are taken. The name goes when no state has the uid.
 func (db *ObaDB) hasUID(txn *tx.Transaction, dn, uid string) (bool, error) {
 	states, own := db.versionStore.LiveStates(txn, dn)
 	found, first := false, false
 	for i, state := range states {
-		stateUID, err := db.stateUID(state)
+		uids, err := db.stateUIDs(state)
 		if err != nil {
 			return false, err
 		}
-		if stateUID == uid {
+		if slices.Contains(uids, uid) {
 			found = true
 			first = first || i == 0
 		}
@@ -148,42 +159,39 @@ func (db *ObaDB) hasUID(txn *tx.Transaction, dn, uid string) (bool, error) {
 	return found, nil
 }
 
-// stateUID returns the uid of a user, or "" when the entry is deleted or no user.
-func (db *ObaDB) stateUID(state mvcc.EntryState) (string, error) {
+// stateUIDs returns the uids of a user, or none when the entry is deleted or no
+// user.
+func (db *ObaDB) stateUIDs(state mvcc.EntryState) ([]string, error) {
 	if !isUsersSubtreeDN(state.DN) {
-		return "", nil
+		return nil, nil
 	}
 	entry, err := db.indexEntry(state)
 	if err != nil || entry == nil {
-		return "", err
+		return nil, err
 	}
-	return extractCanonicalUID(entry.Attributes), nil
+	return userUIDs(state.DN, entry.Attributes), nil
 }
 
-// userUID returns the uid that must be unique, or "" when there is none. Only
-// entries under ou=users have one.
-func userUID(dn string, attrs map[string][][]byte) string {
+// userUIDs returns the uids that must be unique. Only entries under ou=users have
+// some. An option does not change the attribute, so "uid;x-old" counts too. The
+// result holds the comparison form of each value, so two spellings of one uid are
+// the same user.
+func userUIDs(dn string, attrs map[string][][]byte) []string {
 	if !isUsersSubtreeDN(dn) {
-		return ""
+		return nil
 	}
-	return extractCanonicalUID(attrs)
-}
-
-// extractCanonicalUID returns the first uid. An option does not change the
-// attribute, so "uid;x-old" counts too, after the plain name. The result is the
-// comparison form of the value, so two spellings of one uid are the same user.
-func extractCanonicalUID(attrs map[string][][]byte) string {
-	for _, name := range slices.Sorted(maps.Keys(attrs)) {
+	var uids []string
+	for name, values := range attrs {
 		if base, _, _ := strings.Cut(name, ";"); !strings.EqualFold(base, "uid") {
 			continue
 		}
-		for _, raw := range attrs[name] {
+		for _, raw := range values {
 			if uid := canonicalUID(raw); strings.Trim(uid, " ") != "" {
-				return uid
+				uids = append(uids, uid)
 			}
 		}
 	}
-	return ""
+	return uids
 }
 
 // canonicalUID returns the comparison form of a uid. One that the rule cannot

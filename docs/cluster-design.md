@@ -62,7 +62,7 @@ A command is one operation: add, modify, delete, move, change settings, change a
 - the entry exists, or does not exist yet
 - the parent exists
 - an entry to delete has no children
-- the `uid` is free
+- each `uid` value of an entry below `ou=users` is free: no other entry there has it, as its first or as any other value, in any spelling and with any option
 - the target of a move is free and is not below the entry itself
 
 Each node gets the same answer, because these checks read no clock, no random value and no local setting. A refused command changes nothing except the applied index.

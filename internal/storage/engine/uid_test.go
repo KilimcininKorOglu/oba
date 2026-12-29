@@ -51,6 +51,47 @@ func TestUIDUniqueAmongUsers(t *testing.T) {
 	checkRefused(t, db, userDN("b"), "alice")
 }
 
+// saveUIDs writes an entry with several uids, the last one with an option.
+func saveUIDs(db *ObaDB, dn string, uids ...string) error {
+	entry := storage.NewEntry(dn)
+	last := len(uids) - 1
+	for _, uid := range uids[:last] {
+		entry.Attributes["uid"] = append(entry.Attributes["uid"], []byte(uid))
+	}
+	entry.SetStringAttribute("uid;x-old", uids[last])
+	return storage.Update(db, func(tx any) error { return db.Put(tx, entry) })
+}
+
+// docs/cluster-design.md: every value of uid belongs to one user, not only the first.
+func TestEveryUIDValueIsUnique(t *testing.T) {
+	dir := t.TempDir()
+	db := openTestDB(t, dir, storage.DefaultEngineOptions())
+	testutil.NoError(t, saveUIDs(db, userDN("a"), "alice", "asmith", "oldalice"))
+	check := func() {
+		t.Helper()
+		for _, uid := range []string{"alice", "ASMITH", " oldalice "} {
+			checkRefused(t, db, userDN("b"), uid)
+			for _, uids := range [][]string{{"bob", uid, "bold"}, {"bob", uid}} {
+				if err := saveUIDs(db, userDN("b"), uids...); !errors.Is(err, ErrUIDNotUnique) {
+					t.Errorf("uids %q: got %v, want ErrUIDNotUnique", uids, err)
+				}
+			}
+		}
+		// The refused entries take none of their other uids.
+		testutil.NoError(t, saveUIDs(db, userDN("c"), "bob", "bold"))
+		testutil.NoError(t, storage.Update(db, func(tx any) error { return db.Delete(tx, userDN("c")) }))
+	}
+	check()
+	closeTestDB(t, db)
+	db = openTestDB(t, dir, storage.DefaultEngineOptions())
+	check()
+
+	// Only the uid that the user gives up is free.
+	testutil.NoError(t, saveUIDs(db, userDN("a"), "alice", "oldalice"))
+	checkRefused(t, db, userDN("b"), "oldalice")
+	testutil.NoError(t, saveUID(db, userDN("b"), "asmith"))
+}
+
 // A uid is free again when its user is gone or has another one, and taken again
 // when that change is rolled back.
 func TestUIDFreeAfterChange(t *testing.T) {

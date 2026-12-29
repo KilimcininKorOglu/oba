@@ -2,6 +2,7 @@ package backend
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 
@@ -19,12 +20,43 @@ type uidValue struct {
 type uidRecord struct {
 	dn         string
 	key        schema.Key
-	uid        uidValue
-	rdnUID     uidValue // The uid that names the entry, or none
+	names      []string   // The attributes that hold the uids: uid with any options
+	uids       []uidValue // Each form once
+	rdnUID     uidValue   // The uid that names the entry, or none
 	isUsersOU  bool
 	isGroupsOU bool
 	isUserObj  bool
 	isGroupObj bool
+}
+
+// has tells if the entry has the uid with this form.
+func (rec *uidRecord) has(form string) bool {
+	return slices.ContainsFunc(rec.uids, func(uid uidValue) bool { return uid.form == form })
+}
+
+// text returns the uids for a report.
+func (rec *uidRecord) text() string {
+	texts := make([]string, len(rec.uids))
+	for i, uid := range rec.uids {
+		texts[i] = uid.text
+	}
+	return strings.Join(texts, ", ")
+}
+
+// readUIDs takes the uids of the entry. An option does not change the attribute,
+// so "uid;x-old" counts too.
+func (b *ObaBackend) readUIDs(rec *uidRecord, entry *Entry) {
+	for _, name := range slices.Sorted(maps.Keys(entry.Attributes)) {
+		if base, _, _ := strings.Cut(name, ";"); base != attrUID {
+			continue
+		}
+		rec.names = append(rec.names, name)
+		for _, text := range entry.Attributes[name] {
+			if uid := b.uidOf(strings.TrimSpace(text)); uid.text != "" && !rec.has(uid.form) {
+				rec.uids = append(rec.uids, uid)
+			}
+		}
+	}
 }
 
 // uidOf returns a uid with its form. One that the rule of uid cannot compare is
@@ -56,15 +88,16 @@ func hasAnyObjectClass(entry *Entry, names ...string) bool {
 	})
 }
 
-// chooseCanonicalUIDRecord returns the record with the highest score, and the
-// first key when scores are equal. The records must not be empty.
-func chooseCanonicalUIDRecord(records []*uidRecord) *uidRecord {
+// chooseCanonicalUIDRecord returns the record that keeps the uid with this form:
+// the one with the highest score, and the first key when scores are equal. The
+// records must not be empty.
+func chooseCanonicalUIDRecord(records []*uidRecord, form string) *uidRecord {
 	return slices.MinFunc(records, func(a, b *uidRecord) int {
-		return cmp.Or(cmp.Compare(uidRecordScore(b), uidRecordScore(a)), cmp.Compare(a.key, b.key))
+		return cmp.Or(cmp.Compare(uidRecordScore(b, form), uidRecordScore(a, form)), cmp.Compare(a.key, b.key))
 	})
 }
 
-func uidRecordScore(rec *uidRecord) int {
+func uidRecordScore(rec *uidRecord, form string) int {
 	score := 0
 	if rec.isUsersOU {
 		score += 100
@@ -80,7 +113,7 @@ func uidRecordScore(rec *uidRecord) int {
 	if rec.isGroupObj {
 		score -= 40
 	}
-	if rec.rdnUID.text != "" && rec.rdnUID.form == rec.uid.form {
+	if rec.rdnUID.text != "" && rec.rdnUID.form == form {
 		score += 40
 	}
 	return score
