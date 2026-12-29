@@ -50,7 +50,10 @@ func (c *ldapClient) receiveNotice(code ldap.ResultCode) {
 // expectClosed checks that the server closes the connection and sends no more.
 func (c *ldapClient) expectClosed() {
 	c.t.Helper()
-	testutil.NoError(c.t, c.conn.SetDeadline(time.Now().Add(10*time.Second)))
+	// A pipe that the server has closed already takes no deadline.
+	if err := c.conn.SetDeadline(time.Now().Add(10 * time.Second)); !errors.Is(err, io.ErrClosedPipe) {
+		testutil.NoError(c.t, err)
+	}
 	rest, err := io.ReadAll(c.conn)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		c.t.Fatal("the connection stays open")
