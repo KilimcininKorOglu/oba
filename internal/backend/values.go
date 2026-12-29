@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"sync"
-	"unicode/utf8"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
@@ -20,6 +18,12 @@ var (
 	// ErrReadOnlyAttribute is returned when a client gives an attribute that only
 	// the server sets.
 	ErrReadOnlyAttribute = errors.New("backend: only the server sets the attribute")
+	// ErrNoEqualityRule is returned when a request compares the values of an
+	// attribute that has no equality rule, or one that the server does not have.
+	ErrNoEqualityRule = errors.New("backend: the values of the attribute cannot be compared")
+	// ErrInvalidValue is returned when a value does not have the syntax of its
+	// attribute.
+	ErrInvalidValue = errors.New("backend: the value has a wrong syntax")
 )
 
 // checkWritable refuses the attributes that the schema marks with
@@ -34,44 +38,42 @@ func (b *ObaBackend) checkWritable(names ...string) error {
 	return nil
 }
 
-// standardTypes describes the attributes of the standards.
-var standardTypes = sync.OnceValue(schema.LoadDefaultSchema)
-
 func (b *ObaBackend) attributeTypes() *schema.Schema {
 	if b.schema != nil {
 		return b.schema
 	}
-	return standardTypes()
+	return schema.Default()
+}
+
+// typeOf returns the type of a stored attribute, or nil when the schema does not
+// know it.
+func (b *ObaBackend) typeOf(attribute string) *schema.AttributeType {
+	base, _, _ := strings.Cut(attribute, ";")
+	return b.attributeTypes().GetAttributeType(base)
 }
 
 // valueKeys returns the function that gives equal values of the attribute the
-// same key, by the equality rule of its type. The values of an unknown attribute
+// same key, by the equality rule of its type. Values that the rule cannot compare
 // are equal only when all bytes are, so that no change touches another value.
 func (b *ObaBackend) valueKeys(attribute string) func(value string) string {
-	base, _, _ := strings.Cut(attribute, ";")
-	switch b.attributeTypes().GetEffectiveEqualityMatch(base) {
-	case "caseIgnoreMatch", "caseIgnoreIA5Match", "caseIgnoreListMatch", "objectIdentifierMatch", "booleanMatch", "uuidMatch":
-		return foldText
-	case "telephoneNumberMatch", "numericStringMatch":
-		return func(value string) string {
-			return foldText(strings.NewReplacer(" ", "", "-", "").Replace(value))
+	comparison, found := b.attributeTypes().Equality(b.typeOf(attribute))
+	return func(value string) string {
+		if found {
+			if prepared, valid := comparison.Value([]byte(value)); valid {
+				return "form " + prepared
+			}
 		}
-	case "distinguishedNameMatch", "uniqueMemberMatch":
-		return normalizeDN
+		return "bytes " + value
 	}
-	return func(value string) string { return value }
 }
 
-// foldText returns the text without the differences in case and in spaces that
-// RFC 4518 calls insignificant. Data that is no text stays as it is.
-func foldText(value string) string {
-	if !utf8.ValidString(value) {
-		return value
+// checkComparable refuses a change of single values when the attribute has no
+// equality rule (RFC 4512, 2.5.1).
+func (b *ObaBackend) checkComparable(name string) error {
+	if b.attributeTypes().HasEquality(b.typeOf(name)) {
+		return nil
 	}
-	// RFC 3454, B.2 keeps the dot of this letter. ToLower drops it, and two
-	// different Turkish words would be equal.
-	value = strings.ReplaceAll(value, "\u0130", "i\u0307")
-	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+	return fmt.Errorf("%w: %s", ErrNoEqualityRule, name)
 }
 
 // addValues adds the values to the attribute. RFC 4512, 2.2: no two values of an
@@ -101,6 +103,9 @@ func (b *ObaBackend) deleteValues(entry *Entry, name string, values []string) er
 	if len(values) == 0 {
 		entry.DeleteAttribute(name)
 		return nil
+	}
+	if err := b.checkComparable(name); err != nil {
+		return err
 	}
 	if !isPasswordAttribute(name) {
 		if !b.removeValues(entry, name, values) {

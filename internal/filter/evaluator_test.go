@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // Helper function to create a test entry
@@ -15,27 +16,63 @@ func createTestEntry(dn string, attrs map[string][]string) *Entry {
 	return entry
 }
 
-func TestNewEvaluator(t *testing.T) {
-	t.Run("with nil schema", func(t *testing.T) {
+// RFC 4511, 4.5.1.7: the truth table of the filters, and what makes an item
+// undefined.
+func TestUndefinedItems(t *testing.T) {
+	entry := createTestEntry("uid=alice,dc=example,dc=com", map[string][]string{
+		"cn": {"Alice Smith"}, "sn": {"\ufffd", "Smith"}, "uidNumber": {"1000"}, "jpegPhoto": {"\xff\xd8"}, "title": {"\ufffd"},
+	})
+	yes, no := NewPresentFilter("cn"), NewPresentFilter("mail")
+	for name, undefined := range map[string]*Filter{
+		"unknown attribute":           NewEqualityFilter("unknownName", []byte("a")),
+		"presence of an unknown name": NewPresentFilter("unknownName"),
+		"unknown option":              NewEqualityFilter("cn;other", []byte("Alice Smith")),
+		"wrong syntax":                NewEqualityFilter("uidNumber", []byte("abc")),
+		"wrong syntax, no attribute":  NewEqualityFilter("gidNumber", []byte("abc")),
+		"no equality rule":            NewEqualityFilter("jpegPhoto", []byte("\xff\xd8")),
+		"no ordering rule":            NewGreaterOrEqualFilter("cn", []byte("Alice Smith")),
+		"no ordering rule, less":      NewLessOrEqualFilter("cn", []byte("Alice Smith")),
+		"no substring rule":           NewSubstringFilter(&SubstringFilter{Attribute: "uidNumber", Initial: []byte("1")}),
+		"stored value without a form": NewEqualityFilter("title", []byte("Boss")),
+		"unknown object class":        NewEqualityFilter("objectClass", []byte("unknownClass")),
+		"rule that is not there":      NewEqualityFilter("userCertificate", []byte("a")),
+		"extensible match":            {Type: FilterExtensibleMatch, Attribute: "cn"},
+	} {
 		e := NewEvaluator(nil)
-		if e == nil {
-			t.Fatal("expected non-nil evaluator")
+		for combination, tt := range map[string]struct {
+			filter *Filter
+			want   bool
+		}{
+			"alone":         {undefined, false},
+			"not":           {NewNotFilter(undefined), false},
+			"or true":       {NewOrFilter(undefined, yes), true},
+			"or false":      {NewOrFilter(no, undefined), false},
+			"and true":      {NewAndFilter(yes, undefined), false},
+			"not and false": {NewNotFilter(NewAndFilter(undefined, no)), true},
+			"not and true":  {NewNotFilter(NewAndFilter(undefined, yes)), false},
+			"not or true":   {NewNotFilter(NewOrFilter(undefined, yes)), false},
+		} {
+			testutil.Equal(t, name+", "+combination, e.Evaluate(tt.filter, entry), tt.want)
 		}
-		if e.schema != nil {
-			t.Error("expected nil schema")
-		}
-	})
+	}
+	// One value without a form does not hide the other.
+	testutil.Equal(t, "sn", NewEvaluator(nil).Evaluate(NewEqualityFilter("sn", []byte("smith")), entry), true)
+}
 
-	t.Run("with schema", func(t *testing.T) {
-		s := schema.NewSchema()
-		e := NewEvaluator(s)
-		if e == nil {
-			t.Fatal("expected non-nil evaluator")
-		}
-		if e.schema != s {
-			t.Error("expected schema to be set")
-		}
-	})
+// RFC 4512, 2.5.2.1: each subtype is compared by its own rule.
+func TestSubtypesKeepTheirRule(t *testing.T) {
+	s := schema.LoadDefaultSchema()
+	exact := schema.NewAttributeType("1.3.6.1.4.1.99999.1", "exactName")
+	exact.Superior = "name"
+	exact.SetMatchingRules("caseExactMatch", "", "caseExactSubstringsMatch")
+	s.AddAttributeType(exact)
+	e := NewEvaluator(s)
+	entry := createTestEntry("cn=a,dc=example,dc=com", map[string][]string{"exactName": {"Alice"}, "cn": {"Bob"}})
+	for value, want := range map[string]bool{"Alice": true, "alice": false, "BOB": true} {
+		testutil.Equal(t, "name="+value, e.Evaluate(NewEqualityFilter("name", []byte(value)), entry), want)
+		initial := NewSubstringFilter(&SubstringFilter{Attribute: "name", Initial: []byte(value[:2])})
+		testutil.Equal(t, "name="+value[:2]+"*", e.Evaluate(initial, entry), want)
+	}
 }
 
 func TestEvaluateNilInputs(t *testing.T) {
@@ -204,9 +241,9 @@ func TestEvaluateSubstringNilFilter(t *testing.T) {
 func TestEvaluateGreaterOrEqual(t *testing.T) {
 	e := NewEvaluator(nil)
 	entry := createTestEntry("uid=alice,dc=example,dc=com", map[string][]string{
-		"cn":          {"Alice"},
-		"uidNumber":   {"1000"},
-		"objectClass": {"person", "inetOrgPerson"},
+		"dnQualifier":     {"Aaron", "Alice"},
+		"uidNumber":       {"1000"},
+		"createTimestamp": {"20060102150000Z"},
 	})
 
 	tests := []struct {
@@ -215,16 +252,16 @@ func TestEvaluateGreaterOrEqual(t *testing.T) {
 		value    string
 		expected bool
 	}{
-		{"equal value", "cn", "Alice", true},
-		{"equal value case insensitive", "cn", "alice", true},
-		{"greater value", "cn", "Aaron", true},
-		{"less value", "cn", "Bob", false},
+		{"equal value", "dnQualifier", "Alice", true},
+		{"equal value case insensitive", "dnQualifier", "alice", true},
+		{"one of two values is greater", "dnQualifier", "Adam", true},
+		{"less value", "dnQualifier", "Bob", false},
 		{"numeric equal", "uidNumber", "1000", true},
-		// Note: lexicographic comparison - "1000" < "500" because "1" < "5"
-		{"numeric lexicographic less", "uidNumber", "500", false},
-		{"numeric lexicographic greater", "uidNumber", "0999", true},
-		{"attribute not present", "description", "test", false},
-		{"multi-value one matches", "objectClass", "person", true},
+		{"numeric less", "uidNumber", "500", true},
+		{"numeric greater", "uidNumber", "20000", false},
+		{"time in another zone", "createTimestamp", "20060102170000+0200", true},
+		{"later time in another zone", "createTimestamp", "20060102150001-0000", false},
+		{"attribute not present", "gidNumber", "1", false},
 	}
 
 	for _, tt := range tests {
@@ -241,8 +278,8 @@ func TestEvaluateGreaterOrEqual(t *testing.T) {
 func TestEvaluateLessOrEqual(t *testing.T) {
 	e := NewEvaluator(nil)
 	entry := createTestEntry("uid=alice,dc=example,dc=com", map[string][]string{
-		"cn":        {"Alice"},
-		"uidNumber": {"1000"},
+		"dnQualifier": {"Alice"},
+		"uidNumber":   {"1000"},
 	})
 
 	tests := []struct {
@@ -251,15 +288,14 @@ func TestEvaluateLessOrEqual(t *testing.T) {
 		value    string
 		expected bool
 	}{
-		{"equal value", "cn", "Alice", true},
-		{"equal value case insensitive", "cn", "alice", true},
-		{"less value", "cn", "Bob", true},
-		{"greater value", "cn", "Aaron", false},
+		{"equal value", "dnQualifier", "Alice", true},
+		{"equal value case insensitive", "dnQualifier", "alice", true},
+		{"less value", "dnQualifier", "Bob", true},
+		{"greater value", "dnQualifier", "Aaron", false},
 		{"numeric equal", "uidNumber", "1000", true},
-		// Note: lexicographic comparison - "1000" < "2000" because "1" < "2"
-		{"numeric lexicographic less", "uidNumber", "2000", true},
-		{"numeric lexicographic greater", "uidNumber", "0999", false},
-		{"attribute not present", "description", "test", false},
+		{"numeric less", "uidNumber", "20000", true},
+		{"numeric greater", "uidNumber", "999", false},
+		{"attribute not present", "gidNumber", "1", false},
 	}
 
 	for _, tt := range tests {
@@ -571,16 +607,15 @@ func TestComplexFilters(t *testing.T) {
 	})
 
 	t.Run("mixed filter types", func(t *testing.T) {
-		// (&(uid=*)(cn=Alice*)(uidNumber>=0500)(!(objectClass=group)))
-		// Note: using "0500" because lexicographic comparison: "1000" >= "0500" is true
+		// (&(uid=*)(cn=Alice*)(uidNumber>=500)(!(objectClass=groupOfNames)))
 		filter := NewAndFilter(
 			NewPresentFilter("uid"),
 			NewSubstringFilter(&SubstringFilter{
 				Attribute: "cn",
 				Initial:   []byte("Alice"),
 			}),
-			NewGreaterOrEqualFilter("uidNumber", []byte("0500")),
-			NewNotFilter(NewEqualityFilter("objectClass", []byte("group"))),
+			NewGreaterOrEqualFilter("uidNumber", []byte("500")),
+			NewNotFilter(NewEqualityFilter("objectClass", []byte("groupOfNames"))),
 		)
 		if !e.Evaluate(filter, entry) {
 			t.Error("expected true for mixed filter types")
@@ -686,25 +721,6 @@ func TestEntryClone(t *testing.T) {
 		clone := entry.Clone()
 		if clone != nil {
 			t.Error("expected nil clone for nil entry")
-		}
-	})
-}
-
-func TestEvaluatorSchemaAccessors(t *testing.T) {
-	t.Run("GetSchema", func(t *testing.T) {
-		s := schema.NewSchema()
-		e := NewEvaluator(s)
-		if e.GetSchema() != s {
-			t.Error("GetSchema returned wrong schema")
-		}
-	})
-
-	t.Run("SetSchema", func(t *testing.T) {
-		e := NewEvaluator(nil)
-		s := schema.NewSchema()
-		e.SetSchema(s)
-		if e.GetSchema() != s {
-			t.Error("SetSchema did not update schema")
 		}
 	})
 }

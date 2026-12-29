@@ -6,10 +6,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/btree"
 )
@@ -31,7 +31,7 @@ const (
 	// MetadataPageType is a marker byte for index metadata pages. It names the
 	// format, so give it a new value when the keys change: the database then
 	// rebuilds the indexes.
-	MetadataPageType byte = 0xAC
+	MetadataPageType byte = 0xAD
 
 	// MaxAttributeNameLength is the maximum length of an attribute name.
 	MaxAttributeNameLength = 256
@@ -58,6 +58,9 @@ type IndexManager struct {
 	// metadataPageID is the page ID where index metadata is stored.
 	metadataPageID storage.PageID
 
+	// schema gives the matching rules that make the keys.
+	schema *schema.Schema
+
 	// mu protects concurrent access to the index manager.
 	mu sync.RWMutex
 
@@ -71,7 +74,7 @@ func OpenIndexManager(pm *storage.PageManager) (*IndexManager, error) {
 	if pm == nil {
 		return nil, ErrInvalidPageManager
 	}
-	im := &IndexManager{indexes: make(map[string]*Index), pageManager: pm}
+	im := &IndexManager{indexes: make(map[string]*Index), pageManager: pm, schema: schema.Default()}
 	if err := im.loadMetadata(); err != nil {
 		return nil, err
 	}
@@ -88,6 +91,7 @@ func NewIndexManager(pm *storage.PageManager) (*IndexManager, error) {
 	im := &IndexManager{
 		indexes:     make(map[string]*Index),
 		pageManager: pm,
+		schema:      schema.Default(),
 	}
 
 	// Try to load existing metadata
@@ -473,7 +477,7 @@ func (im *IndexManager) addToIndexes(entry *Entry) error {
 	ref := entry.EntryRef()
 
 	for attr, idx := range im.indexes {
-		for _, key := range indexKeys(idx.Type, entry.GetAttribute(attr)) {
+		for _, key := range im.keys(attr, idx.Type, entry.GetAttribute(attr)) {
 			if err := idx.Tree.Insert(key, ref); err != nil {
 				return err
 			}
@@ -492,7 +496,7 @@ func (im *IndexManager) removeFromIndexes(entry *Entry) error {
 	ref := entry.EntryRef()
 
 	for attr, idx := range im.indexes {
-		for _, key := range indexKeys(idx.Type, entry.GetAttribute(attr)) {
+		for _, key := range im.keys(attr, idx.Type, entry.GetAttribute(attr)) {
 			if err := idx.Tree.Delete(key, ref); err != nil && !errors.Is(err, btree.ErrKeyNotFound) {
 				return err
 			}
@@ -509,33 +513,12 @@ func (im *IndexManager) Fill(attr string, entry *Entry) error {
 	if !exists {
 		return ErrIndexNotFound
 	}
-	for _, key := range indexKeys(idx.Type, entry.GetAttribute(attr)) {
+	for _, key := range im.keys(attr, idx.Type, entry.GetAttribute(attr)) {
 		if err := idx.Tree.Insert(key, entry.EntryRef()); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// indexKeys returns the keys that an index holds for the values of an attribute,
-// each one once.
-func indexKeys(indexType IndexType, values [][]byte) [][]byte {
-	var keys [][]byte
-	for _, value := range values {
-		if len(value) == 0 {
-			continue
-		}
-		switch indexType {
-		case IndexEquality:
-			keys = append(keys, Key(value))
-		case IndexPresence:
-			return [][]byte{PresenceMarker} // One key for the whole entry
-		case IndexSubstring:
-			keys = append(keys, generateSubstrings(Key(value))...)
-		}
-	}
-	slices.SortFunc(keys, bytes.Compare)
-	return slices.CompactFunc(keys, bytes.Equal)
 }
 
 // generateSubstrings generates all substrings of a value for substring indexing.
@@ -631,7 +614,7 @@ func (im *IndexManager) Close() error {
 
 // Candidates returns the DNs of all entries that can have the value, or with
 // prefix a value that starts with it. The caller must compare the values of the
-// entries, see Key. It returns false when no index can tell or when there are
+// entries, see key. It returns false when no index can tell or when there are
 // more than limit candidates. A DN can come more than once.
 func (im *IndexManager) Candidates(attr string, value []byte, prefix bool, limit int) ([]string, bool, error) {
 	im.mu.RLock()
@@ -640,17 +623,20 @@ func (im *IndexManager) Candidates(attr string, value []byte, prefix bool, limit
 	if im.closed {
 		return nil, false, ErrManagerClosed
 	}
-	idx, exists := im.indexes[strings.ToLower(strings.TrimSpace(attr))]
-	// The index does not hold empty values.
-	if !exists || idx.Type != IndexEquality || len(value) == 0 {
+	attr = strings.ToLower(strings.TrimSpace(attr))
+	idx, exists := im.indexes[attr]
+	if !exists || idx.Type != IndexEquality {
 		return nil, false, nil
+	}
+	wanted, known := im.wantedKey(attr, value, prefix)
+	if !known || len(wanted) == 0 {
+		return nil, known, nil
 	}
 
 	matches := bytes.Equal
 	if prefix {
 		matches = bytes.HasPrefix
 	}
-	wanted := Key(value)
 	var dns []string
 	complete := true
 	err := idx.Tree.Scan(wanted, func(key []byte, ref btree.EntryRef) bool {
@@ -684,7 +670,7 @@ func (im *IndexManager) Search(attr string, value []byte) ([]btree.EntryRef, err
 		return nil, ErrIndexNotFound
 	}
 
-	return idx.Tree.Search(Key(value))
+	return idx.Tree.Search(im.key(attr, value))
 }
 
 // SearchPresence searches for entries that have the given attribute.
@@ -723,7 +709,7 @@ func (im *IndexManager) SearchRange(attr string, startValue, endValue []byte) ([
 		return nil, ErrIndexNotFound
 	}
 
-	return idx.Tree.SearchRange(Key(startValue), Key(endValue))
+	return idx.Tree.SearchRange(im.key(attr, startValue), im.key(attr, endValue))
 }
 
 // Sync persists all index metadata to disk.

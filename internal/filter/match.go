@@ -1,84 +1,71 @@
 package filter
 
-import (
-	"bytes"
-	"strings"
-)
+import "github.com/KilimcininKorOglu/oba/internal/schema"
 
-// matchEquality performs case-insensitive equality matching between two byte slices.
-// This is the default matching behavior for string attributes in LDAP.
-func matchEquality(a, b []byte) bool {
-	return bytes.EqualFold(a, b)
+// test returns the test for the values of a type. It is nil when the result is
+// undefined for each value: the type has no rule for the filter, the rule cannot
+// compare the value of the filter, or the server does not know the filter.
+func (e *Evaluator) test(filter *Filter, at *schema.AttributeType) valueTest {
+	key := testKey{filter: filter, at: at}
+	test, prepared := e.tests[key]
+	if !prepared {
+		test = e.newTest(filter, at)
+		e.tests[key] = test
+	}
+	return test
 }
 
-// matchEqualityExact performs exact (case-sensitive) equality matching.
-func matchEqualityExact(a, b []byte) bool {
-	return bytes.Equal(a, b)
+func (e *Evaluator) newTest(filter *Filter, at *schema.AttributeType) valueTest {
+	switch filter.Type {
+	case FilterPresent:
+		return func([]byte) result { return isTrue }
+	case FilterEquality, FilterApproxMatch:
+		comparison, found := e.schema.Equality(at)
+		return compareWith(comparison, found, filter.Value, func(value, wanted string) bool { return value == wanted })
+	case FilterGreaterOrEqual:
+		comparison, found := e.schema.Ordering(at)
+		return compareWith(comparison, found, filter.Value, func(value, wanted string) bool { return value >= wanted })
+	case FilterLessOrEqual:
+		comparison, found := e.schema.Ordering(at)
+		return compareWith(comparison, found, filter.Value, func(value, wanted string) bool { return value <= wanted })
+	case FilterSubstring:
+		return e.newSubstringTest(filter.Substring, at)
+	}
+	return nil
 }
 
-// matchSubstring checks if a value matches a substring filter pattern.
-// The pattern consists of optional initial, any (middle), and final components.
-func matchSubstring(value []byte, initial []byte, any [][]byte, final []byte) bool {
-	// The lowercase form of a letter can have another length, so only the
-	// lowercase texts are measured.
-	rest, found := bytes.CutPrefix(bytes.ToLower(value), bytes.ToLower(initial))
+// compareWith returns the test that compares the forms of the values.
+func compareWith(comparison schema.Comparison, found bool, text []byte, matches func(value, wanted string) bool) valueTest {
 	if !found {
-		return false
+		return nil
 	}
-	for _, substr := range any {
-		if _, rest, found = bytes.Cut(rest, bytes.ToLower(substr)); !found {
-			return false
+	wanted, valid := comparison.Assertion(text)
+	if !valid {
+		return nil
+	}
+	return testForms(comparison, func(value string) bool { return matches(value, wanted) })
+}
+
+func (e *Evaluator) newSubstringTest(text *SubstringFilter, at *schema.AttributeType) valueTest {
+	substrings, found := e.schema.Substrings(at)
+	if text == nil || !found {
+		return nil
+	}
+	pattern, valid := substrings.Pattern(text.Initial, text.Any, text.Final)
+	if !valid {
+		return nil
+	}
+	return testForms(substrings.Comparison, pattern.Matches)
+}
+
+// testForms returns the test that gives the form of each value to matches. A
+// stored value without a form is undefined.
+func testForms(comparison schema.Comparison, matches func(value string) bool) valueTest {
+	return func(value []byte) result {
+		prepared, valid := comparison.Value(value)
+		if !valid {
+			return isUndefined
 		}
+		return resultOf(matches(prepared))
 	}
-	return bytes.HasSuffix(rest, bytes.ToLower(final))
-}
-
-// matchGreaterOrEqual performs case-insensitive greater-or-equal comparison.
-// For string values, this uses lexicographic ordering.
-func matchGreaterOrEqual(value, threshold []byte) bool {
-	valueLower := bytes.ToLower(value)
-	thresholdLower := bytes.ToLower(threshold)
-	return bytes.Compare(valueLower, thresholdLower) >= 0
-}
-
-// matchLessOrEqual performs case-insensitive less-or-equal comparison.
-// For string values, this uses lexicographic ordering.
-func matchLessOrEqual(value, threshold []byte) bool {
-	valueLower := bytes.ToLower(value)
-	thresholdLower := bytes.ToLower(threshold)
-	return bytes.Compare(valueLower, thresholdLower) <= 0
-}
-
-// matchApprox performs approximate matching.
-// This implementation uses a simplified approach based on normalized comparison.
-func matchApprox(a, b []byte) bool {
-	// Normalize both values: lowercase and collapse whitespace
-	aNorm := normalizeForApprox(a)
-	bNorm := normalizeForApprox(b)
-	return bytes.Equal(aNorm, bNorm)
-}
-
-// normalizeForApprox normalizes a value for approximate matching.
-// It converts to lowercase and collapses multiple whitespace to single space.
-func normalizeForApprox(value []byte) []byte {
-	// Convert to lowercase string for easier manipulation
-	s := strings.ToLower(string(value))
-
-	// Collapse whitespace
-	var result strings.Builder
-	inWhitespace := false
-	for _, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			if !inWhitespace {
-				result.WriteRune(' ')
-				inWhitespace = true
-			}
-		} else {
-			result.WriteRune(r)
-			inWhitespace = false
-		}
-	}
-
-	// Trim leading/trailing whitespace
-	return []byte(strings.TrimSpace(result.String()))
 }

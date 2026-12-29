@@ -1,163 +1,118 @@
 package filter
 
 import (
-	"slices"
-	"strings"
-
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
-// Evaluator evaluates LDAP search filters against entries.
+// result is the result of a filter (RFC 4511, 4.5.1.7). The order of the values
+// makes "and" the least and "or" the greatest result of the parts.
+type result int
+
+const (
+	isFalse result = iota
+	isUndefined
+	isTrue
+)
+
+func resultOf(matches bool) result {
+	if matches {
+		return isTrue
+	}
+	return isFalse
+}
+
+// Evaluator evaluates LDAP search filters against entries. It keeps the prepared
+// values of the filters, so use one for all entries of a search and not longer.
+// Only one goroutine may use it.
 type Evaluator struct {
 	schema *schema.Schema
+	tests  map[testKey]valueTest
 }
 
-// NewEvaluator creates a new filter evaluator with the given schema. The schema
-// knows the other names and the subtypes of an attribute. If nil, a filter finds
-// an attribute only by its own name.
+// testKey names a part of a filter and the type of the values to compare.
+type testKey struct {
+	filter *Filter
+	at     *schema.AttributeType
+}
+
+// valueTest compares a stored value with the value of a filter.
+type valueTest func(value []byte) result
+
+// NewEvaluator creates a filter evaluator with the given schema. The schema knows
+// the names, the subtypes and the matching rules of an attribute. Without one the
+// built-in schema applies.
 func NewEvaluator(s *schema.Schema) *Evaluator {
-	return &Evaluator{
-		schema: s,
+	if s == nil {
+		s = schema.Default()
 	}
+	return &Evaluator{schema: s, tests: make(map[testKey]valueTest)}
 }
 
-// Evaluate tests whether an entry matches a filter.
-// Returns true if the entry matches the filter, false otherwise.
+// Evaluate tells if the entry matches the filter. A filter with an undefined
+// result does not match.
 func (e *Evaluator) Evaluate(filter *Filter, entry *Entry) bool {
-	if filter == nil || entry == nil {
-		return false
-	}
+	return entry != nil && e.evaluate(filter, entry) == isTrue
+}
 
+func (e *Evaluator) evaluate(filter *Filter, entry *Entry) result {
+	if filter == nil {
+		return isUndefined
+	}
 	switch filter.Type {
 	case FilterAnd:
-		return e.evaluateAnd(filter, entry)
+		all := isTrue
+		for _, child := range filter.Children {
+			all = min(all, e.evaluate(child, entry))
+		}
+		return all
 	case FilterOr:
-		return e.evaluateOr(filter, entry)
+		anyOf := isFalse
+		for _, child := range filter.Children {
+			anyOf = max(anyOf, e.evaluate(child, entry))
+		}
+		return anyOf
 	case FilterNot:
-		return e.evaluateNot(filter, entry)
-	case FilterSubstring:
-		return e.evaluateSubstring(filter.Substring, entry)
-	case FilterPresent:
-		return e.evaluatePresent(filter.Attribute, entry)
-	default:
-		return e.evaluateComparison(filter, entry)
+		return isTrue - e.evaluate(filter.Child, entry)
 	}
+	return e.evaluateItem(filter, entry)
 }
 
-// comparisons holds the filter types that compare each value of an attribute
-// with the value of the filter.
-var comparisons = map[FilterType]func(value, filterValue []byte) bool{
-	FilterEquality:       matchEquality,
-	FilterGreaterOrEqual: matchGreaterOrEqual,
-	FilterLessOrEqual:    matchLessOrEqual,
-	FilterApproxMatch:    matchApprox,
-}
-
-// evaluateComparison tests if one value of the attribute matches the filter.
-// An unknown filter type matches nothing.
-func (e *Evaluator) evaluateComparison(filter *Filter, entry *Entry) bool {
-	match, known := comparisons[filter.Type]
-	return known && slices.ContainsFunc(e.getAttributeValues(filter.Attribute, entry), func(value []byte) bool {
-		return match(value, filter.Value)
-	})
-}
-
-// evaluateAnd evaluates an AND filter.
-// Returns true only if all children match.
-func (e *Evaluator) evaluateAnd(filter *Filter, entry *Entry) bool {
-	// Empty AND filter matches everything (vacuous truth)
-	if len(filter.Children) == 0 {
-		return true
+// evaluateItem compares the attribute and its subtypes with the filter (RFC 4512,
+// 2.5.2.1). An unknown attribute gives an undefined result, and so does a value
+// that the rule of the attribute cannot compare, also when the entry does not
+// have the attribute.
+func (e *Evaluator) evaluateItem(filter *Filter, entry *Entry) result {
+	wanted, known := e.schema.Describe(attributeOf(filter))
+	if !known {
+		return isUndefined
 	}
-
-	for _, child := range filter.Children {
-		if !e.Evaluate(child, entry) {
-			return false
-		}
+	found := isFalse
+	if e.test(filter, wanted.Type) == nil {
+		found = isUndefined
 	}
-	return true
-}
-
-// evaluateOr evaluates an OR filter.
-// Returns true if any child matches.
-func (e *Evaluator) evaluateOr(filter *Filter, entry *Entry) bool {
-	// Empty OR filter matches nothing
-	if len(filter.Children) == 0 {
-		return false
-	}
-
-	for _, child := range filter.Children {
-		if e.Evaluate(child, entry) {
-			return true
-		}
-	}
-	return false
-}
-
-// evaluateNot evaluates a NOT filter.
-// Returns the negation of the child filter result.
-func (e *Evaluator) evaluateNot(filter *Filter, entry *Entry) bool {
-	if filter.Child == nil {
-		return false
-	}
-	return !e.Evaluate(filter.Child, entry)
-}
-
-// evaluateSubstring tests if an entry has an attribute matching the substring pattern.
-func (e *Evaluator) evaluateSubstring(sf *SubstringFilter, entry *Entry) bool {
-	if sf == nil {
-		return false
-	}
-
-	values := e.getAttributeValues(sf.Attribute, entry)
-	if values == nil {
-		return false
-	}
-
-	for _, v := range values {
-		if matchSubstring(v, sf.Initial, sf.Any, sf.Final) {
-			return true
-		}
-	}
-	return false
-}
-
-// evaluatePresent tests if an entry has the specified attribute.
-func (e *Evaluator) evaluatePresent(attr string, entry *Entry) bool {
-	values := e.getAttributeValues(attr, entry)
-	return len(values) > 0
-}
-
-// getAttributeValues returns the values of the attribute and of its subtypes
-// (RFC 4512, 2.5). Without a schema it looks only for the name, in any case.
-func (e *Evaluator) getAttributeValues(attr string, entry *Entry) [][]byte {
-	covers := func(name string) bool { return strings.EqualFold(name, attr) }
-	if e.schema != nil {
-		wanted, known := e.schema.Describe(attr)
-		if !known {
-			return nil
-		}
-		covers = func(name string) bool {
-			description, known := e.schema.Describe(name)
-			return known && e.schema.Covers(wanted, description)
-		}
-	}
-
-	var found [][]byte
 	for name, values := range entry.Attributes {
-		if covers(name) {
-			found = append(found, values...)
+		description, known := e.schema.Describe(name)
+		if known && e.schema.Covers(wanted, description) {
+			found = max(found, testValues(e.test(filter, description.Type), values))
 		}
 	}
 	return found
 }
 
-// GetSchema returns the evaluator's schema.
-func (e *Evaluator) GetSchema() *schema.Schema {
-	return e.schema
+func testValues(test valueTest, values [][]byte) result {
+	if test == nil {
+		return isUndefined
+	}
+	found := isFalse
+	for _, value := range values {
+		found = max(found, test(value))
+	}
+	return found
 }
 
-// SetSchema sets the evaluator's schema.
-func (e *Evaluator) SetSchema(s *schema.Schema) {
-	e.schema = s
+func attributeOf(filter *Filter) string {
+	if filter.Type == FilterSubstring && filter.Substring != nil {
+		return filter.Substring.Attribute
+	}
+	return filter.Attribute
 }

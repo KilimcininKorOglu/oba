@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -43,6 +44,34 @@ func TestModifyRefusesWhatTheEntryCannotTake(t *testing.T) {
 	}
 }
 
+// RFC 4512, 2.5.1: without an equality rule, single values cannot be added or
+// deleted. The whole attribute can.
+func TestAttributesWithoutAnEqualityRule(t *testing.T) {
+	b := newDirectory(t)
+	root := b.As(testRootDN)
+	testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModAdd, "jpegPhoto", "\xff\x01", "\xff\x02")}))
+	checkUnchanged(t, b, func() {
+		for name, refused := range map[string]Modification{
+			"add":    change(ModAdd, "jpegPhoto", "\xff\x03"),
+			"delete": change(ModDelete, "jpegPhoto", "\xff\x01"),
+		} {
+			err := root.Modify(testAliceDN, []Modification{refused})
+			code, _ := LDAPResult(err)
+			testutil.Equal(t, name, code, ldap.ResultInappropriateMatching)
+		}
+		for attribute, want := range map[string]ldap.ResultCode{
+			"jpegPhoto": ldap.ResultInappropriateMatching, "uid": ldap.ResultSuccess, "createTimestamp": ldap.ResultInvalidAttributeSyntax,
+		} {
+			_, err := root.Compare(testAliceDN, attribute, "abc")
+			code, _ := LDAPResult(err)
+			testutil.Equal(t, "compare of "+attribute, code, want)
+		}
+	})
+	testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModReplace, "jpegPhoto", "\xff\x03")}))
+	testutil.NoError(t, b.Modify(testAliceDN, []Modification{change(ModDelete, "jpegPhoto")}))
+	testutil.Equal(t, "jpegPhoto", testutil.Must(b.getEntry(testAliceDN))(t).HasAttribute("jpegphoto"), false)
+}
+
 func TestModifyAppliesTheChangesInOrder(t *testing.T) {
 	photoA, photoB := "\xff\xfe\x01", "\xff\xfd\x01"
 	for name, tt := range map[string]struct {
@@ -63,6 +92,12 @@ func TestModifyAppliesTheChangesInOrder(t *testing.T) {
 			change(ModAdd, "telephoneNumber", "+90 555-01"), change(ModDelete, "telephoneNumber", "+9055501"),
 		}, nil},
 		"binary values that are no text": {"jpegPhoto", []Modification{change(ModAdd, "jpegPhoto", photoA, photoB)}, []string{photoA, photoB}},
+		"a value that no rule can compare": {"description", []Modification{
+			change(ModAdd, "description", "a\ufffd", "b"), change(ModDelete, "description", "a\ufffd"),
+		}, []string{"b"}},
+		"a value with the sign of the lira": {"description", []Modification{
+			change(ModAdd, "description", "Limit 5000 ₺"), change(ModDelete, "description", "limit  5000 ₺"),
+		}, nil},
 		// RFC 2079: the rule of labeledURI is caseExactMatch.
 		"the case of an exact rule": {"labeledURI", []Modification{change(ModAdd, "labeledURI", "AAAA", "aaaa")}, []string{"AAAA", "aaaa"}},
 	} {

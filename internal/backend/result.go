@@ -28,6 +28,8 @@ var ldapResults = []struct {
 	{ErrUndefinedAttribute, ldap.ResultUndefinedAttributeType, ""},
 	{ErrNoSuchAttribute, ldap.ResultNoSuchAttribute, ""},
 	{ErrValueExists, ldap.ResultAttributeOrValueExists, ""},
+	{ErrNoEqualityRule, ldap.ResultInappropriateMatching, ""},
+	{ErrInvalidValue, ldap.ResultInvalidAttributeSyntax, ""},
 	{ErrNotAllowedOnRDN, ldap.ResultNotAllowedOnRDN, ""},
 	{ErrReadOnlyAttribute, ldap.ResultConstraintViolation, ""},
 	{ErrPasswordRefused, ldap.ResultConstraintViolation, ""},

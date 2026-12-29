@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/password"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 )
 
@@ -22,7 +23,7 @@ var errHashNotAllowed = errors.New("the password policy cannot check a hash")
 // It asks the standard schema, so no other schema can turn the protection off.
 func isPasswordAttribute(name string) bool {
 	base, _, _ := strings.Cut(name, ";")
-	at := standardTypes().GetAttributeType(strings.TrimSpace(base))
+	at := schema.Default().GetAttributeType(strings.TrimSpace(base))
 	return at != nil && strings.EqualFold(at.Name, PasswordAttribute)
 }
 

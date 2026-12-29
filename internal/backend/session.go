@@ -118,6 +118,7 @@ func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, erro
 		deadline = time.Now().Add(req.TimeLimit)
 	}
 
+	evaluator := filter.NewEvaluator(s.backend.attributeTypes())
 	var results []*Entry
 	err := s.backend.scan(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
 		if err := ctx.Err(); err != nil {
@@ -126,7 +127,7 @@ func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, erro
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return ErrTimeLimitExceeded
 		}
-		entry := s.Show(stored, req.Filter)
+		entry := s.show(stored, req.Filter, evaluator)
 		if entry == nil {
 			return nil
 		}
@@ -157,6 +158,10 @@ func (s *Session) Get(dn string) (*Entry, error) {
 // sees only the attributes that the user may search, so a client cannot guess
 // the values of the others. Nobody can search or read a password.
 func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
+	return s.show(stored, f, filter.NewEvaluator(s.backend.attributeTypes()))
+}
+
+func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filter.Evaluator) *Entry {
 	access := s.access(normalizeDN(stored.DN))
 	if !access.Allows(acl.Search) {
 		return nil
@@ -176,7 +181,7 @@ func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
 			shown.SetAttribute(name, toStrings(values)...)
 		}
 	}
-	if f != nil && !filter.NewEvaluator(s.backend.attributeTypes()).Evaluate(f, searchable) {
+	if f != nil && !evaluator.Evaluate(f, searchable) {
 		return nil
 	}
 	return shown
@@ -322,12 +327,27 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if isPasswordAttribute(attribute) {
 		return s.backend.comparePassword(entry, compared, value)
 	}
-	return slices.ContainsFunc(compared, func(name string) bool {
-		key := s.backend.valueKeys(name)
-		return slices.ContainsFunc(entry.GetAttribute(name), func(stored string) bool {
-			return key(stored) == key(value)
-		})
-	}), nil
+	comparison, found := s.backend.attributeTypes().Equality(wanted.Type)
+	if !found {
+		return false, fmt.Errorf("%w: %s", ErrNoEqualityRule, attribute)
+	}
+	if _, valid := comparison.Assertion([]byte(value)); !valid {
+		return false, fmt.Errorf("%w: %s", ErrInvalidValue, attribute)
+	}
+	return slices.ContainsFunc(compared, func(name string) bool { return s.backend.hasValue(entry, name, value) }), nil
+}
+
+// hasValue tells if the attribute of the entry has the value of a request.
+func (b *ObaBackend) hasValue(entry *Entry, name, value string) bool {
+	comparison, found := b.attributeTypes().Equality(b.typeOf(name))
+	if !found {
+		return false
+	}
+	wanted, valid := comparison.Assertion([]byte(value))
+	return valid && slices.ContainsFunc(entry.GetAttribute(name), func(stored string) bool {
+		prepared, valid := comparison.Value([]byte(stored))
+		return valid && prepared == wanted
+	})
 }
 
 // comparable returns the names of the attributes of the entry that the wanted

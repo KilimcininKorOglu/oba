@@ -107,7 +107,7 @@ func createSampleEntries() []*filter.Entry {
 }
 
 func evaluateFilter(f *filter.Filter, entries []*filter.Entry) {
-	evaluator := filter.NewEvaluator(nil) // No schema for simple evaluation
+	evaluator := filter.NewEvaluator(nil) // The built-in schema
 
 	fmt.Println("   Matching entries:")
 	matchCount := 0

@@ -97,6 +97,11 @@ func (b *ObaBackend) applyChanges(entry *Entry, changes []Modification) error {
 func (b *ObaBackend) applyModification(entry *Entry, mod Modification) error {
 	switch mod.Type {
 	case ModAdd:
+		if entry.HasAttribute(mod.Attribute) {
+			if err := b.checkComparable(mod.Attribute); err != nil {
+				return err
+			}
+		}
 		return b.addValues(entry, mod.Attribute, mod.Values)
 	case ModDelete:
 		return b.deleteValues(entry, mod.Attribute, mod.Values)

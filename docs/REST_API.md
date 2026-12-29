@@ -580,7 +580,14 @@ The filter parameter supports RFC 4515 LDAP filter syntax:
 | Approx      | `(attr~=value)`         | `(cn~=jon)`                      |
 | AND         | `(&(filter1)(filter2))` | `(&(objectClass=person)(cn=j*))` |
 | OR          | `(|(filter1)(filter2))` | `(|(cn=john)(cn=jane))`          |
-| NOT         | `(!(filter))`           | `(!(objectClass=group))`         |
+| NOT         | `(!(filter))`           | `(!(objectClass=groupOfNames))`  |
+
+Each attribute has its own rule for the comparison (RFC 4517):
+
+- For names such as `cn`, `uid` and `mail` the case and the number of spaces do not count. For `labeledURI` and `homeDirectory` the case counts. A telephone number matches with and without spaces and hyphens.
+- `>=` and `<=` need an attribute with an order: numbers such as `uidNumber`, times such as `createTimestamp`, `entryUUID` and `dnQualifier`. Numbers compare by their value.
+- `~=` gives the same result as `=`.
+- A part of a filter is undefined when the server does not know the attribute or the object class, when the value has a wrong syntax, or when the attribute has no rule for the comparison. An undefined part finds nothing, and `!` of it finds nothing either.
 
 #### Search Scopes
 
@@ -896,6 +903,7 @@ The `{dn}` parameter must be URL-encoded.
 - All changes of a request take effect together, or none of them does.
 - A `delete` of an attribute or value that the entry does not have gives `no_such_attribute`. A `replace` with an empty list removes the attribute and allows that it is missing.
 - A value that the attribute already has gives `value_exists`. For attributes such as `mail`, `cn` and `uid` the case does not count.
+- An attribute without an equality rule, such as `jpegPhoto`, can only be added, replaced or deleted as a whole. A change of single values gives `inappropriate_matching`.
 - A change that removes the value of the RDN, such as the `uid` of `uid=john,ou=users,...`, gives `not_allowed_on_rdn`. Use the move endpoint to rename an entry.
 
 #### Change Object Fields
@@ -2327,6 +2335,8 @@ All errors are returned as JSON with consistent structure.
 | `below_itself`             | 400         | An entry cannot move below itself        |
 | `undefined_attribute_type` | 400         | The schema does not know the attribute   |
 | `no_such_attribute`        | 400         | The entry lacks the attribute or value   |
+| `inappropriate_matching`   | 400         | The attribute has no equality rule       |
+| `invalid_attribute_syntax` | 400         | The value has a wrong syntax             |
 | `read_only_attribute`      | 400         | Only the server sets this attribute      |
 | `not_allowed_on_rdn`       | 400         | Only a rename can remove an RDN value    |
 | `value_exists`             | 409         | The attribute already has the value      |
@@ -2355,6 +2365,7 @@ All errors are returned as JSON with consistent structure.
 | 8 (Stronger Auth Required)        | 401         | Unauthorized          |
 | 16 (No Such Attribute)            | 400         | Bad request           |
 | 17 (Undefined Attribute Type)     | 400         | Bad request           |
+| 18 (Inappropriate Matching)       | 400         | Bad request           |
 | 19 (Constraint Violation)         | 400         | Bad request           |
 | 20 (Attribute Or Value Exists)    | 409         | Conflict              |
 | 21 (Invalid Attribute Syntax)     | 400         | Bad request           |

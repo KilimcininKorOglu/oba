@@ -31,6 +31,8 @@ var backendErrors = []struct {
 	{backend.ErrUndefinedAttribute, http.StatusBadRequest, "undefined_attribute_type", ""},
 	{backend.ErrNoSuchAttribute, http.StatusBadRequest, "no_such_attribute", ""},
 	{backend.ErrValueExists, http.StatusConflict, "value_exists", ""},
+	{backend.ErrNoEqualityRule, http.StatusBadRequest, "inappropriate_matching", ""},
+	{backend.ErrInvalidValue, http.StatusBadRequest, "invalid_attribute_syntax", ""},
 	{backend.ErrReadOnlyAttribute, http.StatusBadRequest, "read_only_attribute", ""},
 	{backend.ErrNotAllowedOnRDN, http.StatusBadRequest, "not_allowed_on_rdn", ""},
 	{engine.ErrUIDNotUnique, http.StatusConflict, "uid_not_unique", "uid attribute value must be unique"},

@@ -9,12 +9,12 @@
 //   - AND (&): Logical conjunction of filters
 //   - OR (|): Logical disjunction of filters
 //   - NOT (!): Logical negation of a filter
-//   - Equality (=): Exact attribute value match
+//   - Equality (=): Comparison by the equality rule of the attribute
 //   - Substring (*): Pattern matching with wildcards
-//   - Greater-or-Equal (>=): Comparison filter
-//   - Less-or-Equal (<=): Comparison filter
+//   - Greater-or-Equal (>=): Comparison by the ordering rule
+//   - Less-or-Equal (<=): Comparison by the ordering rule
 //   - Present (=*): Attribute existence check
-//   - Approximate (~=): Fuzzy matching
+//   - Approximate (~=): The same as equality
 //
 // # Filter Construction
 //
@@ -76,6 +76,9 @@
 //	if evaluator.Evaluate(f, entry) {
 //	    // Entry matches filter
 //	}
+//
+// A filter is true, false or undefined, for example with an unknown attribute.
+// Only a true one matches, and NOT of an undefined one stays undefined.
 //
 // The storage engine uses the filter to choose which entries it reads. The
 // Evaluator always decides whether an entry matches.

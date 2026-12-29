@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/mvcc"
 	"github.com/KilimcininKorOglu/oba/internal/storage/tx"
@@ -168,20 +169,32 @@ func userUID(dn string, attrs map[string][][]byte) string {
 }
 
 // extractCanonicalUID returns the first uid. An option does not change the
-// attribute, so "uid;x-old" counts too, after the plain name.
+// attribute, so "uid;x-old" counts too, after the plain name. The result is the
+// comparison form of the value, so two spellings of one uid are the same user.
 func extractCanonicalUID(attrs map[string][][]byte) string {
 	for _, name := range slices.Sorted(maps.Keys(attrs)) {
 		if base, _, _ := strings.Cut(name, ";"); !strings.EqualFold(base, "uid") {
 			continue
 		}
 		for _, raw := range attrs[name] {
-			uid := strings.ToLower(strings.TrimSpace(string(raw)))
-			if uid != "" {
+			if uid := canonicalUID(raw); strings.Trim(uid, " ") != "" {
 				return uid
 			}
 		}
 	}
 	return ""
+}
+
+// canonicalUID returns the comparison form of a uid. One that the rule cannot
+// compare is equal only to the same bytes.
+func canonicalUID(raw []byte) string {
+	s := schema.Default()
+	if comparison, found := s.Equality(s.GetAttributeType("uid")); found {
+		if uid, valid := comparison.Value(raw); valid {
+			return uid
+		}
+	}
+	return string(raw)
 }
 
 func isUsersSubtreeDN(dn string) bool {

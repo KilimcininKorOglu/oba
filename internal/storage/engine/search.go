@@ -148,7 +148,7 @@ func (db *ObaDB) candidates(f *filter.Filter, limit int) ([]string, bool, error)
 	switch {
 	case f == nil:
 		return nil, false, nil
-	case f.Type == filter.FilterEquality:
+	case f.Type == filter.FilterEquality, f.Type == filter.FilterApproxMatch:
 		return db.indexManager.Candidates(f.Attribute, f.Value, false, limit)
 	case f.Type == filter.FilterSubstring && f.Substring != nil:
 		return db.indexManager.Candidates(f.Substring.Attribute, f.Substring.Initial, true, limit)

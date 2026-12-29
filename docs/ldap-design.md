@@ -95,9 +95,30 @@ A type has one canonical name: the first `NAME` of its definition. The server re
 
 ### Values
 
-Each matching rule has one function that turns a value into its comparison form, after the string preparation of RFC 4518. Two values are equal when their forms are the same bytes. Equality, ordering and substring filters, compare, modify, single values and the index keys all use this function. The stored value stays as the client wrote it.
+Each equality rule has one function that turns a value into its **comparison form**, after the string preparation of RFC 4518. Two values are equal when their forms are the same bytes. Equality, ordering and substring filters, compare, modify, unique names and the index keys all use this function. The stored value stays as the client wrote it.
 
-An index key is the comparison form of the equality rule. So an index gives the same result as a scan. When a rule changes, `MetadataPageType` gets a new value and the server builds the indexes again from the entries.
+- The value of a request goes through the same function. Only the rules for the first component of a definition differ: the request names only that component.
+- The byte order of the forms is the order of the values. So an ordering rule compares the forms of its equality rule. Integers have no limit, and times are compared in UTC.
+- A substring rule prepares each text by its place (RFC 4518, 2.6.1) and looks for it in the form of the equality rule.
+- The rule is always the one of the stored attribute. A filter for `name` compares `cn` by the rule of `cn`.
+- The approximate match is the same as the equality match.
+- Characters that are newer than Unicode 3.2 are allowed. RFC 4518, 2.4 prohibits them, but then nobody could search for a value with the sign of the Turkish lira. The other prohibited characters stay prohibited.
+
+A value can have no form, because it has a wrong syntax or a prohibited character:
+
+| Where                | Result                                                    |
+|----------------------|-----------------------------------------------------------|
+| Value of a filter    | the item is undefined                                     |
+| Value of a compare   | `invalidAttributeSyntax`                                  |
+| Stored, for a filter | this value gives undefined, another value can still match |
+| Stored, for a modify | equal only to the same bytes, so it can be deleted        |
+| Stored, for an index | not in the index                                          |
+
+An attribute without an equality rule, such as `jpegPhoto`, has these limits (RFC 4512, 2.5.1): a filter for a value is undefined, a compare gives `inappropriateMatching`, and a modify can add, replace or delete only the whole attribute. The rules for certificates and algorithms (RFC 4523) and `wordMatch`, `keywordMatch` and `directoryStringFirstComponentMatch` are not implemented. For a filter and a compare, an attribute with such a rule has no rule. A modify compares its values by their bytes.
+
+A `>=` or `<=` filter needs an ordering rule. Most standard attributes, such as `cn`, have none, so the item is undefined.
+
+An index key is the comparison form of the equality rule, cut to a fixed length. So an index gives the same result as a scan. When a rule changes, `MetadataPageType` gets a new value and the server builds the indexes again from the entries. The form of an object class or a DN depends on the schema, so the engine must know the own definitions before it opens or builds the indexes.
 
 A filter has three results: true, false and undefined (RFC 4511, 4.5.1.7). Only true returns an entry. `not` of undefined stays undefined.
 
