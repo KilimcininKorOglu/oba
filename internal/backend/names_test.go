@@ -67,14 +67,14 @@ func TestWritesRefuseWrongNames(t *testing.T) {
 		for name, tt := range map[string]struct{ err, want error }{
 			"add with two names of one value":  {b.Add(twice), ErrValueExists},
 			"add with an unknown attribute":    {b.Add(unknown), ErrUndefinedAttribute},
-			"add with an unknown naming type":  {b.Add(device("box=1," + testBaseDN)), ErrUndefinedAttribute},
+			"add with an unknown naming type":  {b.Add(device("box=1," + testBaseDN)), ErrInvalidDN},
 			"add with an option in the name":   {b.Add(device("cn;lang-tr=1," + testBaseDN)), ErrInvalidDN},
 			"change of an unknown attribute":   {modify(change(ModReplace, "telefonNumber", "1")), ErrUndefinedAttribute},
 			"delete of an unknown attribute":   {modify(change(ModDelete, "telefonNumber")), ErrUndefinedAttribute},
 			"change with an unknown option":    {modify(change(ModAdd, "cn;tr", "Alice")), ErrUndefinedAttribute},
 			"change of a language range":       {modify(change(ModAdd, "cn;lang-tr-", "Alice")), ErrUndefinedAttribute},
 			"delete of the name by its OID":    {modify(change(ModDelete, "0.9.2342.19200300.100.1.1")), ErrNotAllowedOnRDN},
-			"rename to an unknown naming type": {b.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: "box=1"}), ErrUndefinedAttribute},
+			"rename to an unknown naming type": {b.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: "box=1"}), ErrInvalidDN},
 		} {
 			if !errors.Is(tt.err, tt.want) {
 				t.Errorf("%s = %v, want %v", name, tt.err, tt.want)

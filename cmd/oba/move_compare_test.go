@@ -17,7 +17,7 @@ func dnsOf(entries map[string]foundEntry) []string {
 // RFC 4511, 4.9.
 func TestModifyDNOverLDAP(t *testing.T) {
 	srv := newDirectoryServer(t, exampleRules())
-	const newDN = "uid=robert,ou=team,ou=users,dc=example,dc=com"
+	const newDN = "uid=Robert,ou=team,ou=users,dc=example,dc=com"
 	root := connectAs(t, srv, rootDN, rootPW)
 	testutil.Equal(t, "add", root.add("ou=team,ou=users,dc=example,dc=com",
 		map[string]string{"objectClass": "organizationalUnit"}), ldap.ResultSuccess)
@@ -33,7 +33,7 @@ func TestModifyDNOverLDAP(t *testing.T) {
 		matched         string
 	}{
 		"missing entry":    {carolDN, "", ldap.ResultNoSuchObject, "ou=users,dc=example,dc=com"},
-		"missing superior": {bobDN, "ou=x,ou=y,ou=Users,dc=example,dc=com", ldap.ResultNoSuchObject, "ou=Users,dc=example,dc=com"},
+		"missing superior": {bobDN, "ou=x,ou=y,ou=Users,dc=example,dc=com", ldap.ResultNoSuchObject, usersDN},
 		"name in use":      {bobDN, "", ldap.ResultEntryAlreadyExists, ""},
 	} {
 		code, matched := root.requestResult(ldap.ApplicationModifyDNRequest,

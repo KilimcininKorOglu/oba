@@ -30,9 +30,9 @@ func (db *ObaDB) view(txnIface any) readView {
 	return view
 }
 
-// entry returns an entry with a normalized DN, or ErrEntryNotFound.
-func (v readView) entry(dn string) (*storage.Entry, error) {
-	version, err := v.db.versionStore.GetVisibleForTx(dn, v.snapshot, v.activeTxID)
+// entry returns the entry with the key, or ErrEntryNotFound.
+func (v readView) entry(key string) (*storage.Entry, error) {
+	version, err := v.db.versionStore.GetVisibleForTx(key, v.snapshot, v.activeTxID)
 	// Only a check after the read proves that the read saw the old content.
 	if v.db.content.Load() != v.content {
 		return nil, ErrContentReplaced
@@ -44,13 +44,13 @@ func (v readView) entry(dn string) (*storage.Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return deserializeEntry(dn, data)
+	return deserializeEntry(key, data)
 }
 
 // entryIterator reads the entries of a list of DNs that the view shows.
 type entryIterator struct {
 	view    readView
-	dns     []string
+	dns     []string // Keys
 	current *storage.Entry
 	err     error
 }

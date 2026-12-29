@@ -3,32 +3,25 @@ package backend
 import "testing"
 
 func TestChooseCanonicalUIDRecord(t *testing.T) {
+	carol := uidValue{text: "Carol", form: "carol"}
 	records := []*uidRecord{
 		{
-			dn:         "uid=dup1,ou=users,dc=example,dc=com",
-			uid:        "carol",
-			rdnAttr:    "uid",
-			rdnValue:   "dup1",
-			isUsersOU:  true,
-			isUserObj:  true,
-			isGroupsOU: false,
+			dn:        "uid=dup1,ou=users,dc=example,dc=com",
+			uid:       carol,
+			rdnUID:    uidValue{text: "dup1", form: "dup1"},
+			isUsersOU: true,
+			isUserObj: true,
 		},
 		{
-			dn:         "uid=carol,ou=users,dc=example,dc=com",
-			uid:        "carol",
-			rdnAttr:    "uid",
-			rdnValue:   "carol",
-			isUsersOU:  true,
-			isUserObj:  true,
-			isGroupsOU: false,
+			dn:        "uid=carol,ou=users,dc=example,dc=com",
+			uid:       carol,
+			rdnUID:    uidValue{text: "carol", form: "carol"},
+			isUsersOU: true,
+			isUserObj: true,
 		},
 		{
 			dn:         "cn=engineering,ou=groups,dc=example,dc=com",
-			uid:        "carol",
-			rdnAttr:    "cn",
-			rdnValue:   "engineering",
-			isUsersOU:  false,
-			isUserObj:  false,
+			uid:        carol,
 			isGroupsOU: true,
 			isGroupObj: true,
 		},
@@ -40,12 +33,5 @@ func TestChooseCanonicalUIDRecord(t *testing.T) {
 	}
 	if keep.dn != "uid=carol,ou=users,dc=example,dc=com" {
 		t.Fatalf("unexpected canonical dn: %s", keep.dn)
-	}
-}
-
-func TestParseDNFirstRDN(t *testing.T) {
-	attr, val := parseDNFirstRDN("UID=Alice,OU=Users,DC=example,DC=com")
-	if attr != "uid" || val != "alice" {
-		t.Fatalf("unexpected parse result: attr=%s val=%s", attr, val)
 	}
 }

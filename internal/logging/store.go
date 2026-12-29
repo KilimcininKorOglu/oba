@@ -337,7 +337,7 @@ func newLogsParent() *storage.Entry {
 // logEntryToEntry converts a log entry to its storage form.
 func logEntryToEntry(entry LogEntry) *storage.Entry {
 	id := strconv.FormatUint(entry.ID, 10)
-	stored := storage.NewEntry("id=" + id + "," + logsDN)
+	stored := storage.NewEntry("cn=" + id + "," + logsDN)
 	stored.SetStringAttribute("objectclass", "logEntry")
 	stored.SetStringAttribute("logid", id)
 	stored.SetStringAttribute("timestamp", entry.Timestamp.Format(time.RFC3339Nano))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
@@ -21,8 +22,8 @@ type Store interface {
 	Submit(ctx context.Context, kind string, change []byte) error
 	Handle(kind string, service replica.Service)
 	Value(name string) ([]byte, bool, error)
-	Login(dn string) ([]byte, error)
-	Logins() (map[string][]byte, error)
+	Login(key schema.Key) ([]byte, error)
+	Logins() (map[schema.Key][]byte, error)
 }
 
 // ErrBelowItself is returned when an entry would move below itself.
@@ -41,16 +42,6 @@ var refusals = map[replica.Refusal]error{
 	replica.TooLarge:    fmt.Errorf("%w: %w", engine.ErrEntryTooLarge, replica.TooLarge),
 	replica.InvalidDN:   ErrInvalidDN,
 	replica.BelowItself: ErrBelowItself,
-}
-
-// writtenDN returns the spelling under which dn is stored, or ErrInvalidDN. The
-// access rules must use an equal one.
-func writtenDN(dn string) (string, error) {
-	canonical, err := replica.CanonicalDN(dn)
-	if err != nil {
-		return "", ErrInvalidDN
-	}
-	return canonical, nil
 }
 
 // view runs fn in a read transaction. Errors of fn are returned unchanged.

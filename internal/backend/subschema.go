@@ -2,10 +2,10 @@ package backend
 
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -13,25 +13,26 @@ import (
 // 4.2). The server makes it from the present schema and stores nothing.
 const SubschemaDN = "cn=subschema"
 
-const attrSubschemaSubentry = "subschemasubentry"
+const (
+	attrSubschemaSubentry = "subschemasubentry"
+	attrEntryDN           = "entrydn"
+)
 
 // ErrReadOnlyEntry is returned for a change of the subschema entry. Definitions
 // come only from the schema file.
 var ErrReadOnlyEntry = errors.New("backend: only the server changes the entry " + SubschemaDN)
 
-// isSubschema tells if dn is a spelling of SubschemaDN.
-func (b *ObaBackend) isSubschema(dn string) bool {
-	// This runs for each entry of a search. A name with one part has no comma.
-	if dn == "" || strings.Contains(dn, ",") {
-		return false
-	}
-	key, valid := b.attributeTypes().NameKey(dn)
-	return valid && key == SubschemaDN
+// computedAttributes returns the attributes that the server makes for each request
+// and does not store: the name of the entry (RFC 5020) and that of its schema
+// (RFC 4512, 4.2).
+func computedAttributes(dn string) map[string]string {
+	return map[string]string{attrEntryDN: dn, attrSubschemaSubentry: SubschemaDN}
 }
 
 func (b *ObaBackend) subschema() *storage.Entry {
 	types := b.attributeTypes()
 	entry := storage.NewEntry(SubschemaDN)
+	entry.Key = SubschemaDN // Equal to the DN, which has the canonical spelling.
 	set := func(name string, values ...string) {
 		stored := make([][]byte, len(values))
 		for i, value := range values {
@@ -43,7 +44,6 @@ func (b *ObaBackend) subschema() *storage.Entry {
 	set(attrStructuralClass, "subentry")
 	set("cn", "subschema")
 	set("subtreeSpecification", "{}")
-	set(AttrEntryDN, SubschemaDN)
 	set(AttrCreateTimestamp, types.Created())
 	set(AttrModifyTimestamp, types.Modified())
 	for name, texts := range types.Definitions() {
@@ -54,18 +54,18 @@ func (b *ObaBackend) subschema() *storage.Entry {
 
 // getShown returns an entry that a client can read: a stored one or the
 // subschema.
-func (b *ObaBackend) getShown(dn string) (*storage.Entry, error) {
-	if b.isSubschema(dn) {
+func (b *ObaBackend) getShown(key schema.Key) (*storage.Entry, error) {
+	if key == SubschemaDN {
 		return b.subschema(), nil
 	}
-	return b.getStored(dn)
+	return b.getStored(key)
 }
 
 // scanShown is scan with the subschema, which is no part of the directory tree.
 // So only a search of the entry itself finds it (RFC 3672, 3).
-func (b *ObaBackend) scanShown(baseDN string, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
-	if !b.isSubschema(baseDN) {
-		return b.scan(baseDN, scope, f, visit)
+func (b *ObaBackend) scanShown(base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
+	if base.Key() != SubschemaDN {
+		return b.scan(base, scope, f, visit)
 	}
 	if scope != storage.ScopeBase {
 		return nil
@@ -73,7 +73,8 @@ func (b *ObaBackend) scanShown(baseDN string, scope storage.Scope, f *filter.Fil
 	return visit(b.subschema())
 }
 
-// checkTarget refuses a request that would change the subschema.
+// checkTarget refuses a request with an invalid DN and one that would change the
+// subschema.
 func (b *ObaBackend) checkTarget(r *request) error {
 	targets := []string{r.DN}
 	if r.Entry != nil {
@@ -82,8 +83,14 @@ func (b *ObaBackend) checkTarget(r *request) error {
 	if r.Move != nil {
 		targets = append(targets, r.Move.DN)
 	}
-	if slices.ContainsFunc(targets, b.isSubschema) {
-		return ErrReadOnlyEntry
+	for _, target := range targets {
+		name, err := b.ParseDN(target)
+		if err != nil {
+			return err
+		}
+		if name.Key() == SubschemaDN {
+			return ErrReadOnlyEntry
+		}
 	}
 	return nil
 }

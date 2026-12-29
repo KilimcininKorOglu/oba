@@ -53,5 +53,8 @@ func validateRule(i int, rule *ACL) []error {
 	if rule.Scope < ScopeBase || rule.Scope > ScopeSubtree {
 		errs = append(errs, fmt.Errorf("rule %d: invalid scope %d", i, rule.Scope))
 	}
+	if err := rule.checkNames(); err != nil {
+		errs = append(errs, fmt.Errorf("rule %d: %w", i, err))
+	}
 	return errs
 }

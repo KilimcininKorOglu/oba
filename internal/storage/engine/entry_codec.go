@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -14,8 +15,8 @@ import (
 var ErrEntryTooLarge = errors.New("entry too large")
 
 const (
-	// MaxDNSize is the maximum length of a DN in bytes. An index stores the DN
-	// next to each value, and both must fit half a page.
+	// MaxDNSize is the maximum length of a DN and of its key in bytes. An index
+	// stores the key next to each value, and both must fit half a page.
 	MaxDNSize = 1024
 
 	// MaxEntrySize is the maximum size of a stored entry in bytes. One
@@ -77,11 +78,11 @@ func appendCount(buf []byte, n int) []byte {
 	return binary.LittleEndian.AppendUint32(buf, uint32(n)) // #nosec G115 -- serializeEntry limits the total size
 }
 
-// deserializeEntry decodes the attributes of the entry dn. It returns
-// ErrInvalidEntry for damaged data.
-func deserializeEntry(dn string, data []byte) (*storage.Entry, error) {
+// deserializeEntry decodes the entry with the key. It returns ErrInvalidEntry
+// for damaged data.
+func deserializeEntry(key string, data []byte) (*storage.Entry, error) {
 	r := &entryReader{data: data}
-	r.take(r.count32()) // The DN
+	dn := string(r.take(r.count32()))
 
 	attributes := make(map[string][][]byte)
 	for range r.count32() {
@@ -93,9 +94,9 @@ func deserializeEntry(dn string, data []byte) (*storage.Entry, error) {
 		attributes[name] = values
 	}
 	if r.failed {
-		return nil, fmt.Errorf("%w: damaged data of %s", ErrInvalidEntry, dn)
+		return nil, fmt.Errorf("%w: damaged data of %s", ErrInvalidEntry, key)
 	}
-	return &storage.Entry{DN: dn, Attributes: attributes}, nil
+	return &storage.Entry{DN: dn, Key: schema.Key(key), Attributes: attributes}, nil
 }
 
 // entryReader reads the fields of an encoded entry. After a field that is not

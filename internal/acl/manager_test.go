@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 func TestNewManager(t *testing.T) {
@@ -242,6 +244,9 @@ rules:
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 
+	types := schema.Default()
+	user, target := keyOf(t, types, "cn=admin,dc=example,dc=com"), keyOf(t, types, usersDN)
+
 	// Readers
 	for range 10 {
 		wg.Go(func() {
@@ -250,8 +255,10 @@ rules:
 				case <-done:
 					return
 				default:
-					m.CanRead("cn=admin,dc=example,dc=com", "ou=users,dc=example,dc=com")
-					m.CanWrite("cn=admin,dc=example,dc=com", "ou=users,dc=example,dc=com")
+					if !m.AccessTo(types, user, target).Allows(Write) {
+						t.Error("the administrator lost the access")
+						return
+					}
 					m.GetConfig()
 					m.Stats()
 				}
@@ -280,43 +287,6 @@ rules:
 	wg.Wait()
 
 	// If we get here without deadlock or panic, test passes
-}
-
-func TestManagerCheckAccess(t *testing.T) {
-	config := NewConfig()
-	config.SetDefaultPolicy("deny")
-	config.AddRule(NewACL("*", "cn=admin,dc=example,dc=com", All))
-	config.AddRule(NewACL("ou=users,dc=example,dc=com", "authenticated", Read|Search))
-
-	m, err := NewManager(&ManagerConfig{EmbeddedConfig: config})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	tests := []struct {
-		name     string
-		bindDN   string
-		targetDN string
-		check    func(string, string) bool
-		expected bool
-	}{
-		{"admin can read", "cn=admin,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanRead, true},
-		{"admin can write", "cn=admin,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanWrite, true},
-		{"admin can delete", "cn=admin,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanDelete, true},
-		{"user can read", "uid=alice,ou=users,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanRead, true},
-		{"user can search", "uid=alice,ou=users,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanSearch, true},
-		{"user cannot write", "uid=alice,ou=users,dc=example,dc=com", "ou=users,dc=example,dc=com", m.CanWrite, false},
-		{"anonymous denied", "", "ou=users,dc=example,dc=com", m.CanRead, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := tt.check(tt.bindDN, tt.targetDN)
-			if result != tt.expected {
-				t.Errorf("expected %v, got %v", tt.expected, result)
-			}
-		})
-	}
 }
 
 func TestManagerStats(t *testing.T) {

@@ -60,15 +60,17 @@ func (s *looseStore) WriteTree(context.Context, func() (replica.Operation, error
 	return errors.New("the repair must not move entries")
 }
 
-func (s *looseStore) Value(string) ([]byte, bool, error) { return nil, false, nil }
-func (s *looseStore) Login(string) ([]byte, error)       { return nil, nil }
-func (s *looseStore) Logins() (map[string][]byte, error) { return nil, nil }
-func (s *looseStore) Begin() (any, error)                { return s, nil }
-func (s *looseStore) Rollback(any) error                 { return nil }
+func (s *looseStore) Value(string) ([]byte, bool, error)     { return nil, false, nil }
+func (s *looseStore) Login(schema.Key) ([]byte, error)       { return nil, nil }
+func (s *looseStore) Logins() (map[schema.Key][]byte, error) { return nil, nil }
+func (s *looseStore) Begin() (any, error)                    { return s, nil }
+func (s *looseStore) Rollback(any) error                     { return nil }
 
-func (s *looseStore) Get(_ any, dn string) (*storage.Entry, error) {
-	if entry := s.entries[dn]; entry != nil {
-		return entry.Clone(), nil
+func (s *looseStore) GetKey(_ any, key schema.Key) (*storage.Entry, error) {
+	for _, entry := range s.entries {
+		if entry.Key == key {
+			return entry.Clone(), nil
+		}
 	}
 	return nil, engine.ErrEntryNotFound
 }
@@ -116,6 +118,7 @@ func newRepairBackend(t *testing.T) *ObaBackend {
 	}
 	for _, e := range entries {
 		entry := storage.NewEntry(e.dn)
+		entry.Key = testutil.Must(schema.Default().ParseDN(e.dn))(t).Key()
 		entry.SetStringAttribute("uid", e.uid)
 		entry.SetStringAttribute("objectclass", e.class)
 		entry.SetStringAttribute("cn", e.uid)

@@ -4,6 +4,8 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 // maxRecentNames limits the names in the memory, because a client chooses them.
@@ -27,22 +29,22 @@ func (r recentLogin) over(stored loginState) loginState {
 // an account, and those that wait for the store.
 type recentLogins struct {
 	mu      sync.Mutex
-	logins  map[string]recentLogin
-	waiting map[string]bool // The names that storeRecentLogins has to look at
-	running bool            // storeRecentLogins runs
+	logins  map[schema.Key]recentLogin
+	waiting map[schema.Key]bool // The names that storeRecentLogins has to look at
+	running bool                // storeRecentLogins runs
 }
 
 func newRecentLogins() recentLogins {
-	return recentLogins{logins: make(map[string]recentLogin), waiting: make(map[string]bool)}
+	return recentLogins{logins: make(map[schema.Key]recentLogin), waiting: make(map[schema.Key]bool)}
 }
 
-func (r *recentLogins) get(name string) recentLogin {
+func (r *recentLogins) get(key schema.Key) recentLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.logins[name]
+	return r.logins[key]
 }
 
-func (r *recentLogins) all() map[string]recentLogin {
+func (r *recentLogins) all() map[schema.Key]recentLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return maps.Clone(r.logins)
@@ -50,8 +52,8 @@ func (r *recentLogins) all() map[string]recentLogin {
 
 // fail counts a failed login. With maxAttempts 0 nothing locks the name. It tells
 // if storeRecentLogins must start.
-func (r *recentLogins) fail(name string, stored loginState, maxAttempts int) bool {
-	return r.change(name, func(login *recentLogin) {
+func (r *recentLogins) fail(key schema.Key, stored loginState, maxAttempts int) bool {
+	return r.change(key, func(login *recentLogin) {
 		login.State.Failures++
 		if maxAttempts > 0 && login.over(stored).Failures >= maxAttempts {
 			login.State.LockedAt = time.Now().UTC()
@@ -60,22 +62,22 @@ func (r *recentLogins) fail(name string, stored loginState, maxAttempts int) boo
 }
 
 // succeed notes a good login. It tells if storeRecentLogins must start.
-func (r *recentLogins) succeed(name string) bool {
-	return r.change(name, func(login *recentLogin) {
+func (r *recentLogins) succeed(key schema.Key) bool {
+	return r.change(key, func(login *recentLogin) {
 		*login = recentLogin{Resets: login.Resets + 1}
 	})
 }
 
-func (r *recentLogins) change(name string, change func(*recentLogin)) bool {
+func (r *recentLogins) change(key schema.Key, change func(*recentLogin)) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	login, known := r.logins[name]
+	login, known := r.logins[key]
 	if !known {
 		r.makeRoom()
 	}
 	change(&login)
-	r.logins[name] = login
-	r.waiting[name] = true
+	r.logins[key] = login
+	r.waiting[key] = true
 	start := !r.running
 	r.running = true
 	return start
@@ -86,58 +88,58 @@ func (r *recentLogins) makeRoom() {
 	if len(r.logins) < maxRecentNames {
 		return
 	}
-	for name := range r.logins {
-		delete(r.logins, name)
-		delete(r.waiting, name)
+	for key := range r.logins {
+		delete(r.logins, key)
+		delete(r.waiting, key)
 		return
 	}
 }
 
 // next returns a waiting name. Without one, the caller must end.
-func (r *recentLogins) next() (string, recentLogin, bool) {
+func (r *recentLogins) next() (schema.Key, recentLogin, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for name := range r.waiting {
-		delete(r.waiting, name)
-		return name, r.logins[name], true
+	for key := range r.waiting {
+		delete(r.waiting, key)
+		return key, r.logins[key], true
 	}
 	r.running = false
 	return "", recentLogin{}, false
 }
 
 // retryLater keeps the name waiting. The caller must end.
-func (r *recentLogins) retryLater(name string) {
+func (r *recentLogins) retryLater(key schema.Key) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, known := r.logins[name]; known {
-		r.waiting[name] = true
+	if _, known := r.logins[key]; known {
+		r.waiting[key] = true
 	}
 	r.running = false
 }
 
 // stored takes away what is in the store now. What came after next stays.
-func (r *recentLogins) stored(name string, done recentLogin) {
+func (r *recentLogins) stored(key schema.Key, done recentLogin) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	left, known := r.logins[name]
+	left, known := r.logins[key]
 	if !known || left.Resets != done.Resets {
 		return // A good login came in between, so all that is left is newer.
 	}
 	left.Resets = 0
 	left.State.Failures -= done.State.Failures
 	if left.State.Failures <= 0 {
-		delete(r.logins, name)
+		delete(r.logins, key)
 		return
 	}
 	if left.State.LockedAt.Equal(done.State.LockedAt) {
 		left.State.LockedAt = time.Time{}
 	}
-	r.logins[name] = left
+	r.logins[key] = left
 }
 
-func (r *recentLogins) forget(name string) {
+func (r *recentLogins) forget(key schema.Key) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.logins, name)
-	delete(r.waiting, name)
+	delete(r.logins, key)
+	delete(r.waiting, key)
 }

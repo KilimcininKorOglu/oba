@@ -11,9 +11,20 @@ package main
 
 import (
 	"fmt"
+	"log"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
+
+// key returns the text that is the same for all spellings of a DN.
+func key(dn string) schema.Key {
+	name, err := schema.Default().ParseDN(dn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return name.Key()
+}
 
 func main() {
 	fmt.Println("=== ACL Configuration Examples ===")
@@ -123,12 +134,11 @@ func main() {
 
 	fmt.Println("Access Evaluation Results:")
 	for _, tc := range testCases {
-		ctx := acl.NewAccessContext(tc.bindDN, tc.targetDN, tc.operation)
-		if len(tc.attrs) > 0 {
-			ctx = ctx.WithAttributes(tc.attrs...)
+		access := evaluator.AccessTo(schema.Default(), key(tc.bindDN), key(tc.targetDN))
+		allowed := access.Allows(tc.operation)
+		for _, attribute := range tc.attrs {
+			allowed = allowed && access.AllowsAttribute(tc.operation, attribute)
 		}
-
-		allowed := evaluator.CheckAccess(ctx)
 		status := "DENIED"
 		if allowed {
 			status = "ALLOWED"

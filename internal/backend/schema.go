@@ -32,7 +32,11 @@ func (b *ObaBackend) checkEntry(entry *Entry) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPlacement(entry.DN, classes); err != nil {
+	name, err := b.entryName(entry.DN)
+	if err != nil {
+		return err
+	}
+	if err := checkPlacement(name.Key(), classes); err != nil {
 		return err
 	}
 	structural := classes.Structural.CanonicalName()

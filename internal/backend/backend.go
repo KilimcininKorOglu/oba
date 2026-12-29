@@ -16,7 +16,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/password"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
@@ -111,7 +110,7 @@ func NewBackend(store Store, feed *ChangeFeed, cfg *config.Config) *ObaBackend {
 	}
 
 	if cfg != nil {
-		b.rootDN = normalizeDN(cfg.Directory.RootDN)
+		b.rootDN = cfg.Directory.RootDN
 		b.rootPW = cfg.Directory.RootPassword
 
 		// Initialize security settings
@@ -147,10 +146,11 @@ func organizationalUnit(name, base string) *Entry {
 // baseEntry returns the first entry of the directory. Its class depends on the
 // attribute that names it, which the entry gets later from its name.
 func (b *ObaBackend) baseEntry(base string) (*Entry, error) {
-	names, err := b.namingValues(base)
+	name, err := b.entryName(base)
 	if err != nil {
 		return nil, err
 	}
+	names := name.Name().Values
 	entry := NewEntry(base)
 	switch names[0].Type {
 	case "ou":
@@ -180,16 +180,14 @@ func (b *ObaBackend) Bind(dn, password string) error {
 		return nil
 	}
 
-	normalizedDN := normalizeDN(dn)
-
 	// Check for root DN (admin) bind
-	if b.isRoot(normalizedDN) {
+	if b.isRoot(dn) {
 		return b.verifyRootPassword(password)
 	}
 
-	entry, err := b.getEntry(normalizedDN)
-	if errors.Is(err, ErrEntryNotFound) {
-		entry = NewEntry(normalizedDN) // It has no password, so the login fails below.
+	entry, err := b.getEntry(dn)
+	if errors.Is(err, ErrEntryNotFound) || errors.Is(err, ErrInvalidDN) {
+		entry = NewEntry(dn) // It has no password, so the login fails below.
 	} else if err != nil {
 		return err
 	}
@@ -210,7 +208,7 @@ func (b *ObaBackend) CheckAccount(dn string) error {
 	if dn == "" || b.isRoot(dn) {
 		return nil
 	}
-	entry, err := b.getEntry(normalizeDN(dn))
+	entry, err := b.getEntry(dn)
 	if err != nil {
 		return err
 	}
@@ -226,11 +224,6 @@ func (b *ObaBackend) accountClosed(entry *Entry) error {
 		return ErrAccountLocked
 	}
 	return nil
-}
-
-// isRoot tells if dn is the root account of the configuration.
-func (b *ObaBackend) isRoot(dn string) bool {
-	return b.rootDN != "" && normalizeDN(dn) == b.rootDN
 }
 
 // verifyRootPassword verifies the password against the root password.
@@ -291,7 +284,11 @@ func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entr
 	evaluator := filter.NewEvaluator(b.attributeTypes())
 
 	var results []*Entry
-	err := b.scan(normalizeDN(baseDN), storage.Scope(scope), f, func(stored *storage.Entry) error {
+	base, err := b.ParseDN(baseDN)
+	if err != nil {
+		return nil, err
+	}
+	err = b.scan(base, storage.Scope(scope), f, func(stored *storage.Entry) error {
 		if f == nil || evaluator.Evaluate(f, &filter.Entry{DN: stored.DN, Attributes: stored.Attributes}) {
 			results = append(results, convertFromStorageEntry(stored))
 		}
@@ -305,45 +302,17 @@ func (b *ObaBackend) Search(baseDN string, scope int, f *filter.Filter) ([]*Entr
 
 // HasChildren returns true if the entry has child entries.
 func (b *ObaBackend) HasChildren(dn string) (bool, error) {
-	if dn == "" {
-		return false, ErrInvalidDN
+	name, err := b.entryName(dn)
+	if err != nil {
+		return false, err
 	}
-
-	normalizedDN := normalizeDN(dn)
-
 	var hasChildren bool
-	err := b.view(func(txn any) error {
+	err = b.view(func(txn any) error {
 		var err error
-		hasChildren, err = b.data.HasChildren(txn, normalizedDN)
+		hasChildren, err = b.data.HasChildren(txn, name.String())
 		return err
 	})
 	return hasChildren, err
-}
-
-// getEntry retrieves an entry by DN.
-func (b *ObaBackend) getEntry(dn string) (*Entry, error) {
-	stored, err := b.getStored(dn)
-	if err != nil {
-		return nil, err
-	}
-	return convertFromStorageEntry(stored), nil
-}
-
-// getStored returns the stored entry, or ErrEntryNotFound.
-func (b *ObaBackend) getStored(dn string) (*storage.Entry, error) {
-	var entry *storage.Entry
-	err := b.view(func(txn any) error {
-		var err error
-		entry, err = b.data.Get(txn, dn)
-		if errors.Is(err, engine.ErrEntryNotFound) {
-			return ErrEntryNotFound
-		}
-		return wrapStorageError(err)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return entry, nil
 }
 
 // convertToStorageEntry converts a backend Entry to a storage Entry.
@@ -377,18 +346,6 @@ func convertFromStorageEntry(storageEntry *storage.Entry) *Entry {
 	return entry
 }
 
-// normalizeDN returns the one spelling of a DN that names an entry in the
-// storage, the access rules, the lockouts and the root account: lowercase and
-// without spaces around the parts. An invalid DN names no entry and stays as it
-// is.
-func normalizeDN(dn string) string {
-	canonical, err := writtenDN(dn)
-	if err != nil {
-		return dn
-	}
-	return canonical
-}
-
 // wrapStorageError wraps a storage error with a backend error.
 func wrapStorageError(err error) error {
 	if err == nil {
@@ -397,11 +354,14 @@ func wrapStorageError(err error) error {
 	return fmt.Errorf("backend: %w", err)
 }
 
-// Watch creates a new change stream subscription with the given filter.
-// Returns a Subscriber that receives matching events on its Channel.
-func (b *ObaBackend) Watch(filter stream.WatchFilter) *stream.Subscriber {
-	filter.BaseDN = normalizeDN(filter.BaseDN)
-	return b.changeStream.Subscribe(filter)
+// Watch subscribes to the changes of the entries in the scope of baseDN. The
+// channel of the subscriber gets the changes with one of the operations.
+func (b *ObaBackend) Watch(baseDN string, scope storage.Scope, operations ...stream.OperationType) (*stream.Subscriber, error) {
+	base, err := b.ParseDN(baseDN)
+	if err != nil {
+		return nil, err
+	}
+	return b.changeStream.Subscribe(stream.WatchFilter{Base: base.Key(), Scope: int(scope), Operations: operations}), nil
 }
 
 // WatchWithResume creates a subscription and replays events from the given token.

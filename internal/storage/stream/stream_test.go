@@ -38,44 +38,50 @@ func TestWatchFilterMatches(t *testing.T) {
 		{
 			name:    "empty filter matches all",
 			filter:  WatchFilter{},
-			event:   &ChangeEvent{DN: "cn=test,dc=example,dc=com"},
+			event:   &ChangeEvent{Key: "cn=test,dc=example,dc=com"},
 			matches: true,
 		},
 		{
 			name:    "base scope exact match",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeBase},
-			event:   &ChangeEvent{DN: "dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeBase},
+			event:   &ChangeEvent{Key: "dc=example,dc=com"},
 			matches: true,
 		},
 		{
 			name:    "base scope no match",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeBase},
-			event:   &ChangeEvent{DN: "cn=test,dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeBase},
+			event:   &ChangeEvent{Key: "cn=test,dc=example,dc=com"},
 			matches: false,
 		},
 		{
 			name:    "one level direct child",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeOneLevel},
-			event:   &ChangeEvent{DN: "cn=test,dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeOneLevel},
+			event:   &ChangeEvent{Key: "cn=test,dc=example,dc=com"},
 			matches: true,
 		},
 		{
 			name:    "one level nested child no match",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeOneLevel},
-			event:   &ChangeEvent{DN: "cn=test,ou=users,dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeOneLevel},
+			event:   &ChangeEvent{Key: "cn=test,ou=users,dc=example,dc=com"},
 			matches: false,
 		},
 		{
 			name:    "subtree matches base",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeSubtree},
-			event:   &ChangeEvent{DN: "dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeSubtree},
+			event:   &ChangeEvent{Key: "dc=example,dc=com"},
 			matches: true,
 		},
 		{
 			name:    "subtree matches nested",
-			filter:  WatchFilter{BaseDN: "dc=example,dc=com", Scope: ScopeSubtree},
-			event:   &ChangeEvent{DN: "cn=test,ou=users,dc=example,dc=com"},
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeSubtree},
+			event:   &ChangeEvent{Key: "cn=test,ou=users,dc=example,dc=com"},
 			matches: true,
+		},
+		{
+			name:    "subtree of a name that only ends like the base",
+			filter:  WatchFilter{Base: "dc=example,dc=com", Scope: ScopeSubtree},
+			event:   &ChangeEvent{Key: `cn=test\2cdc=example,dc=com`},
+			matches: false,
 		},
 		{
 			name:    "operation filter match",
@@ -94,12 +100,6 @@ func TestWatchFilterMatches(t *testing.T) {
 			filter:  WatchFilter{},
 			event:   nil,
 			matches: false,
-		},
-		{
-			name:    "case insensitive DN match",
-			filter:  WatchFilter{BaseDN: "DC=Example,DC=COM", Scope: ScopeSubtree},
-			event:   &ChangeEvent{DN: "cn=test,dc=example,dc=com"},
-			matches: true,
 		},
 	}
 
@@ -283,15 +283,15 @@ func TestBrokerPublishWithFilter(t *testing.T) {
 
 	// Subscribe only to users subtree
 	sub := broker.Subscribe(WatchFilter{
-		BaseDN: "ou=users,dc=example,dc=com",
-		Scope:  ScopeSubtree,
+		Base:  "ou=users,dc=example,dc=com",
+		Scope: ScopeSubtree,
 	})
 	defer broker.Unsubscribe(sub.ID)
 
 	// Publish event outside filter
 	broker.Publish(ChangeEvent{
 		Operation: OpInsert,
-		DN:        "cn=admin,dc=example,dc=com",
+		Key:       "cn=admin,dc=example,dc=com",
 	})
 
 	// Should not receive
@@ -305,14 +305,15 @@ func TestBrokerPublishWithFilter(t *testing.T) {
 	// Publish event inside filter
 	broker.Publish(ChangeEvent{
 		Operation: OpInsert,
-		DN:        "cn=user1,ou=users,dc=example,dc=com",
+		DN:        "CN=User1,ou=Users,dc=example,dc=com",
+		Key:       "cn=user1,ou=users,dc=example,dc=com",
 	})
 
 	// Should receive
 	select {
 	case event := <-sub.Channel:
-		if event.DN != "cn=user1,ou=users,dc=example,dc=com" {
-			t.Errorf("DN = %q, want %q", event.DN, "cn=user1,ou=users,dc=example,dc=com")
+		if event.DN != "CN=User1,ou=Users,dc=example,dc=com" {
+			t.Errorf("DN = %q, want the written one", event.DN)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timeout waiting for event")
@@ -456,19 +457,19 @@ func TestBrokerConcurrent(t *testing.T) {
 func TestMatchHelpers(t *testing.T) {
 	// MatchAll
 	filter := MatchAll()
-	if filter.BaseDN != "" || filter.Scope != 0 {
+	if filter.Base != "" || filter.Scope != 0 {
 		t.Error("MatchAll() should return empty filter")
 	}
 
 	// MatchDN
 	filter = MatchDN("cn=test,dc=example,dc=com")
-	if filter.BaseDN != "cn=test,dc=example,dc=com" || filter.Scope != ScopeBase {
-		t.Error("MatchDN() should set BaseDN and ScopeBase")
+	if filter.Base != "cn=test,dc=example,dc=com" || filter.Scope != ScopeBase {
+		t.Error("MatchDN() should set Base and ScopeBase")
 	}
 
 	// MatchSubtree
 	filter = MatchSubtree("dc=example,dc=com")
-	if filter.BaseDN != "dc=example,dc=com" || filter.Scope != ScopeSubtree {
-		t.Error("MatchSubtree() should set BaseDN and ScopeSubtree")
+	if filter.Base != "dc=example,dc=com" || filter.Scope != ScopeSubtree {
+		t.Error("MatchSubtree() should set Base and ScopeSubtree")
 	}
 }

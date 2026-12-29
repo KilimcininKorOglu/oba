@@ -56,6 +56,13 @@
 //   - "*": Everyone (anonymous and authenticated)
 //   - DN: Specific user DN
 //
+// # Patterns
+//
+// In the DN of a target or a subject, "*" stands for any name and "uid=*" for any
+// value of uid. A star that belongs to a value is written "\2a". A rule with a
+// wrong DN is refused. One whose DN has an unknown attribute type has no effect
+// until the schema gets the type, and the server logs a warning.
+//
 // # ACL Configuration
 //
 // Configure ACL with default policy and rules:
@@ -73,13 +80,9 @@
 //
 //	evaluator := acl.NewEvaluator(config)
 //
-//	ctx := acl.NewAccessContext(
-//	    "uid=alice,ou=users,dc=example,dc=com", // Bind DN
-//	    "uid=bob,ou=users,dc=example,dc=com",   // Target DN
-//	    acl.Read,                                // Operation
-//	).WithAttributes("cn", "mail")
-//
-//	if evaluator.Evaluate(ctx) {
+//	// The keys come from schema.DN.Key, so the spelling of a DN does not matter.
+//	access := evaluator.AccessTo(types, user.Key(), entry.Key())
+//	if access.AllowsAttribute(acl.Read, "mail") {
 //	    // Access granted
 //	}
 //

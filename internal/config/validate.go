@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 // ValidationError represents a configuration validation error.
@@ -207,7 +209,7 @@ func validateDirectoryConfig(config *DirectoryConfig) []error {
 
 	// Validate baseDN format if provided
 	if config.BaseDN != "" {
-		if err := validateDN(config.BaseDN); err != nil {
+		if err := schema.CheckDN(config.BaseDN); err != nil {
 			errs = append(errs, ValidationError{
 				Field:   "directory.baseDN",
 				Message: err.Error(),
@@ -217,7 +219,7 @@ func validateDirectoryConfig(config *DirectoryConfig) []error {
 
 	// Validate rootDN format if provided
 	if config.RootDN != "" {
-		if err := validateDN(config.RootDN); err != nil {
+		if err := schema.CheckDN(config.RootDN); err != nil {
 			errs = append(errs, ValidationError{
 				Field:   "directory.rootDN",
 				Message: err.Error(),
@@ -401,7 +403,20 @@ func validateACLConfig(config *ACLConfig) []error {
 var (
 	aclScopes = []string{"", "base", "one", "onelevel", "sub", "subtree"}
 	aclRights = []string{"read", "write", "add", "delete", "search", "compare", "all"}
+
+	aclSubjects = []string{"anonymous", "authenticated", "self"} // A subject can also be a DN.
 )
+
+// checkACLName checks the DN of a target or a subject.
+func checkACLName(name string) string {
+	if name == "" {
+		return "a value is required"
+	}
+	if err := schema.CheckPattern(name); err != nil {
+		return err.Error()
+	}
+	return ""
+}
 
 // validateACLRule validates the rule at index i.
 func validateACLRule(i int, rule ACLRuleConfig) []error {
@@ -409,11 +424,11 @@ func validateACLRule(i int, rule ACLRuleConfig) []error {
 	fail := func(field, message string) {
 		errs = append(errs, ValidationError{Field: fmt.Sprintf("acl.rules[%d].%s", i, field), Message: message})
 	}
-	if rule.Target == "" {
-		fail("target", "target is required")
+	if problem := checkACLName(rule.Target); problem != "" {
+		fail("target", problem)
 	}
-	if rule.Subject == "" {
-		fail("subject", "subject is required")
+	if problem := checkACLName(rule.Subject); problem != "" && !slices.Contains(aclSubjects, strings.ToLower(rule.Subject)) {
+		fail("subject", problem)
 	}
 	if !slices.Contains(aclScopes, strings.ToLower(rule.Scope)) {
 		fail("scope", "invalid scope: "+rule.Scope)
@@ -439,27 +454,6 @@ func validateAddress(addr string) error {
 	// Validate port
 	if port == "" {
 		return fmt.Errorf("port is required")
-	}
-
-	return nil
-}
-
-// validateDN validates a distinguished name format.
-func validateDN(dn string) error {
-	if dn == "" {
-		return nil
-	}
-
-	// Basic DN validation: should contain at least one RDN
-	parts := strings.SplitSeq(dn, ",")
-	for part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if !strings.Contains(part, "=") {
-			return fmt.Errorf("invalid RDN format: %s", part)
-		}
 	}
 
 	return nil

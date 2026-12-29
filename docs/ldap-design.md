@@ -146,7 +146,17 @@ A filter has three results: true, false and undefined (RFC 4511, 4.5.1.7). Only 
 One parser reads DNs by RFC 4514. It gives a list of names, each with a set of types and values. From this list come two texts:
 
 - The **key**: canonical types in lowercase, values in the comparison form of their equality rule, the parts of a name with several values in alphabetical order, and one form of escapes. The tree, the access rules, the lockouts and the root account use only the key.
-- The **written name**: as the client wrote it, stored in the entry. LDAP and REST return it. An entry below shows the written names of the entries above it.
+- The **written name**: as the client wrote it, without the spaces around the types and values, stored in the entry. LDAP and REST return it. An entry below shows the written names of the entries above it.
+
+The key is not a DN. The comparison form of a number, for example, is not a number. So the key has its own Go type (`schema.Key`), nobody parses it, and no client or log shows it. A value in a key has no unescaped comma, so the text of a key alone tells which entry is above another.
+
+- A name with a wrong form, an unknown type, an option, a type that comes twice or a value that its equality rule cannot read is no DN. The result is `invalidDNSyntax`.
+- The engine makes the key when it stores an entry, and it gives each entry back with both texts.
+- The command that adds or moves an entry takes the written name of the parent from the database when it is applied. A rename that changes only the spelling, such as `uid=ayse` to `uid=Ayse`, also changes the written names of the entries below.
+- `entryDN` is the written name. The server makes it for each request and does not store it, like `subschemaSubentry`.
+- `creatorsName` and `modifiersName` hold the written name of the user.
+- A value of the entry and a value of its name are the same when the equality rule of the attribute says so.
+- An access rule names entries with a DN in which `*` stands for any name and `uid=*` for any value of `uid`. A star that belongs to a value is written `\2a`. A rule with a wrong form is refused. A rule with an unknown type matches nothing, because no entry can have such a name. The server logs a warning for it, and the rule works as soon as the schema has the type.
 
 ### Checks
 

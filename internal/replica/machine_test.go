@@ -14,6 +14,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
 	"github.com/KilimcininKorOglu/oba/internal/crypto"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
@@ -100,7 +101,8 @@ func (s *server) accept(operations ...Operation) {
 	}
 }
 
-// content returns all entries and the values that are no bookkeeping.
+// content returns all entries by their written names, and the values that are no
+// bookkeeping.
 func (s *server) content() map[string]string {
 	s.t.Helper()
 	found := make(map[string]string)
@@ -109,6 +111,7 @@ func (s *server) content() map[string]string {
 	for entries.Next() {
 		entry := entries.Entry()
 		var text strings.Builder
+		fmt.Fprintf(&text, "key=%s;", entry.Key)
 		for _, name := range slices.Sorted(maps.Keys(entry.Attributes)) {
 			fmt.Fprintf(&text, "%s=%s;", name, bytes.Join(entry.Attributes[name], []byte("|")))
 		}
@@ -136,11 +139,19 @@ func (s *server) refuse(want Refusal, operation Operation) {
 
 func newEntry(dn string, attributes ...string) *storage.Entry {
 	entry := storage.NewEntry(dn)
-	entry.SetStringAttribute("entrydn", dn)
 	for i := 0; i < len(attributes); i += 2 {
 		entry.SetStringAttribute(attributes[i], attributes[i+1])
 	}
 	return entry
+}
+
+// keyOf returns the key of a DN of the test.
+func keyOf(dn string) schema.Key {
+	name, err := schema.Default().ParseDN(dn)
+	if err != nil {
+		panic(err)
+	}
+	return name.Key()
 }
 
 func user(uid string) *storage.Entry { return newEntry("uid="+uid+","+users, "uid", uid) }
@@ -160,20 +171,20 @@ func TestAcceptedCommands(t *testing.T) {
 	s.accept(
 		Modify{Entry: newEntry("UID=Alice, "+users, "uid", "alice", "cn", "Alice")},
 		Add{Entry: user("bob")},
-		SetLogin{DN: alice, State: []byte("2")},
+		SetLogin{Key: alice, State: []byte("2")},
 		Set{Name: "acl", Value: []byte("rules")},
 		Move{DN: alice, Entry: newEntry("uid=anna,"+users, "uid", "anna")},
 		Delete{DN: "uid=bob," + users},
 	)
 	want := map[string]string{
-		base: "entrydn=" + base + ";", users: "entrydn=" + users + ";", groups: "entrydn=" + groups + ";",
-		"uid=anna," + users: "entrydn=uid=anna," + users + ";uid=anna;",
+		base: "key=" + base + ";", users: "key=" + users + ";", groups: "key=" + groups + ";",
+		"uid=anna," + users: "key=uid=anna," + users + ";uid=anna;",
 		"set/acl":           "rules", "login/uid=anna," + users: "2",
 	}
 	if got := s.content(); !maps.Equal(got, want) {
 		t.Errorf("content %v, want %v", got, want)
 	}
-	testutil.Equal(t, "login of anna", string(testutil.Must(s.Login("uid=Anna,"+users))(t)), "2")
+	testutil.Equal(t, "login of anna", string(testutil.Must(s.Login("uid=anna,"+users))(t)), "2")
 
 	var operations []stream.OperationType
 	for _, change := range s.changes {
@@ -187,14 +198,14 @@ func TestAcceptedCommands(t *testing.T) {
 	// A new user with the old name must not start with its failed logins.
 	s.accept(Set{Name: "acl"}, Delete{DN: "uid=anna," + users})
 	testutil.Equal(t, "content after the deletes", len(s.content()), 3)
-	s.accept(Add{Entry: user("anna")}, SetLogin{DN: "uid=anna," + users, State: []byte("1")}, SetLogin{DN: "uid=anna," + users})
+	s.accept(Add{Entry: user("anna")}, SetLogin{Key: "uid=anna," + users, State: []byte("1")}, SetLogin{Key: "uid=anna," + users})
 	testutil.Equal(t, "content after a login", len(s.content()), 4)
 }
 
 func TestRefusedCommandsChangeNothing(t *testing.T) {
 	s := newDirectory(t)
 	s.accept(Add{Entry: user("bob")}, Add{Entry: newEntry("cn=dup,"+groups, "uid", "alice")},
-		SetLogin{DN: alice, State: []byte("1")})
+		SetLogin{Key: alice, State: []byte("1")})
 	huge := newEntry("cn=huge,"+groups, "photo", strings.Repeat("x", engine.MaxEntrySize))
 	for _, tt := range []struct {
 		want      Refusal
@@ -205,6 +216,11 @@ func TestRefusedCommandsChangeNothing(t *testing.T) {
 		{NoParent, Add{Entry: newEntry("dc=other")}},
 		{UIDTaken, Add{Entry: newEntry("cn=other,"+users, "uid", "alice")}},
 		{InvalidDN, Add{Entry: newEntry("nothing")}},
+		{InvalidDN, Add{Entry: newEntry("cn=a,," + groups)}},
+		{InvalidDN, Add{Entry: newEntry("unknownType=a," + groups)}},
+		{InvalidDN, Move{DN: alice, Entry: newEntry("uid=a+uid=b," + users)}},
+		{InvalidDN, Modify{Entry: newEntry("uid=alice,," + users)}},
+		{Exists, Add{Entry: newEntry("0.9.2342.19200300.100.1.1=#0405616C696365,OU=Users," + base)}},
 		{TooLarge, Add{Entry: newEntry("cn=" + strings.Repeat("a", engine.MaxDNSize) + "," + groups)}},
 		{TooLarge, Add{Entry: huge}},
 		{NotFound, Modify{Entry: user("carol")}},
@@ -217,39 +233,100 @@ func TestRefusedCommandsChangeNothing(t *testing.T) {
 		{NoParent, Move{DN: alice, Entry: newEntry("uid=alice,ou=missing," + base)}},
 		{BelowItself, Move{DN: users, Entry: newEntry("ou=users," + users)}},
 		{UIDTaken, Move{DN: "cn=dup," + groups, Entry: newEntry("cn=dup,"+users, "uid", "alice")}},
-		{NotFound, SetLogin{DN: "uid=carol," + users, State: []byte("1")}},
+		{NotFound, SetLogin{Key: "uid=carol," + users, State: []byte("1")}},
 	} {
 		s.refuse(tt.want, tt.operation)
 	}
 }
 
-// A move takes everything below the entry with it, or nothing.
+// checkNames checks the written names of all entries.
+func (s *server) checkNames(want ...string) {
+	s.t.Helper()
+	var got []string
+	entries := s.db.SearchByDN(nil, "", storage.ScopeSubtree)
+	defer entries.Close()
+	for entries.Next() {
+		got = append(got, entries.Entry().DN)
+	}
+	testutil.NoError(s.t, entries.Error())
+	slices.Sort(got)
+	if want = slices.Sorted(slices.Values(want)); !slices.Equal(got, want) {
+		s.t.Errorf("names %q, want %q", got, want)
+	}
+}
+
+// An entry shows its name as it was written, and above it the names of the
+// entries there, whatever spelling the command used for them.
+func TestWrittenNames(t *testing.T) {
+	s := newServer(t)
+	s.accept(
+		Add{Entry: newEntry("dc=Example, DC=com"), Top: true},
+		Add{Entry: newEntry("ou=Sales,dc=EXAMPLE,dc=com")},
+		Add{Entry: newEntry(`UID = Ayse.Celik + employeeNumber=007 , 2.5.4.11=sales,dc=example,dc=com`)},
+		Add{Entry: newEntry(`cn=a\2C b,employeeNumber=007+uid=ayse.celik,ou=sales,dc=example,dc=com`)},
+	)
+	s.checkNames("dc=Example,DC=com", "ou=Sales,dc=Example,DC=com",
+		"UID=Ayse.Celik+employeeNumber=007,ou=Sales,dc=Example,DC=com",
+		`cn=a\2C b,UID=Ayse.Celik+employeeNumber=007,ou=Sales,dc=Example,DC=com`)
+
+	// Only a Move changes the spelling.
+	s.accept(Modify{Entry: newEntry("OU=SALES,dc=example,dc=com", "ou", "Sales")})
+	s.changes = nil
+	s.accept(Move{DN: "ou=sales,dc=example,dc=com", Entry: newEntry("OU=SALES,dc=example,dc=com")})
+	names := []string{"dc=Example,DC=com", "OU=SALES,dc=Example,DC=com",
+		"UID=Ayse.Celik+employeeNumber=007,OU=SALES,dc=Example,DC=com",
+		`cn=a\2C b,UID=Ayse.Celik+employeeNumber=007,OU=SALES,dc=Example,DC=com`}
+	s.checkNames(names...)
+	testutil.Equal(t, "events of a new spelling", len(s.changes[0].Entries), 3)
+	testutil.NoError(t, s.Sync())
+	s.crash().checkNames(names...)
+
+	s.accept(Delete{DN: `cn=A\, B,uid=ayse.celik+employeeNumber=007,ou=sales,dc=example,dc=com`})
+	last := s.changes[len(s.changes)-1].Entries[0]
+	testutil.Equal(t, "name in the event of a delete", last.DN, names[3])
+}
+
+// The key of a number is no DN, so a second parse of it finds another entry.
+func TestMoveOfANameWithANumber(t *testing.T) {
+	s := newDirectory(t)
+	s.accept(Add{Entry: newEntry("uidNumber=5," + groups)}, Add{Entry: newEntry("cn=a,uidNumber=5," + groups)},
+		SetLogin{Key: keyOf("cn=a,uidNumber=5," + groups), State: []byte("3")})
+	s.accept(Move{DN: "uidNumber=5," + groups, Entry: newEntry("uidNumber=17," + users)})
+	s.checkNames(base, users, groups, alice, "uidNumber=17,"+users, "cn=a,uidNumber=17,"+users)
+	moved := testutil.Must(s.db.Get(nil, "CN=A,uidNumber=17,"+users))(t)
+	testutil.Equal(t, "login", string(testutil.Must(s.Login(moved.Key))(t)), "3")
+	s.accept(Delete{DN: moved.DN}, Delete{DN: "uidNumber=17," + users})
+	s.checkNames(base, users, groups, alice)
+}
+
 // A batch sees its own changes, and a refused part takes back all of it.
 func TestBatchIsAllOrNothing(t *testing.T) {
 	s := newServer(t)
 	s.accept(Batch{Add{Entry: newEntry(base), Top: true}, Add{Entry: newEntry(users)}, Add{Entry: user("alice")}})
 	before := s.content()
-	refused := Batch{SetLogin{DN: alice, State: []byte("1")}, Delete{DN: alice}, Add{Entry: newEntry("cn=a," + groups)}}
+	refused := Batch{SetLogin{Key: alice, State: []byte("1")}, Delete{DN: alice}, Add{Entry: newEntry("cn=a," + groups)}}
 	testutil.Equal(t, "answer", s.send(refused), NoParent)
 	if after := s.content(); !maps.Equal(before, after) {
 		t.Errorf("content %v, want %v", after, before)
 	}
 }
 
+// A move takes everything below the entry with it, or nothing.
 func TestMoveOfATree(t *testing.T) {
 	s := newDirectory(t)
 	team, member := "ou=team,"+base, "cn=smith\\, a,ou=team,"+base
 	s.accept(Add{Entry: newEntry(team)}, Add{Entry: newEntry(member, "uid", "smith")},
-		Add{Entry: newEntry("cn=phone,"+member, "uid", "phone")}, SetLogin{DN: member, State: []byte("4")})
+		Add{Entry: newEntry("cn=phone,"+member, "uid", "phone")},
+		SetLogin{Key: keyOf(member), State: []byte("4")})
 
 	s.changes = nil
 	s.accept(Move{DN: team, Entry: newEntry("ou=staff,"+groups, "ou", "staff")})
 	content := s.content()
 	moved := "cn=smith\\, a,ou=staff," + groups
 	testutil.Equal(t, "entries and values", len(content), 8)
-	testutil.Equal(t, "child", content[moved], "entrydn="+moved+";uid=smith;")
-	testutil.Equal(t, "grandchild", content["cn=phone,"+moved], "entrydn=cn=phone,"+moved+";uid=phone;")
-	testutil.Equal(t, "login of the child", content["login/"+moved], "4")
+	testutil.Equal(t, "child", content[moved], fmt.Sprintf("key=%s;uid=smith;", keyOf(moved)))
+	testutil.Equal(t, "grandchild", content["cn=phone,"+moved], fmt.Sprintf("key=%s;uid=phone;", keyOf("cn=phone,"+moved)))
+	testutil.Equal(t, "login of the child", content[loginName(keyOf(moved))], "4")
 	testutil.Equal(t, "events", len(s.changes[0].Entries), 3)
 	for _, event := range s.changes[0].Entries {
 		if !strings.HasSuffix(event.OldDN, team) || !strings.HasSuffix(event.DN, "ou=staff,"+groups) {
@@ -401,7 +478,8 @@ func randomOperation(random *rand.Rand) Operation {
 		if random.IntN(3) == 0 {
 			return parent
 		}
-		return fmt.Sprintf("uid=u%d,%s", random.IntN(8), parent)
+		name := []string{"uid=u", "UID=U", "userid = u"}[random.IntN(3)]
+		return fmt.Sprintf("%s%d,%s", name, random.IntN(8), parent)
 	}
 	entry := func() *storage.Entry {
 		return newEntry(dn(), "uid", fmt.Sprintf("u%d", random.IntN(12)), "n", fmt.Sprint(random.IntN(1000)))
@@ -416,7 +494,7 @@ func randomOperation(random *rand.Rand) Operation {
 	case 6, 7:
 		return Move{DN: dn(), Entry: entry()}
 	case 8:
-		return SetLogin{DN: dn(), State: fmt.Append(nil, random.IntN(5))}
+		return SetLogin{Key: keyOf(dn()), State: fmt.Append(nil, random.IntN(5))}
 	default:
 		return Set{Name: "n", Value: fmt.Append(nil, random.IntN(100))}
 	}

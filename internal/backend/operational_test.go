@@ -181,12 +181,6 @@ func TestSetOperationalAttrsAdd(t *testing.T) {
 	if entryUUID == "" {
 		t.Error("entryUUID should be set")
 	}
-
-	// Check entryDN is set
-	entryDN := entry.GetFirstAttribute(AttrEntryDN)
-	if entryDN != entry.DN {
-		t.Errorf("entryDN = %s, expected %s", entryDN, entry.DN)
-	}
 }
 
 // TestSetOperationalAttrsModify tests setting operational attributes for modify operations.
@@ -312,7 +306,6 @@ func TestOperationalAttrConstants(t *testing.T) {
 		{AttrModifyTimestamp, "modifyTimestamp"},
 		{AttrCreatorsName, "creatorsName"},
 		{AttrModifiersName, "modifiersName"},
-		{AttrEntryDN, "entryDN"},
 		{AttrEntryUUID, "entryUUID"},
 		{AttrSubschemaSubentry, "subschemaSubentry"},
 		{AttrHasSubordinates, "hasSubordinates"},
@@ -384,7 +377,6 @@ func TestAddWithBindDNSetsOperationalAttrs(t *testing.T) {
 	for name, want := range map[string]string{
 		"creatorsname":  bindDN,
 		"modifiersname": bindDN,
-		"entrydn":       "uid=test,ou=users,dc=example,dc=com",
 	} {
 		values := storedEntry.GetAttribute(name)
 		if len(values) != 1 || string(values[0]) != want {

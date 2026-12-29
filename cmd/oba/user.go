@@ -17,7 +17,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 const (
@@ -280,10 +279,7 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 		},
 	}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		entry, err := newPerson(dn)
-		if err != nil {
-			return "", err
-		}
+		entry := backend.NewEntry(dn)
 		if askPassword {
 			password, err := u.promptNewPassword("Enter password: ", "Confirm password: ")
 			if err != nil {
@@ -297,27 +293,29 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 	})
 }
 
-// newPerson returns the entry of a person. The class needs a name and a surname,
-// so both get the value that names the entry until someone sets the real ones.
-func newPerson(dn string) (*backend.Entry, error) {
-	rdn, err := radix.GetRDN(dn)
+// makePerson makes the entry a person. The class needs a name and a surname, so
+// both get the value that names the entry until someone sets the real ones.
+func (d directory) makePerson(entry *backend.Entry) error {
+	name, err := d.ParseDN(entry.DN)
 	if err != nil {
-		return nil, fmt.Errorf("invalid DN %q: %w", dn, err)
+		return fmt.Errorf("invalid DN %q: %w", entry.DN, err)
 	}
-	names, err := radix.ParseRDN(rdn)
-	if err != nil {
-		return nil, fmt.Errorf("invalid DN %q: %w", dn, err)
+	if name.Depth() == 0 {
+		return fmt.Errorf("invalid DN %q: it names no entry", entry.DN)
 	}
-	entry := backend.NewEntry(dn)
+	value := name.Name().Values[0].Value
 	entry.SetAttribute(objectClassAttr, "inetOrgPerson")
-	entry.SetAttribute("cn", names[0].Value)
-	entry.SetAttribute("sn", names[0].Value)
-	return entry, nil
+	entry.SetAttribute("cn", value)
+	entry.SetAttribute("sn", value)
+	return nil
 }
 
 // addUser stores the entry of a new user.
 func (u *userCmdImpl) addUser(dataDir string, entry *backend.Entry) error {
 	return u.withDirectory(dataDir, func(d directory) error {
+		if err := d.makePerson(entry); err != nil {
+			return err
+		}
 		err := d.Add(entry)
 		if errors.Is(err, backend.ErrEntryExists) {
 			return fmt.Errorf("user already exists: %s", entry.DN)
@@ -453,7 +451,7 @@ func (u *userCmdImpl) userUnlockCmdImpl(args []string) int {
 	cmd := userCommand{name: "unlock", summary: "Unlock a user account"}
 	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
 		return "User unlocked: " + dn, u.updateUser(dataDir, dn, func(d directory, entry *storage.Entry) error {
-			failures, err := d.store.Login(dn)
+			failures, err := d.store.Login(entry.Key)
 			if err != nil {
 				return err
 			}

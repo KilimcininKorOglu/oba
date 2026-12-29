@@ -167,8 +167,12 @@ func TestRefusedChangeChangesNothing(t *testing.T) {
 	incomplete := ruleFor("self")
 	incomplete.Rights = 0
 	for name, change := range map[string]Change{
-		"no rule":          InsertRule(nil, 0),
-		"incomplete rule":  InsertRule(incomplete, 0),
+		"no rule":         InsertRule(nil, 0),
+		"incomplete rule": InsertRule(incomplete, 0),
+		"wrong subject":   InsertRule(ruleFor("everyone"), 0),
+		"wrong target":    ReplaceRule(0, NewACL("ou=users,,dc=com", "*", Read)),
+		"other rules in a name": InsertRule(NewACL(
+			"*\"\n  - target: \"*\"\n    subject: \"*\"\n    rights: [all]\n    x: \"", "*", Read), 0),
 		"replaces nothing": ReplaceRule(1, ruleFor("self")),
 		"replace with nil": ReplaceRule(0, nil),
 		"removes nothing":  RemoveRule(-1),
@@ -219,8 +223,8 @@ func TestRuleKeepsItsMeaning(t *testing.T) {
 func TestHostileRuleStaysOutOfTheFile(t *testing.T) {
 	t.Setenv("OBA_TEST_SECRET", "a-secret-from-the-environment")
 	for _, target := range []string{
-		"*\"\n  - target: \"*\"\n    subject: \"*\"\n    rights: [all]\n    x: \"",
-		"${OBA_TEST_SECRET}",
+		"cn=x\n  - target: '*'\n    subject: '*'\n    rights: [all]\n    x: y",
+		"cn=${OBA_TEST_SECRET}",
 		"dc=example,dc=com'",
 	} {
 		path := createTempACLFile(t, storedTestFile)

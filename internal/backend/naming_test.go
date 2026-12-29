@@ -92,16 +92,16 @@ func TestAddNeedsTheRightForTheNamingAttribute(t *testing.T) {
 // those of the old RDN, but not one that the new RDN has too.
 func TestRenameChangesTheNamingValues(t *testing.T) {
 	for name, tt := range map[string]struct {
-		dn, newRDN, newDN string
-		deleteOld         bool
-		cn, serial        []string
+		dn, newRDN string
+		deleteOld  bool
+		cn, serial []string
 	}{
-		"delete the old value in any case": {"cn=Box", "cn=Crate", "cn=crate", true, []string{"Crate"}, nil},
-		"keep the old value":               {"cn=Box", "cn=Crate", "cn=crate", false, []string{"Box", "Crate"}, nil},
-		"only the case changes":            {"cn=Box", "cn=BOX", "cn=box", true, []string{"BOX"}, nil},
-		"one of two values stays":          {"cn=Box+serialNumber=A1", "cn=Box", "cn=box", true, []string{"Box"}, nil},
-		"a second value joins":             {"cn=Box", "cn=Box+serialNumber=A1", "cn=box+serialnumber=a1", true, []string{"Box"}, []string{"A1"}},
-		"an escaped comma":                 {"cn=Box", `cn=Big\, Box`, `cn=big\, box`, true, []string{"Big, Box"}, nil},
+		"delete the old value in any case": {"cn=Box", "cn=Crate", true, []string{"Crate"}, nil},
+		"keep the old value":               {"cn=Box", "cn=Crate", false, []string{"Box", "Crate"}, nil},
+		"only the case changes":            {"cn=Box", "cn=BOX", true, []string{"BOX"}, nil},
+		"one of two values stays":          {"cn=Box+serialNumber=A1", "cn=Box", true, []string{"Box"}, nil},
+		"a second value joins":             {"cn=Box", "cn=Box+serialNumber=A1", true, []string{"Box"}, []string{"A1"}},
+		"an escaped comma":                 {"cn=Box", `cn=Big\, Box`, true, []string{"Big, Box"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newDirectory(t)
@@ -109,10 +109,10 @@ func TestRenameChangesTheNamingValues(t *testing.T) {
 			testutil.NoError(t, b.As(testRootDN).ModifyDN(&ModifyDNRequest{
 				DN: tt.dn + "," + testBaseDN, NewRDN: tt.newRDN, DeleteOldRDN: tt.deleteOld,
 			}))
-			newDN := tt.newDN + "," + testBaseDN
+			newDN := tt.newRDN + "," + testBaseDN
 			checkValues(t, b, newDN, "cn", tt.cn...)
 			checkValues(t, b, newDN, "serialNumber", tt.serial...)
-			checkValues(t, b, newDN, "entryDN", newDN)
+			testutil.Equal(t, "stored DN", testutil.Must(b.getEntry(newDN))(t).DN, newDN)
 			checkValues(t, b, newDN, "modifiersName", testRootDN)
 		})
 	}

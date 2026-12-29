@@ -12,7 +12,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/index"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
@@ -140,15 +139,14 @@ func matches(f *filter.Filter, entry *storage.Entry) bool {
 	return f == nil || evaluator.Evaluate(f, &filter.Entry{DN: entry.DN, Attributes: entry.Attributes})
 }
 
-func isInScope(t *testing.T, dn, base string, scope storage.Scope) bool {
-	t.Helper()
+func isInScope(key, base schema.Key, scope storage.Scope) bool {
 	switch scope {
 	case storage.ScopeBase:
-		return dn == base
+		return key == base
 	case storage.ScopeOneLevel:
-		return testutil.Must(radix.IsDirectChildOf(dn, base))(t)
+		return key.Parent() == base
 	default:
-		return base == "" || dn == base || testutil.Must(radix.IsDescendantOf(dn, base))(t)
+		return key.IsWithin(base)
 	}
 }
 
@@ -194,7 +192,7 @@ func checkSearch(t *testing.T, db *ObaDB, tx any, visible []*storage.Entry, name
 	t.Helper()
 	var want []string
 	for _, entry := range visible {
-		if isInScope(t, entry.DN, base, scope) && matches(f, entry) {
+		if isInScope(entry.Key, schema.Key(base), scope) && matches(f, entry) {
 			want = append(want, entry.DN)
 		}
 	}

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 type bindDNKey struct{}
@@ -272,10 +272,25 @@ func AuthMiddleware(auth *Authenticator, excludePaths []string) Middleware {
 	}
 }
 
+// dnParser reads a DN with the present schema.
+type dnParser interface {
+	ParseDN(dn string) (schema.DN, error)
+}
+
+// namesOneOf tells if dn is a spelling of one of the others. An invalid DN names
+// nobody.
+func namesOneOf(names dnParser, dn string, others []string) bool {
+	name, err := names.ParseDN(dn)
+	return err == nil && slices.ContainsFunc(others, func(other string) bool {
+		otherName, err := names.ParseDN(other)
+		return err == nil && otherName.Key() == name.Key()
+	})
+}
+
 // AdminOnlyMiddleware restricts access to admin users only.
 // adminDNs is a list of DNs that are considered admins.
 // excludePaths are paths that should not require admin access even if they match adminPaths prefix.
-func AdminOnlyMiddleware(adminDNs []string, adminPaths []string, excludePaths []string) Middleware {
+func AdminOnlyMiddleware(names dnParser, adminDNs []string, adminPaths []string, excludePaths []string) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			excluded := slices.ContainsFunc(excludePaths, func(path string) bool {
@@ -296,13 +311,7 @@ func AdminOnlyMiddleware(adminDNs []string, adminPaths []string, excludePaths []
 				return
 			}
 
-			// The login accepts every spelling of a DN, so compare DNs, not text.
-			matcher := acl.NewMatcher()
-			normalizedBindDN := matcher.NormalizeDN(bindDN)
-			isAdmin := slices.ContainsFunc(adminDNs, func(adminDN string) bool {
-				return matcher.NormalizeDN(adminDN) == normalizedBindDN
-			})
-			if !isAdmin {
+			if !namesOneOf(names, bindDN, adminDNs) {
 				writeError(w, http.StatusForbidden, "forbidden", "admin access required")
 				return
 			}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 // Delete removes an entry from the directory.
@@ -13,11 +14,11 @@ func (b *ObaBackend) Delete(dn string) error {
 }
 
 func (b *ObaBackend) delete(ctx context.Context, w replica.Writer, dn string) error {
-	name, err := writtenDN(dn)
+	name, err := b.entryName(dn)
 	if err != nil {
 		return err
 	}
-	return write(ctx, w, name, func() (replica.Operation, error) { return replica.Delete{DN: name}, nil })
+	return write(ctx, w, name.Key(), func() (replica.Operation, error) { return replica.Delete{DN: dn}, nil })
 }
 
 // Modify modifies an existing entry.
@@ -33,7 +34,7 @@ func (b *ObaBackend) ModifyWithBindDN(dn string, changes []Modification, bindDN 
 }
 
 func (b *ObaBackend) modify(ctx context.Context, w replica.Writer, dn string, changes []Modification, bindDN string) error {
-	name, err := writtenDN(dn)
+	name, err := b.entryName(dn)
 	if err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func (b *ObaBackend) modify(ctx context.Context, w replica.Writer, dn string, ch
 	if err != nil {
 		return err
 	}
-	return b.modifyEntry(ctx, w, name, func(entry *Entry) error { return b.change(entry, changes, bindDN) })
+	return b.modifyEntry(ctx, w, name.Key(), func(entry *Entry) error { return b.change(entry, changes, bindDN) })
 }
 
 // change makes the changes of the user bindDN to an entry and checks the result.
@@ -58,12 +59,13 @@ func (b *ObaBackend) change(entry *Entry, changes []Modification, bindDN string)
 
 // modifyEntry stores what change makes of an entry. An error of change leaves
 // the entry as it was.
-func (b *ObaBackend) modifyEntry(ctx context.Context, w replica.Writer, name string, change func(entry *Entry) error) error {
-	return write(ctx, w, name, func() (replica.Operation, error) {
-		entry, err := b.getEntry(name)
+func (b *ObaBackend) modifyEntry(ctx context.Context, w replica.Writer, key schema.Key, change func(entry *Entry) error) error {
+	return write(ctx, w, key, func() (replica.Operation, error) {
+		stored, err := b.getStored(key)
 		if err != nil {
 			return nil, err
 		}
+		entry := convertFromStorageEntry(stored)
 		if err := change(entry); err != nil {
 			return nil, err
 		}

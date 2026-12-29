@@ -63,8 +63,7 @@ type iteratorFrame struct {
 // Iterator creates a new RadixIterator for the given base DN and scope.
 // Returns an error if the base DN is invalid.
 func (t *RadixTree) Iterator(baseDN string, scope Scope) (*RadixIterator, error) {
-	// Parse and validate the base DN
-	components, err := ParseDN(baseDN)
+	components, err := SplitKey(baseDN)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +151,7 @@ func (it *RadixIterator) nextOneLevel() (string, storage.PageID, uint16, bool) {
 		if child != nil && child.HasEntry {
 			// Build the child DN
 			childComponents := append(it.baseComponents, child.Key)
-			childDN := JoinDNReverse(childComponents)
+			childDN := joinKey(childComponents)
 			return childDN, child.PageID, child.SlotID, true
 		}
 	}
@@ -184,7 +183,7 @@ func (it *RadixIterator) nextSubtree() (string, storage.PageID, uint16, bool) {
 		if !frame.visited {
 			frame.visited = true
 			if frame.node.HasEntry {
-				dn := JoinDNReverse(frame.components)
+				dn := joinKey(frame.components)
 				return dn, frame.node.PageID, frame.node.SlotID, true
 			}
 		}

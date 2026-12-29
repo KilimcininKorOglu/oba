@@ -3,11 +3,10 @@ package backend
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // ErrNewSuperiorNotFound is returned when the new superior DN does not exist.
@@ -33,35 +32,35 @@ func (b *ObaBackend) ModifyDN(req *ModifyDNRequest) error {
 // moveTree moves an entry with everything below it for the user bindDN. Allowed
 // gets the old and the new DN of each entry, and its error stops the move. No
 // other write comes between this check and the move.
-func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *ModifyDNRequest, bindDN string, allowed func(oldDN, newDN string) error) error {
+func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *ModifyDNRequest, bindDN string, allowed func(from, to schema.DN) error) error {
 	if req == nil {
 		return ErrInvalidEntry
 	}
-	oldDN, err := writtenDN(req.DN)
+	from, err := b.entryName(req.DN)
 	if err != nil {
 		return err
 	}
-	newDN, err := movedDN(oldDN, req)
+	to, err := b.movedDN(from, req)
 	if err != nil {
 		return err
 	}
-	if b.isSubschema(newDN) {
+	if to.Key() == SubschemaDN {
 		return ErrReadOnlyEntry
 	}
 	// The user must not learn from another error if the entry exists.
-	if err := allowed(oldDN, newDN); err != nil {
+	if err := allowed(from, to); err != nil {
 		return err
 	}
 
 	err = w.WriteTree(ctx, func() (replica.Operation, error) {
-		entry, err := b.getEntry(oldDN)
+		entry, err := b.getEntry(req.DN)
 		if err != nil {
 			return nil, err
 		}
-		if err := b.checkTree(oldDN, newDN, allowed); err != nil {
+		if err := b.checkTree(from, to, allowed); err != nil {
 			return nil, err
 		}
-		return b.moved(entry, newDN, req, bindDN)
+		return b.moved(entry, to, req.DeleteOldRDN, bindDN)
 	})
 	if errors.Is(err, replica.NoParent) && req.NewSuperior != "" {
 		return ErrNewSuperiorNotFound
@@ -70,9 +69,9 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 }
 
 // moved returns the move of an entry to its new DN.
-func (b *ObaBackend) moved(entry *Entry, newDN string, req *ModifyDNRequest, bindDN string) (replica.Operation, error) {
+func (b *ObaBackend) moved(entry *Entry, to schema.DN, deleteOld bool, bindDN string) (replica.Operation, error) {
 	oldDN := entry.DN
-	if err := b.rename(entry, newDN, req); err != nil {
+	if err := b.rename(entry, to, deleteOld); err != nil {
 		return nil, err
 	}
 	SetOperationalAttrs(entry, OpModify, bindDN)
@@ -82,36 +81,52 @@ func (b *ObaBackend) moved(entry *Entry, newDN string, req *ModifyDNRequest, bin
 	return replica.Move{DN: oldDN, Entry: convertToStorageEntry(entry)}, nil
 }
 
-// checkTree checks each entry of the tree at oldDN in its new place.
-func (b *ObaBackend) checkTree(oldDN, newDN string, allowed func(oldDN, newDN string) error) error {
-	return b.scan(oldDN, storage.ScopeSubtree, nil, func(stored *storage.Entry) error {
-		moved := strings.TrimSuffix(stored.DN, oldDN) + newDN
-		if err := allowed(stored.DN, moved); err != nil || stored.DN == oldDN {
+// checkTree checks each entry of the tree at from in its new place.
+func (b *ObaBackend) checkTree(from, to schema.DN, allowed func(from, to schema.DN) error) error {
+	return b.scan(from, storage.ScopeSubtree, nil, func(stored *storage.Entry) error {
+		name, err := b.entryName(stored.DN)
+		if err != nil {
+			return err
+		}
+		below := name.Depth() - from.Depth()
+		moved := name.Lowest(below).Below(to)
+		if err := allowed(name, moved); err != nil || below == 0 {
 			return err
 		}
 		classes, err := b.attributeTypes().Classes(convertFromStorageEntry(stored).GetAttribute(attrObjectClass))
 		if err != nil {
 			return err
 		}
-		return checkPlacement(moved, classes)
+		return checkPlacement(moved.Key(), classes)
 	})
 }
 
-// movedDN returns the DN of the entry after the move.
-func movedDN(oldDN string, req *ModifyDNRequest) (string, error) {
-	// The new RDN is one part. More of them would hide another parent.
-	if parts, err := radix.ParseDN(req.NewRDN); err != nil || len(parts) != 1 {
-		return "", ErrInvalidDN
+// MovedDN returns the DN that the entry of the request gets, in the spelling of
+// the request.
+func (b *ObaBackend) MovedDN(req *ModifyDNRequest) (string, error) {
+	from, err := b.entryName(req.DN)
+	if err != nil {
+		return "", err
 	}
-	parent := req.NewSuperior
-	if parent == "" {
-		var err error
-		if parent, err = radix.GetParentDN(oldDN); err != nil {
-			return "", ErrInvalidDN
+	to, err := b.movedDN(from, req)
+	return to.String(), err
+}
+
+// movedDN returns the DN of the entry after the move.
+func (b *ObaBackend) movedDN(from schema.DN, req *ModifyDNRequest) (schema.DN, error) {
+	name, err := b.entryName(req.NewRDN)
+	if err != nil {
+		return schema.DN{}, err
+	}
+	// The new RDN is one name. More of them would hide another parent.
+	if name.Depth() != 1 {
+		return schema.DN{}, ErrInvalidDN
+	}
+	parent := from.Above(1)
+	if req.NewSuperior != "" {
+		if parent, err = b.ParseDN(req.NewSuperior); err != nil {
+			return schema.DN{}, err
 		}
 	}
-	if parent == "" {
-		return writtenDN(req.NewRDN)
-	}
-	return writtenDN(req.NewRDN + "," + parent)
+	return name.Below(parent), nil
 }

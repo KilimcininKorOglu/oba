@@ -129,7 +129,7 @@ func ValidateRule(rule *ACL) error {
 	case rule.Rights == 0:
 		return ErrMissingRights
 	}
-	return nil
+	return rule.checkNames()
 }
 
 // ruleJSON is the stored form of a rule. The names of the rights and the scope

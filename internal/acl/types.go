@@ -167,7 +167,7 @@ var accountStateAttributes = []string{"obadisabled", "pwdaccountlockedtime"}
 // could else lift the lock of an administrator. A rule that names the attribute
 // allows it.
 func (a *ACL) excludesAccountState(names []string) bool {
-	return !a.Deny && strings.EqualFold(a.Subject, "self") && a.coversAllAttributes() &&
+	return !a.Deny && strings.EqualFold(a.Subject, subjectSelf) && a.coversAllAttributes() &&
 		slices.ContainsFunc(names, func(name string) bool {
 			return slices.Contains(accountStateAttributes, strings.ToLower(withoutOptions(name)))
 		})
@@ -211,47 +211,4 @@ func (c *Config) SetDefaultPolicy(policy string) {
 // IsDefaultAllow returns true if the default policy is "allow".
 func (c *Config) IsDefaultAllow() bool {
 	return c.DefaultPolicy == "allow"
-}
-
-// AccessContext provides context for an access control check.
-type AccessContext struct {
-	// BindDN is the DN of the authenticated user making the request.
-	// Empty string indicates anonymous access.
-	BindDN string
-
-	// TargetDN is the DN of the entry being accessed.
-	TargetDN string
-
-	// Operation is the type of operation being performed.
-	Operation Right
-
-	// Attributes is the list of attributes being accessed.
-	// Used for read/write operations to check attribute-level permissions.
-	Attributes []string
-}
-
-// NewAccessContext creates a new access context.
-func NewAccessContext(bindDN, targetDN string, operation Right) *AccessContext {
-	return &AccessContext{
-		BindDN:     bindDN,
-		TargetDN:   targetDN,
-		Operation:  operation,
-		Attributes: nil,
-	}
-}
-
-// WithAttributes sets the attributes and returns the context for chaining.
-func (c *AccessContext) WithAttributes(attrs ...string) *AccessContext {
-	c.Attributes = attrs
-	return c
-}
-
-// IsAnonymous returns true if the request is from an unauthenticated user.
-func (c *AccessContext) IsAnonymous() bool {
-	return c.BindDN == ""
-}
-
-// IsSelf returns true if the bind DN matches the target DN.
-func (c *AccessContext) IsSelf() bool {
-	return c.BindDN != "" && c.BindDN == c.TargetDN
 }

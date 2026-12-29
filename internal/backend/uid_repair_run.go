@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
@@ -36,7 +37,8 @@ type uidRepair struct {
 	backend *ObaBackend
 	bindDN  string
 	report  *UIDRepairReport
-	// byUID holds the user entries that exist after the steps so far.
+	// byUID holds the user entries that exist after the steps so far, by the form
+	// of their uid.
 	byUID map[string][]*uidRecord
 }
 
@@ -50,7 +52,10 @@ func (b *ObaBackend) RepairUIDUniqueness(dryRun bool, bindDN string) (*UIDRepair
 	if err != nil {
 		return nil, err
 	}
-	records := collectUIDRecords(entries)
+	records, err := b.collectUIDRecords(entries)
+	if err != nil {
+		return nil, err
+	}
 
 	r := &uidRepair{
 		backend: b,
@@ -69,29 +74,33 @@ func (b *ObaBackend) RepairUIDUniqueness(dryRun bool, bindDN string) (*UIDRepair
 	return r.report, nil
 }
 
-// collectUIDRecords returns the entries that have a uid, sorted by DN so that
-// every run takes the same steps.
-func collectUIDRecords(entries []*Entry) []*uidRecord {
+// collectUIDRecords returns the entries that have a uid, sorted by their keys so
+// that every run takes the same steps.
+func (b *ObaBackend) collectUIDRecords(entries []*Entry) ([]*uidRecord, error) {
 	var records []*uidRecord
 	for _, e := range entries {
-		uid := strings.TrimSpace(e.GetFirstAttribute("uid"))
+		uid := strings.TrimSpace(e.GetFirstAttribute(attrUID))
 		if uid == "" {
 			continue
 		}
-		rdnAttr, rdnValue := parseDNFirstRDN(e.DN)
+		name, err := b.entryName(e.DN)
+		if err != nil {
+			return nil, err
+		}
+		key := name.Key()
 		records = append(records, &uidRecord{
-			dn:         normalizeDN(e.DN),
-			uid:        uid,
-			rdnAttr:    rdnAttr,
-			rdnValue:   rdnValue,
-			isUsersOU:  isUnderOU(e.DN, "users"),
-			isGroupsOU: isUnderOU(e.DN, "groups"),
+			dn:         e.DN,
+			key:        key,
+			uid:        b.uidOf(uid),
+			rdnUID:     b.namingUID(name),
+			isUsersOU:  isInUnit(key, usersUnit),
+			isGroupsOU: isInUnit(key, groupsUnit),
 			isUserObj:  hasAnyObjectClass(e, "inetorgperson", "person", "organizationalperson", "posixaccount"),
 			isGroupObj: hasAnyObjectClass(e, "groupofnames", "groupofuniquenames", "posixgroup"),
 		})
 	}
-	slices.SortFunc(records, func(a, b *uidRecord) int { return strings.Compare(a.dn, b.dn) })
-	return records
+	slices.SortFunc(records, func(a, b *uidRecord) int { return cmp.Compare(a.key, b.key) })
+	return records, nil
 }
 
 // removeUIDOutsideUsers removes the uid of entries that are not below ou=users,
@@ -101,7 +110,7 @@ func (r *uidRepair) removeUIDOutsideUsers(records []*uidRecord) []*uidRecord {
 	for _, rec := range records {
 		if rec.isUsersOU {
 			users = append(users, rec)
-			r.byUID[rec.uid] = append(r.byUID[rec.uid], rec)
+			r.byUID[rec.uid.form] = append(r.byUID[rec.uid.form], rec)
 			continue
 		}
 		r.apply(rec, "remove_uid", "uid attribute outside ou=users", func() error {
@@ -115,22 +124,22 @@ func (r *uidRepair) removeUIDOutsideUsers(records []*uidRecord) []*uidRecord {
 // entry has that uid, the entry is deleted.
 func (r *uidRepair) matchUIDToRDN(users []*uidRecord) {
 	for _, rec := range users {
-		if rec.rdnAttr != "uid" || rec.rdnValue == "" || rec.rdnValue == rec.uid {
+		if rec.rdnUID.text == "" || rec.rdnUID.form == rec.uid.form {
 			continue
 		}
-		if len(r.byUID[rec.rdnValue]) > 0 {
+		if len(r.byUID[rec.rdnUID.form]) > 0 {
 			r.deleteEntry(rec, "uid attribute conflicts with RDN and target uid already exists")
 			continue
 		}
 		replaced := r.apply(rec, "replace_uid", "uid attribute mismatched with RDN; replaced with uid RDN value", func() error {
 			return r.backend.ModifyWithBindDN(rec.dn, []Modification{
-				{Type: ModReplace, Attribute: "uid", Values: []string{rec.rdnValue}},
+				{Type: ModReplace, Attribute: "uid", Values: []string{rec.rdnUID.text}},
 			}, r.bindDN)
 		})
 		if replaced {
 			r.forget(rec)
-			rec.uid = rec.rdnValue
-			r.byUID[rec.uid] = append(r.byUID[rec.uid], rec)
+			rec.uid = rec.rdnUID
+			r.byUID[rec.uid.form] = append(r.byUID[rec.uid.form], rec)
 		}
 	}
 }
@@ -168,13 +177,13 @@ func (r *uidRepair) deleteEntry(rec *uidRecord, reason string) {
 
 // forget takes the entry out of the entries that have its uid.
 func (r *uidRepair) forget(rec *uidRecord) {
-	r.byUID[rec.uid] = slices.DeleteFunc(r.byUID[rec.uid], func(other *uidRecord) bool { return other == rec })
+	r.byUID[rec.uid.form] = slices.DeleteFunc(r.byUID[rec.uid.form], func(other *uidRecord) bool { return other == rec })
 }
 
 // apply reports the action, and runs it unless this is a dry run. It tells if
 // the later steps can take the action as done.
 func (r *uidRepair) apply(rec *uidRecord, name, reason string, repair func() error) bool {
-	action := &UIDRepairAction{DN: rec.dn, UID: rec.uid, Action: name, Reason: reason}
+	action := &UIDRepairAction{DN: rec.dn, UID: rec.uid.text, Action: name, Reason: reason}
 	r.report.Actions = append(r.report.Actions, action)
 	if r.report.DryRun {
 		return true

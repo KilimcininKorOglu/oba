@@ -147,7 +147,7 @@ func (i *Image) add(part []byte) error {
 			if _, err := deserializeEntry(change.state.DN, change.state.Data); err != nil {
 				return fmt.Errorf("%w: entry %q: %w", ErrInvalidImage, change.state.DN, err)
 			}
-			if _, err := radix.ParseDN(change.state.DN); err != nil {
+			if _, err := radix.SplitKey(change.state.DN); err != nil {
 				return fmt.Errorf("%w: entry %q: %w", ErrInvalidImage, change.state.DN, err)
 			}
 		case changeSetValue:

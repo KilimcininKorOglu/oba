@@ -3,8 +3,8 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -446,15 +446,37 @@ func (db *ObaDB) Get(txnIface any, dn string) (*storage.Entry, error) {
 	if db.closed {
 		return nil, ErrDatabaseClosed
 	}
-
-	if dn == "" {
-		return nil, ErrInvalidDN
+	name, err := db.entryName(dn)
+	if err != nil {
+		return nil, err
 	}
-
-	return db.view(txnIface).entry(normalizeDN(dn))
+	return db.view(txnIface).entry(string(name.Key()))
 }
 
-// Put stores an entry.
+// GetKey retrieves an entry by its key.
+func (db *ObaDB) GetKey(txnIface any, key schema.Key) (*storage.Entry, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+
+	if db.closed {
+		return nil, ErrDatabaseClosed
+	}
+	return db.view(txnIface).entry(string(key))
+}
+
+// entryName reads the DN of an entry. The root of the tree is no entry.
+func (db *ObaDB) entryName(dn string) (schema.DN, error) {
+	name, err := db.Schema().ParseDN(dn)
+	if err != nil {
+		return name, fmt.Errorf("%w: %w", ErrInvalidDN, err)
+	}
+	if name.Depth() == 0 {
+		return name, ErrInvalidDN
+	}
+	return name, nil
+}
+
+// Put stores an entry and sets its key.
 func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -464,13 +486,18 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 		return err
 	}
 
-	if entry == nil || entry.DN == "" {
+	if entry == nil {
 		return ErrInvalidEntry
 	}
-
-	// Normalize DN
-	dn := normalizeDN(entry.DN)
-	entry.DN = dn
+	name, err := db.entryName(entry.DN)
+	if err != nil {
+		return err
+	}
+	entry.DN, entry.Key = name.String(), name.Key()
+	key := string(entry.Key)
+	if len(key) > MaxDNSize {
+		return fmt.Errorf("%w: a key of %d bytes, limit %d", ErrEntryTooLarge, len(key), MaxDNSize)
+	}
 
 	data, err := db.encodeEntry(entry)
 	if err != nil {
@@ -479,7 +506,7 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 
 	db.changeMu.Lock()
 	defer db.changeMu.Unlock()
-	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(dn))
+	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(key))
 	if err != nil {
 		return err
 	}
@@ -489,10 +516,10 @@ func (db *ObaDB) Put(txnIface any, entry *storage.Entry) error {
 		return err
 	}
 
-	if err := db.setTreeEntry(dn, pageID, true); err != nil {
+	if err := db.setTreeEntry(key, pageID, true); err != nil {
 		return err
 	}
-	newEntry := &index.Entry{DN: dn, Attributes: entry.Attributes, PageID: pageID}
+	newEntry := &index.Entry{DN: key, Attributes: entry.Attributes, PageID: pageID}
 	return db.indexManager.UpdateIndexes(oldEntry, newEntry)
 }
 
@@ -526,29 +553,28 @@ func (db *ObaDB) Delete(txnIface any, dn string) error {
 		return err
 	}
 
-	if dn == "" {
-		return ErrInvalidDN
+	name, err := db.entryName(dn)
+	if err != nil {
+		return err
 	}
+	key := string(name.Key())
 
-	// Normalize DN
-	dn = normalizeDN(dn)
-
-	if _, err := db.versionStore.GetVisibleForTx(dn, txn.Snapshot, txn.ID); err != nil {
+	if _, err := db.versionStore.GetVisibleForTx(key, txn.Snapshot, txn.ID); err != nil {
 		return entryError(err)
 	}
 
 	db.changeMu.Lock()
 	defer db.changeMu.Unlock()
-	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(dn))
+	oldEntry, err := db.indexEntry(db.versionStore.NewestEntry(key))
 	if err != nil {
 		return err
 	}
 
 	// Delete version in version store
-	if err := db.versionStore.DeleteVersion(txn, dn); err != nil {
+	if err := db.versionStore.DeleteVersion(txn, key); err != nil {
 		return err
 	}
-	if err := db.setTreeEntry(dn, 0, false); err != nil {
+	if err := db.setTreeEntry(key, 0, false); err != nil {
 		return err
 	}
 	return db.indexManager.UpdateIndexes(oldEntry, nil)
@@ -563,15 +589,11 @@ func (db *ObaDB) HasChildren(txnIface any, dn string) (bool, error) {
 		return false, ErrDatabaseClosed
 	}
 
-	if dn == "" {
-		return false, ErrInvalidDN
+	name, err := db.entryName(dn)
+	if err != nil {
+		return false, err
 	}
-
-	// Normalize DN
-	dn = normalizeDN(dn)
-
-	// Use the radix tree to check for children
-	return db.radixTree.HasChildren(dn)
+	return db.radixTree.HasChildren(string(name.Key()))
 }
 
 // CreateIndex creates a new index for the given attribute and fills it with the
@@ -742,11 +764,6 @@ func (db *ObaDB) indexEntry(state mvcc.EntryState) (*index.Entry, error) {
 		return nil, err
 	}
 	return &index.Entry{DN: state.DN, Attributes: entry.Attributes, PageID: state.PageID}, nil
-}
-
-// normalizeDN normalizes a DN for consistent storage and lookup.
-func normalizeDN(dn string) string {
-	return strings.TrimSpace(strings.ToLower(dn))
 }
 
 // Ensure ObaDB implements StorageEngine interface.

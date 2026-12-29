@@ -10,7 +10,7 @@ import (
 
 // Location is the storage location of an entry.
 type Location struct {
-	DN     string
+	DN     string // The key, as everywhere in this package
 	PageID storage.PageID
 	SlotID uint16
 }
@@ -24,11 +24,10 @@ func (t *RadixTree) Load(entries iter.Seq[Location]) error {
 	t.root = NewRootNode()
 	t.markDirty()
 	for entry := range entries {
-		components, err := ParseDN(entry.DN)
+		components, err := SplitKey(entry.DN)
 		if err != nil {
 			return fmt.Errorf("load %q: %w", entry.DN, err)
 		}
-		// Two spellings of a DN lead to one node, as with Insert.
 		if err := t.insertNode(components, entry.PageID, entry.SlotID); err != nil && !errors.Is(err, ErrEntryExists) {
 			return fmt.Errorf("load %q: %w", entry.DN, err)
 		}
@@ -60,7 +59,7 @@ func (t *RadixTree) insertNode(components []string, pageID storage.PageID, slotI
 // If the DN already exists, it returns ErrEntryExists.
 //
 // Algorithm:
-// 1. Parse DN into components (reverse order: root first)
+// 1. Split the key into components (reverse order: root first)
 // 2. Traverse tree, creating nodes as needed
 // 3. Mark final node as having entry
 // 4. Update subtree counts along path
@@ -68,8 +67,7 @@ func (t *RadixTree) insertNode(components []string, pageID storage.PageID, slotI
 // The change stays in memory until Persist, because a write of the page needs a
 // walk over the whole tree.
 func (t *RadixTree) Insert(dn string, pageID storage.PageID, slotID uint16) error {
-	// Parse DN into components (reverse order for tree traversal)
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return err
 	}
@@ -94,8 +92,7 @@ func (t *RadixTree) Insert(dn string, pageID storage.PageID, slotID uint16) erro
 // 4. Propagate removal up to parent if needed
 // 5. Update subtree counts
 func (t *RadixTree) Delete(dn string) error {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return err
 	}
@@ -146,8 +143,7 @@ func (t *RadixTree) cleanupEmptyNodes(node *Node) {
 // Lookup finds an entry by DN and returns its page and slot location.
 // Returns (pageID, slotID, true) if found, or (0, 0, false) if not found.
 func (t *RadixTree) Lookup(dn string) (storage.PageID, uint16, bool) {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -173,8 +169,7 @@ func (t *RadixTree) Exists(dn string) bool {
 // Update updates the page and slot location for an existing DN.
 // Returns ErrEntryNotFound if the DN doesn't exist.
 func (t *RadixTree) Update(dn string, pageID storage.PageID, slotID uint16) error {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return err
 	}
@@ -198,8 +193,7 @@ func (t *RadixTree) Update(dn string, pageID storage.PageID, slotID uint16) erro
 // GetSubtreeCount returns the number of entries in the subtree rooted at the given DN.
 // Returns 0 if the DN doesn't exist.
 func (t *RadixTree) GetSubtreeCount(dn string) (uint32, error) {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return 0, err
 	}
@@ -218,8 +212,7 @@ func (t *RadixTree) GetSubtreeCount(dn string) (uint32, error) {
 
 // GetChildren returns the DNs of all direct children of the given DN.
 func (t *RadixTree) GetChildren(dn string) ([]string, error) {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +233,7 @@ func (t *RadixTree) GetChildren(dn string) ([]string, error) {
 			if child.HasEntry {
 				// Build the child DN
 				childComponents := append(components, child.Key)
-				childDN := JoinDNReverse(childComponents)
+				childDN := joinKey(childComponents)
 				children = append(children, childDN)
 			}
 		}
@@ -249,7 +242,7 @@ func (t *RadixTree) GetChildren(dn string) ([]string, error) {
 			if child.HasEntry {
 				// Build the child DN
 				childComponents := append(components, child.Key)
-				childDN := JoinDNReverse(childComponents)
+				childDN := joinKey(childComponents)
 				children = append(children, childDN)
 			}
 		}
@@ -260,8 +253,7 @@ func (t *RadixTree) GetChildren(dn string) ([]string, error) {
 
 // GetAllChildren returns the DNs of all children (direct and indirect) of the given DN.
 func (t *RadixTree) GetAllChildren(dn string) ([]string, error) {
-	// Parse DN into components
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +281,7 @@ func (t *RadixTree) collectDescendants(node *Node, pathComponents []string, desc
 		for _, child := range node.ChildrenByKey {
 			childPath := append(pathComponents, child.Key)
 			if child.HasEntry {
-				childDN := JoinDNReverse(childPath)
+				childDN := joinKey(childPath)
 				*descendants = append(*descendants, childDN)
 			}
 			t.collectDescendants(child, childPath, descendants)
@@ -298,7 +290,7 @@ func (t *RadixTree) collectDescendants(node *Node, pathComponents []string, desc
 		for _, child := range node.Children {
 			childPath := append(pathComponents, child.Key)
 			if child.HasEntry {
-				childDN := JoinDNReverse(childPath)
+				childDN := joinKey(childPath)
 				*descendants = append(*descendants, childDN)
 			}
 			t.collectDescendants(child, childPath, descendants)
@@ -324,7 +316,7 @@ func (t *RadixTree) IterateSubtree(baseDN string, iterator EntryIterator) error 
 		startNode = t.root
 		pathComponents = nil
 	} else {
-		components, err := ParseDN(baseDN)
+		components, err := SplitKey(baseDN)
 		if err != nil {
 			return err
 		}
@@ -347,7 +339,7 @@ func (t *RadixTree) iterateNode(node *Node, pathComponents []string, iterator En
 
 	// Visit this node if it has an entry
 	if node.HasEntry {
-		dn := JoinDNReverse(pathComponents)
+		dn := joinKey(pathComponents)
 		if !iterator(dn, node.PageID, node.SlotID) {
 			return false
 		}
@@ -374,7 +366,7 @@ func (t *RadixTree) IterateOneLevelChildren(baseDN string, iterator EntryIterato
 		startNode = t.root
 		pathComponents = nil
 	} else {
-		components, err := ParseDN(baseDN)
+		components, err := SplitKey(baseDN)
 		if err != nil {
 			return err
 		}
@@ -389,7 +381,7 @@ func (t *RadixTree) IterateOneLevelChildren(baseDN string, iterator EntryIterato
 	for _, child := range startNode.GetChildren() {
 		if child.HasEntry {
 			childPath := append(pathComponents, child.Key)
-			childDN := JoinDNReverse(childPath)
+			childDN := joinKey(childPath)
 			if !iterator(childDN, child.PageID, child.SlotID) {
 				return nil
 			}
@@ -401,7 +393,7 @@ func (t *RadixTree) IterateOneLevelChildren(baseDN string, iterator EntryIterato
 
 // HasChildren returns true if the given DN has any children.
 func (t *RadixTree) HasChildren(dn string) (bool, error) {
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return false, err
 	}
@@ -424,7 +416,7 @@ func (t *RadixTree) HasChildren(dn string) (bool, error) {
 // GetParent returns the DN of the parent entry.
 // Returns empty string if the entry has no parent or doesn't exist.
 func (t *RadixTree) GetParent(dn string) (string, error) {
-	components, err := ParseDN(dn)
+	components, err := SplitKey(dn)
 	if err != nil {
 		return "", err
 	}
@@ -435,5 +427,5 @@ func (t *RadixTree) GetParent(dn string) (string, error) {
 
 	// Parent components are all but the last
 	parentComponents := components[:len(components)-1]
-	return JoinDNReverse(parentComponents), nil
+	return joinKey(parentComponents), nil
 }

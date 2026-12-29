@@ -121,7 +121,7 @@ func TestSuccessfulLoginWithoutALeader(t *testing.T) {
 // store. It must still make them void.
 func TestSuccessfulLoginDuringAWrite(t *testing.T) {
 	recent := newRecentLogins()
-	recent.fail(testAliceDN, loginState{}, 3)
+	recent.fail("alice", loginState{}, 3)
 	name, sent, _ := recent.next()
 	recent.succeed(name)
 	recent.stored(name, sent)
@@ -187,7 +187,7 @@ func TestFailedLoginDoesNotWaitForTheStore(t *testing.T) {
 	close(store.hold)
 	b.loginWriter.Wait()
 	testutil.Equal(t, "locked accounts after the write", lockedCount(t, b), 2)
-	testutil.Equal(t, "accounts in memory", b.recent.get(testAliceDN), recentLogin{})
+	testutil.Equal(t, "accounts in memory", b.recent.get(keyOf(t, b, testAliceDN)), recentLogin{})
 	testutil.Equal(t, "locked on every server", restarted(b).IsAccountLocked(testAliceDN), true)
 }
 
@@ -202,10 +202,11 @@ func TestGuessedNamesAreLimited(t *testing.T) {
 	testutil.Equal(t, "names in memory", len(b.recent.all()), maxRecentNames)
 	testutil.Equal(t, "changes", store.changes.Load(), 0)
 
+	b.recent = newRecentLogins()
 	long := "uid=" + strings.Repeat("a", engine.MaxDNSize) + ",dc=example,dc=com"
-	for _, dn := range []string{long, "no-dn", "=a,dc=b"} {
+	for _, dn := range []string{long, "no-dn", "=a,dc=b", "", "uid=a,,dc=b"} {
 		b.RecordAuthFailure(dn)
-		if state := b.recent.get(normalizeDN(dn)); state != (recentLogin{}) {
+		if count := len(b.recent.all()); count != 0 {
 			t.Errorf("the impossible name %.20q is counted", dn)
 		}
 	}
@@ -237,7 +238,7 @@ func TestLockoutWorksWithoutALeader(t *testing.T) {
 func TestUnreadableCountLocks(t *testing.T) {
 	b := newDirectory(t)
 	testutil.NoError(t, b.store.Write(context.Background(), testAliceDN, func() (replica.Operation, error) {
-		return replica.SetLogin{DN: testAliceDN, State: []byte("{")}, nil
+		return replica.SetLogin{Key: keyOf(t, b, testAliceDN), State: []byte("{")}, nil
 	}))
 	testutil.Equal(t, "locked", b.IsAccountLocked(testAliceDN), true)
 }

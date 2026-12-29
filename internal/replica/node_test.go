@@ -87,7 +87,7 @@ func TestMachineBehindANode(t *testing.T) {
 		propose(Accepted, Add{Entry: user(name)})
 	}
 	propose(Accepted, Move{DN: users, Entry: newEntry("ou=people," + base)})
-	propose(Accepted, SetLogin{DN: "uid=a,ou=people," + base, State: []byte("1")})
+	propose(Accepted, SetLogin{Key: "uid=a,ou=people," + base, State: []byte("1")})
 	propose(HasChildren, Delete{DN: "ou=people," + base})
 	restart()
 

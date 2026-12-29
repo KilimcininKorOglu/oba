@@ -163,8 +163,9 @@ func (ecn *EntryChangeNotification) ToLDAPControl() (ldap.Control, error) {
 // PersistentSearchBackend defines the interface for persistent search operations.
 // Search, Show and CanFind apply the access rights of the user of the connection.
 type PersistentSearchBackend interface {
-	// Watch creates a change stream subscription.
-	Watch(filter stream.WatchFilter) *stream.Subscriber
+	// Watch subscribes to these operations on the entries in the scope of the
+	// request. A result means that there is no subscription.
+	Watch(req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *OperationResult)
 	// Unwatch removes a subscription.
 	Unwatch(id stream.SubscriberID)
 	// Search returns the entries that match the request.
@@ -201,11 +202,11 @@ func (h *PersistentSearchHandler) Handle(
 	}
 
 	// Subscribe to changes
-	sub := h.backend.Watch(stream.WatchFilter{
-		BaseDN:     req.BaseObject,
-		Scope:      int(req.Scope),
-		Operations: watchedOperations(ctrl.ChangeTypes),
-	})
+	sub, refused := h.backend.Watch(req, watchedOperations(ctrl.ChangeTypes))
+	if refused != nil {
+		h.sendSearchDone(conn, msg, refused.ResultCode, refused.DiagnosticMessage)
+		return
+	}
 	if sub == nil {
 		h.sendSearchDone(conn, msg, ldap.ResultUnwillingToPerform, "failed to subscribe")
 		return

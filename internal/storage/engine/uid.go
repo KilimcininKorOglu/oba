@@ -16,7 +16,7 @@ import (
 const minUIDSweep = 1000
 
 // uidNames finds the users that can have a uid without a search over all
-// entries. It holds every DN that has the uid, and also DNs that had it before,
+// entries. It holds the key of every DN that has the uid, and also DNs that had it before,
 // so the version store always decides. The names come from the entries at the
 // first write of a user.
 type uidNames struct {
@@ -47,17 +47,18 @@ func (n *uidNames) remove(uid, dn string) {
 // other user has the same uid. The lock covers the check and the write, so two
 // transactions cannot take one uid.
 func (db *ObaDB) createVersion(txn *tx.Transaction, entry *storage.Entry, data []byte) (storage.PageID, error) {
-	uid := userUID(entry.DN, entry.Attributes)
+	key := string(entry.Key)
+	uid := userUID(key, entry.Attributes)
 	if uid != "" {
 		db.uids.mu.Lock()
 		defer db.uids.mu.Unlock()
-		if err := db.checkUIDUnique(txn, entry.DN, uid); err != nil {
+		if err := db.checkUIDUnique(txn, key, uid); err != nil {
 			return 0, err
 		}
 	}
-	pageID, _, err := db.versionStore.CreateVersionWithLocation(txn, entry.DN, data)
+	pageID, _, err := db.versionStore.CreateVersionWithLocation(txn, key, data)
 	if err == nil && uid != "" {
-		db.uids.add(uid, entry.DN)
+		db.uids.add(uid, key)
 	}
 	return pageID, err
 }
@@ -197,7 +198,7 @@ func canonicalUID(raw []byte) string {
 	return string(raw)
 }
 
-func isUsersSubtreeDN(dn string) bool {
-	// Prefix with comma so both "uid=x,ou=users,..." and "ou=users,..." match.
-	return strings.Contains(","+normalizeDN(dn), ",ou=users,")
+// isUsersSubtreeDN tells if the key names ou=users or an entry below it.
+func isUsersSubtreeDN(key string) bool {
+	return strings.Contains(","+key, ",ou=users,")
 }

@@ -286,7 +286,7 @@ func TestDeleteInvalidDN(t *testing.T) {
 	backend := engine.backend(nil)
 
 	err := backend.Delete("")
-	if err != ErrInvalidDN {
+	if !errors.Is(err, ErrInvalidDN) {
 		t.Errorf("expected ErrInvalidDN, got %v", err)
 	}
 }
@@ -331,7 +331,7 @@ func TestHasChildrenInvalidDN(t *testing.T) {
 	backend := engine.backend(nil)
 
 	_, err := backend.HasChildren("")
-	if err != ErrInvalidDN {
+	if !errors.Is(err, ErrInvalidDN) {
 		t.Errorf("expected ErrInvalidDN, got %v", err)
 	}
 }
@@ -451,7 +451,7 @@ func TestModifyInvalidDN(t *testing.T) {
 	}
 
 	err := backend.Modify("", changes)
-	if err != ErrInvalidDN {
+	if !errors.Is(err, ErrInvalidDN) {
 		t.Errorf("expected ErrInvalidDN, got %v", err)
 	}
 }

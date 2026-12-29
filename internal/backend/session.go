@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/acl"
@@ -14,7 +13,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // Session errors.
@@ -30,9 +28,9 @@ var (
 
 // AccessPolicy decides what each user may do. *acl.Manager implements it.
 type AccessPolicy interface {
-	// AccessTo returns the access of a user to an entry. An empty bind DN is an
-	// anonymous user.
-	AccessTo(bindDN, targetDN string) acl.Access
+	// AccessTo returns the access of a user to an entry, with the names in the
+	// rules read by the schema. An empty user is an anonymous one.
+	AccessTo(types *schema.Schema, user, target schema.Key) acl.Access
 }
 
 // SetAccessPolicy sets the access policy. Call it before the server answers
@@ -46,7 +44,8 @@ func (b *ObaBackend) SetAccessPolicy(policy AccessPolicy) {
 // ObaBackend itself check no rights and serve only the server's own work.
 type Session struct {
 	backend *ObaBackend
-	bindDN  string
+	bindDN  string // As it was written when the account was added
+	user    schema.Key
 	root    bool
 	closed  bool // The account may not work any more, see CheckAccount.
 }
@@ -57,16 +56,24 @@ type Session struct {
 // closed account has no rights. Make a new session for each operation, because
 // only As looks at the state of the account.
 func (b *ObaBackend) As(bindDN string) *Session {
-	return &Session{
-		backend: b,
-		bindDN:  normalizeDN(bindDN),
-		root:    b.isRoot(bindDN),
-		closed:  b.CheckAccount(bindDN) != nil,
+	s := &Session{backend: b, bindDN: bindDN, closed: true}
+	name, err := b.ParseDN(bindDN)
+	if err != nil {
+		return s
 	}
+	s.bindDN, s.user = name.String(), name.Key()
+	if s.root = b.isRootKey(s.user); s.root || s.user == "" {
+		s.closed = false
+		return s
+	}
+	if entry, err := b.getEntry(bindDN); err == nil {
+		s.bindDN, s.closed = entry.DN, b.accountClosed(entry) != nil
+	}
+	return s
 }
 
-// access returns what the user may do with the entry dn.
-func (s *Session) access(dn string) acl.Access {
+// access returns what the user may do with an entry.
+func (s *Session) access(target schema.Key) acl.Access {
 	if s.root {
 		return acl.FullAccess()
 	}
@@ -75,19 +82,28 @@ func (s *Session) access(dn string) acl.Access {
 	}
 	// The schema holds no data of the directory, and a client needs it to work with
 	// the entries. checkTarget refuses each change of it.
-	if s.bindDN != "" && s.backend.isSubschema(dn) {
+	if s.user != "" && target == SubschemaDN {
 		return acl.FullAccess()
 	}
 	if s.backend.accessPolicy == nil {
 		return acl.Access{}
 	}
-	return s.backend.accessPolicy.AccessTo(s.bindDN, dn)
+	return s.backend.accessPolicy.AccessTo(s.backend.attributeTypes(), s.user, target)
+}
+
+// requireOn is require for the entry dn.
+func (s *Session) requireOn(dn string, right acl.Right, attributes ...string) error {
+	name, err := s.backend.entryName(dn)
+	if err != nil {
+		return err
+	}
+	return s.require(right, name.Key(), attributes...)
 }
 
 // require returns ErrInsufficientAccess when the user does not have the right on
 // the entry and on each of the attributes.
-func (s *Session) require(right acl.Right, dn string, attributes ...string) error {
-	access := s.access(normalizeDN(dn))
+func (s *Session) require(right acl.Right, target schema.Key, attributes ...string) error {
+	access := s.access(target)
 	if !access.Allows(right) {
 		return ErrInsufficientAccess
 	}
@@ -114,12 +130,9 @@ type SearchRequest struct {
 // found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded. The search stops
 // with the error of ctx when ctx ends.
 func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, error) {
-	base := req.BaseDN
-	if base != "" {
-		var err error
-		if base, err = writtenDN(base); err != nil {
-			return nil, err
-		}
+	base, err := s.backend.ParseDN(req.BaseDN)
+	if err != nil {
+		return nil, err
 	}
 	var deadline time.Time
 	if req.TimeLimit > 0 {
@@ -128,7 +141,7 @@ func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, erro
 
 	evaluator := filter.NewEvaluator(s.backend.attributeTypes())
 	var results []*Entry
-	err := s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
+	err = s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -170,7 +183,7 @@ func (s *Session) Show(stored *storage.Entry, f *filter.Filter) *Entry {
 }
 
 func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filter.Evaluator) *Entry {
-	access := s.access(normalizeDN(stored.DN))
+	access := s.access(stored.Key)
 	if !access.Allows(acl.Search) {
 		return nil
 	}
@@ -191,8 +204,9 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 			add(name, values...)
 		}
 	}
-	// RFC 4512, 4.2: every entry names its schema.
-	add(attrSubschemaSubentry, []byte(SubschemaDN))
+	for name, value := range computedAttributes(stored.DN) {
+		add(name, []byte(value))
+	}
 	if f != nil && !evaluator.Evaluate(f, searchable) {
 		return nil
 	}
@@ -201,34 +215,45 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 
 // CanFind tells if the user may find an entry with this DN.
 func (s *Session) CanFind(dn string) bool {
-	return s.access(normalizeDN(dn)).Allows(acl.Search)
+	name, err := s.backend.entryName(dn)
+	return err == nil && s.access(name.Key()).Allows(acl.Search)
 }
 
 // Exists tells if there is an entry dn that the user may find.
 func (s *Session) Exists(dn string) (bool, error) {
-	name, err := writtenDN(dn)
+	name, err := s.backend.entryName(dn)
 	if err != nil {
 		return false, err
 	}
-	if !s.CanFind(name) {
-		return false, nil
-	}
-	_, err = s.backend.getShown(name)
-	if errors.Is(err, ErrEntryNotFound) {
-		return false, nil
-	}
-	return err == nil, err
+	entry, err := s.find(name.Key())
+	return entry != nil, err
 }
 
-// MatchedDN returns the nearest entry above dn that the user may find, in the
-// spelling of dn, or "" when there is none. RFC 4511, 4.1.9: a client gets it
-// with the result noSuchObject.
+// find returns an entry, or nil when there is none that the user may find.
+func (s *Session) find(key schema.Key) (*storage.Entry, error) {
+	if !s.access(key).Allows(acl.Search) {
+		return nil, nil
+	}
+	entry, err := s.backend.getShown(key)
+	if errors.Is(err, ErrEntryNotFound) {
+		return nil, nil
+	}
+	return entry, err
+}
+
+// MatchedDN returns the DN of the nearest entry above dn that the user may find,
+// or "" when there is none. RFC 4511, 4.1.9: a client gets it with the result
+// noSuchObject.
 func (s *Session) MatchedDN(dn string) (string, error) {
-	parts := radix.SplitDN(dn)
-	for i := 1; i < len(parts); i++ {
-		above := strings.Join(parts[i:], ",")
-		if exists, err := s.Exists(above); err != nil || exists {
-			return above, err
+	name, err := s.backend.ParseDN(dn)
+	if err != nil {
+		return "", err
+	}
+	for above := name.Above(1); above.Depth() > 0; above = above.Above(1) {
+		if entry, err := s.find(above.Key()); err != nil {
+			return "", err
+		} else if entry != nil {
+			return entry.DN, nil
 		}
 	}
 	return "", nil
@@ -250,15 +275,15 @@ func (s *Session) permitAdd(entry *Entry) error {
 	if entry == nil || entry.DN == "" {
 		return ErrInvalidEntry
 	}
-	naming, err := s.backend.namingValues(entry.DN)
+	name, err := s.backend.entryName(entry.DN)
 	if err != nil {
 		return err
 	}
 	names := slices.Collect(maps.Keys(entry.Attributes))
-	for _, value := range naming {
+	for _, value := range name.Name().Values {
 		names = append(names, value.Type)
 	}
-	if err := s.require(acl.Add, entry.DN, names...); err != nil {
+	if err := s.require(acl.Add, name.Key(), names...); err != nil {
 		return err
 	}
 	return s.backend.checkWritable(names...)
@@ -271,14 +296,11 @@ func (s *Session) Modify(dn string, changes []Modification) error {
 }
 
 func (s *Session) permitModify(dn string, changes []Modification) error {
-	if dn == "" {
-		return ErrInvalidDN
-	}
 	names := make([]string, len(changes))
 	for i, change := range changes {
 		names[i] = change.Attribute
 	}
-	if err := s.require(acl.Write, dn, names...); err != nil {
+	if err := s.requireOn(dn, acl.Write, names...); err != nil {
 		return err
 	}
 	return s.backend.checkWritable(names...)
@@ -296,18 +318,14 @@ func (s *Session) ModifyDN(req *ModifyDNRequest) error {
 }
 
 // permitMove checks the rights for one entry of a moved tree.
-func (s *Session) permitMove(oldDN, newDN string) error {
-	if err := s.require(acl.Delete, oldDN); err != nil {
+func (s *Session) permitMove(from, to schema.DN) error {
+	if err := s.require(acl.Delete, from.Key()); err != nil {
 		return err
 	}
-	if err := s.require(acl.Add, newDN); err != nil {
+	if err := s.require(acl.Add, to.Key()); err != nil {
 		return err
 	}
-	naming, err := s.backend.namingValues(newDN)
-	if err != nil {
-		return err
-	}
-	for _, value := range naming {
+	for _, value := range to.Name().Values {
 		if err := s.backend.checkWritable(value.Type); err != nil {
 			return err
 		}
@@ -325,16 +343,22 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if !known {
 		return false, fmt.Errorf("%w: %s", ErrUndefinedAttribute, attribute)
 	}
-	if err := s.require(acl.Compare, dn, attribute); err != nil {
+	target, err := s.backend.entryName(dn)
+	if err != nil {
 		return false, err
 	}
-	stored, err := s.backend.getShown(normalizeDN(dn))
+	if err := s.require(acl.Compare, target.Key(), attribute); err != nil {
+		return false, err
+	}
+	stored, err := s.backend.getShown(target.Key())
 	if err != nil {
 		return false, err
 	}
 	entry := convertFromStorageEntry(stored)
-	entry.SetAttribute(attrSubschemaSubentry, SubschemaDN)
-	compared := s.comparable(entry, wanted)
+	for name, value := range computedAttributes(entry.DN) {
+		entry.SetAttribute(name, value)
+	}
+	compared := s.comparable(entry, stored.Key, wanted)
 	if len(compared) == 0 {
 		return false, fmt.Errorf("%w: %s", ErrNoSuchAttribute, attribute)
 	}
@@ -353,25 +377,31 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 
 // hasValue tells if the attribute of the entry has the value of a request.
 func (b *ObaBackend) hasValue(entry *Entry, name, value string) bool {
+	return slices.ContainsFunc(entry.GetAttribute(name), b.equalTo(name, value))
+}
+
+// equalTo returns the function that tells if a stored value of the attribute is
+// equal to the value of a request.
+func (b *ObaBackend) equalTo(name, value string) func(stored string) bool {
 	comparison, found := b.attributeTypes().Equality(b.typeOf(name))
 	if !found {
-		return false
+		return func(string) bool { return false }
 	}
 	wanted, valid := comparison.Assertion([]byte(value))
-	return valid && slices.ContainsFunc(entry.GetAttribute(name), func(stored string) bool {
-		prepared, valid := comparison.Value([]byte(stored))
-		return valid && prepared == wanted
-	})
+	return func(stored string) bool {
+		prepared, comparable := comparison.Value([]byte(stored))
+		return valid && comparable && prepared == wanted
+	}
 }
 
 // comparable returns the names of the attributes of the entry that the wanted
 // one covers and that the user may compare.
-func (s *Session) comparable(entry *Entry, wanted schema.Description) []string {
+func (s *Session) comparable(entry *Entry, key schema.Key, wanted schema.Description) []string {
 	types := s.backend.attributeTypes()
 	return slices.DeleteFunc(entry.AttributeNames(), func(name string) bool {
 		description, known := types.Describe(name)
 		return !known || !types.Covers(wanted, description) || !entry.HasAttribute(name) ||
-			s.require(acl.Compare, entry.DN, name) != nil
+			s.require(acl.Compare, key, name) != nil
 	})
 }
 
@@ -399,7 +429,7 @@ func (s *Session) UnlockAccount(dn string) error {
 // LockStatus tells if an account is locked. The user needs the read right on the
 // attribute that holds the lock.
 func (s *Session) LockStatus(dn string) (bool, error) {
-	if err := s.require(acl.Read, dn, AccountLockedAttribute); err != nil {
+	if err := s.requireOn(dn, acl.Read, AccountLockedAttribute); err != nil {
 		return false, err
 	}
 	return s.backend.LockStatus(dn)
@@ -408,9 +438,9 @@ func (s *Session) LockStatus(dn string) (bool, error) {
 // scan calls visit for each stored entry in the scope and stops at its first
 // error. Errors of visit are returned unchanged. The filter only spares reads:
 // visit gets every entry that matches and also others. A nil filter gives all.
-func (b *ObaBackend) scan(baseDN string, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
+func (b *ObaBackend) scan(base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
 	return b.view(func(txn any) error {
-		iter := b.data.SearchByFilter(txn, baseDN, scope, b.indexFilter(f))
+		iter := b.data.SearchByFilter(txn, base.String(), scope, b.indexFilter(f))
 		defer iter.Close()
 
 		for iter.Next() {

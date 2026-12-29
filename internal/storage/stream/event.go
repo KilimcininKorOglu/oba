@@ -6,6 +6,7 @@ package stream
 import (
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
@@ -45,8 +46,10 @@ type ChangeEvent struct {
 	Token uint64
 	// Operation is the type of change (insert, update, delete, modifyDN).
 	Operation OperationType
-	// DN is the distinguished name of the affected entry.
+	// DN is the distinguished name of the affected entry, as it was written.
 	DN string
+	// Key is the same for all spellings of the DN.
+	Key schema.Key
 	// Entry contains the entry data (nil for delete operations).
 	Entry *storage.Entry
 	// OldDN contains the previous DN (only for modifyDN operations).
@@ -61,6 +64,7 @@ func (e *ChangeEvent) Clone() *ChangeEvent {
 		Token:     e.Token,
 		Operation: e.Operation,
 		DN:        e.DN,
+		Key:       e.Key,
 		OldDN:     e.OldDN,
 		Timestamp: e.Timestamp,
 	}

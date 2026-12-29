@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/wire"
 )
 
@@ -68,7 +67,7 @@ type Set struct {
 // SetLogin stores the state of the failed logins of an entry. It moves and goes
 // with the entry. An empty state removes it.
 type SetLogin struct {
-	DN    string
+	Key   schema.Key
 	State []byte
 }
 
@@ -147,7 +146,7 @@ func (o Set) encode(w *wire.Writer) {
 }
 
 func (o SetLogin) encode(w *wire.Writer) {
-	w.String(o.DN)
+	w.String(string(o.Key))
 	w.Bytes(o.State)
 }
 
@@ -164,7 +163,9 @@ var readers = map[byte]func(r *wire.Reader) Operation{
 		}
 		return Set{Name: name, Value: value}
 	},
-	kindSetLogin: func(r *wire.Reader) Operation { return SetLogin{DN: r.String(), State: r.Bytes()} },
+	kindSetLogin: func(r *wire.Reader) Operation {
+		return SetLogin{Key: schema.Key(r.String()), State: r.Bytes()}
+	},
 }
 
 // Encode returns the command as it stands in the log.
@@ -217,29 +218,4 @@ func readEntry(r *wire.Reader) *storage.Entry {
 		entry.Attributes[name] = values
 	}
 	return entry
-}
-
-// CanonicalDN returns the one spelling of a DN under which the database finds an
-// entry.
-func CanonicalDN(dn string) (string, error) {
-	parts, err := radix.ParseDN(strings.ToLower(dn))
-	if err != nil {
-		return "", InvalidDN
-	}
-	canonical := radix.JoinDNReverse(parts)
-	// A DN such as "cn=a\ ,dc=b" loses the space that its backslash protects. The
-	// backslash then protects the comma, and the DN has one part less.
-	if again, err := radix.ParseDN(canonical); err != nil || !slices.Equal(again, parts) {
-		return "", InvalidDN
-	}
-	return canonical, nil
-}
-
-// parentOf returns the parent of a canonical DN, or "" for a DN of one part.
-func parentOf(dn string) string {
-	parent, err := radix.GetParentDN(dn)
-	if err != nil {
-		return ""
-	}
-	return parent
 }

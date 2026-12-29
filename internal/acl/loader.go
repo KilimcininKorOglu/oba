@@ -20,6 +20,7 @@ var (
 	ErrMissingTarget  = errors.New("acl: missing target")
 	ErrMissingSubject = errors.New("acl: missing subject")
 	ErrMissingRights  = errors.New("acl: missing rights")
+	ErrInvalidName    = errors.New("acl: invalid DN")
 )
 
 // FileConfig represents the ACL file structure.
@@ -150,6 +151,9 @@ func convertRule(r *FileRuleConfig, index int) (*ACL, error) {
 	// Deny
 	acl.WithDeny(r.Deny)
 
+	if err := acl.checkNames(); err != nil {
+		return nil, fmt.Errorf("rule %d: %w", index, err)
+	}
 	return acl, nil
 }
 

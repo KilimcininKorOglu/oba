@@ -18,8 +18,6 @@ const (
 	AttrCreatorsName = "creatorsName"
 	// AttrModifiersName is the DN of the last modifier.
 	AttrModifiersName = "modifiersName"
-	// AttrEntryDN is the DN of the entry itself.
-	AttrEntryDN = "entryDN"
 	// AttrEntryUUID is the unique identifier of the entry (RFC 4530).
 	AttrEntryUUID = "entryUUID"
 	// AttrSubschemaSubentry is the DN of the applicable schema.
@@ -62,7 +60,6 @@ const (
 // SetOperationalAttrs sets operational attributes on an entry based on the operation type.
 // For add operations, it sets createTimestamp, creatorsName, and entryUUID.
 // For both add and modify operations, it sets modifyTimestamp and modifiersName.
-// The entryDN is always set to the entry's DN.
 func SetOperationalAttrs(entry *Entry, op OperationType, bindDN string) {
 	if entry == nil {
 		return
@@ -83,9 +80,6 @@ func SetOperationalAttrs(entry *Entry, op OperationType, bindDN string) {
 		entry.SetAttribute(AttrModifyTimestamp, FormatTimestamp(now))
 		entry.SetAttribute(AttrModifiersName, bindDN)
 	}
-
-	// Always set entryDN
-	entry.SetAttribute(AttrEntryDN, entry.DN)
 }
 
 // SetSubordinateAttrs sets the hasSubordinates and numSubordinates attributes on an entry.

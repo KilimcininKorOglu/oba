@@ -289,8 +289,13 @@ type persistentSearchView struct {
 	backend *backend.ObaBackend
 }
 
-func (v persistentSearchView) Watch(filter stream.WatchFilter) *stream.Subscriber {
-	return v.backend.Watch(filter)
+func (v persistentSearchView) Watch(req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *server.OperationResult) {
+	sub, err := v.backend.Watch(req.BaseObject, storage.Scope(req.Scope), operations...)
+	if err != nil {
+		code, message := backend.LDAPResult(err)
+		return nil, &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
+	}
+	return sub, nil
 }
 
 func (v persistentSearchView) Unwatch(id stream.SubscriberID) { v.backend.Unwatch(id) }

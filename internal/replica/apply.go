@@ -2,16 +2,12 @@ package replica
 
 import (
 	"errors"
-	"strings"
 
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
-
-// attrEntryDN is the attribute that repeats the DN of its entry.
-const attrEntryDN = "entrydn"
 
 // change is one command that is being applied. A Refusal or an engine error that
 // refusalOf knows takes back all of it.
@@ -21,52 +17,71 @@ type change struct {
 	done Changes
 }
 
-// exists tells if an entry with a canonical DN exists.
-func (c *change) exists(dn string) (bool, error) {
-	_, err := c.db.Get(c.tx, dn)
+// name reads the DN of an entry in a command.
+func (c *change) name(dn string) (schema.DN, error) {
+	name, err := c.db.Schema().ParseDN(dn)
+	if err != nil || name.Depth() == 0 {
+		return schema.DN{}, InvalidDN
+	}
+	return name, nil
+}
+
+// find returns the entry with the key, or nil when there is none.
+func (c *change) find(key schema.Key) (*storage.Entry, error) {
+	entry, err := c.db.GetKey(c.tx, key)
 	if errors.Is(err, engine.ErrEntryNotFound) {
-		return false, nil
+		return nil, nil
 	}
-	return err == nil, err
+	return entry, err
 }
 
-// require returns the refusal unless the entry exists.
-func (c *change) require(dn string, refusal Refusal) error {
-	exists, err := c.exists(dn)
-	if err == nil && !exists {
-		return refusal
+// require returns the entry dn, or NotFound.
+func (c *change) require(dn string) (*storage.Entry, error) {
+	name, err := c.name(dn)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	entry, err := c.find(name.Key())
+	if err == nil && entry == nil {
+		return nil, NotFound
+	}
+	return entry, err
 }
 
-// requireFree returns Exists when the DN is taken.
-func (c *change) requireFree(dn string) error {
-	exists, err := c.exists(dn)
-	if err == nil && exists {
+// requireFree returns Exists when an entry has the name.
+func (c *change) requireFree(name schema.DN) error {
+	entry, err := c.find(name.Key())
+	if err == nil && entry != nil {
 		return Exists
 	}
 	return err
 }
 
-func (c *change) requireParent(dn string) error {
-	parent := parentOf(dn)
-	if parent == "" {
-		return NoParent
+// below returns the name with the spelling of its parent in the database. An
+// entry thus always shows the written names of the entries above it. Only a top
+// entry can be without a parent.
+func (c *change) below(name schema.DN, top bool) (schema.DN, error) {
+	parent, err := c.find(name.Above(1).Key())
+	if err != nil {
+		return schema.DN{}, err
 	}
-	return c.require(parent, NoParent)
+	if parent == nil {
+		if top {
+			return name, nil
+		}
+		return schema.DN{}, NoParent
+	}
+	above, err := c.name(parent.DN)
+	return name.Lowest(1).Below(above), err
 }
 
 func (c *change) put(event stream.ChangeEvent) error {
-	event.DN = event.Entry.DN
+	if err := c.db.Put(c.tx, event.Entry); err != nil {
+		return err
+	}
+	event.DN, event.Key = event.Entry.DN, event.Entry.Key
 	c.done.Entries = append(c.done.Entries, event)
-	return c.db.Put(c.tx, event.Entry)
-}
-
-// setCanonicalDN gives the entry of a command its canonical DN.
-func setCanonicalDN(entry *storage.Entry) error {
-	dn, err := CanonicalDN(entry.DN)
-	entry.DN = dn
-	return err
+	return nil
 }
 
 func (o Batch) apply(c *change) error {
@@ -79,107 +94,108 @@ func (o Batch) apply(c *change) error {
 }
 
 func (o Add) apply(c *change) error {
-	if err := setCanonicalDN(o.Entry); err != nil {
+	name, err := c.name(o.Entry.DN)
+	if err != nil {
 		return err
 	}
-	if err := c.requireFree(o.Entry.DN); err != nil {
+	if err := c.requireFree(name); err != nil {
 		return err
 	}
-	if !o.Top {
-		if err := c.requireParent(o.Entry.DN); err != nil {
-			return err
-		}
+	if name, err = c.below(name, o.Top); err != nil {
+		return err
 	}
+	o.Entry.DN = name.String()
 	return c.put(stream.ChangeEvent{Operation: stream.OpInsert, Entry: o.Entry})
 }
 
 func (o Modify) apply(c *change) error {
-	if err := setCanonicalDN(o.Entry); err != nil {
+	stored, err := c.require(o.Entry.DN)
+	if err != nil {
 		return err
 	}
-	if err := c.require(o.Entry.DN, NotFound); err != nil {
-		return err
-	}
+	o.Entry.DN = stored.DN // Only a Move changes the spelling.
 	return c.put(stream.ChangeEvent{Operation: stream.OpUpdate, Entry: o.Entry})
 }
 
 func (o Delete) apply(c *change) error {
-	dn, err := CanonicalDN(o.DN)
+	entry, err := c.require(o.DN)
 	if err != nil {
 		return err
 	}
-	if err := c.require(dn, NotFound); err != nil {
-		return err
-	}
-	children, err := c.db.HasChildren(c.tx, dn)
+	children, err := c.db.HasChildren(c.tx, entry.DN)
 	if err != nil {
 		return err
 	}
 	if children {
 		return HasChildren
 	}
-	c.done.Entries = append(c.done.Entries, stream.ChangeEvent{Operation: stream.OpDelete, DN: dn})
-	return errors.Join(c.db.Delete(c.tx, dn), c.db.DeleteValue(c.tx, loginPrefix+dn))
+	c.done.Entries = append(c.done.Entries, stream.ChangeEvent{Operation: stream.OpDelete, DN: entry.DN, Key: entry.Key})
+	return errors.Join(c.db.Delete(c.tx, entry.DN), c.db.DeleteValue(c.tx, loginName(entry.Key)))
 }
 
 func (o Move) apply(c *change) error {
-	from, err := CanonicalDN(o.DN)
+	from, err := c.require(o.DN)
 	if err != nil {
 		return err
 	}
-	if err := setCanonicalDN(o.Entry); err != nil {
+	to, err := c.name(o.Entry.DN)
+	if err != nil {
 		return err
 	}
-	if err := c.require(from, NotFound); err != nil {
+	if to, err = c.target(from.Key, to); err != nil {
 		return err
 	}
-	if from == o.Entry.DN {
-		return c.put(stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: o.Entry, OldDN: from})
+	o.Entry.DN = to.String()
+	if from.DN == o.Entry.DN {
+		return c.put(stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: o.Entry, OldDN: from.DN})
 	}
-	if err := c.checkTarget(from, o.Entry.DN); err != nil {
-		return err
-	}
-	moved, err := c.movedTree(from, o.Entry)
+	moved, err := c.movedTree(from, o.Entry, to)
 	if err != nil {
 		return err
 	}
 	return c.move(moved)
 }
 
-func (c *change) checkTarget(from, to string) error {
-	// A comma inside a value separates nothing, so the text alone does not tell.
-	below, err := radix.IsDescendantOf(to, from)
-	if err != nil {
-		return InvalidDN
+// target checks the new name of an entry and returns it with the spelling of its
+// parent.
+func (c *change) target(from schema.Key, name schema.DN) (schema.DN, error) {
+	to := name.Key()
+	if to != from {
+		if to.IsWithin(from) {
+			return schema.DN{}, BelowItself
+		}
+		if err := c.requireFree(name); err != nil {
+			return schema.DN{}, err
+		}
 	}
-	if below {
-		return BelowItself
-	}
-	if err := c.requireFree(to); err != nil {
-		return err
-	}
-	if parentOf(from) == parentOf(to) {
-		return nil // The first entry of the directory has no parent.
-	}
-	return c.requireParent(to)
+	// The first entry of the directory has no parent and keeps its place.
+	return c.below(name, from.Parent() == to.Parent())
 }
 
-// movedTree returns the entries at and below from as they are after the move.
-// The limit counts the data before the encryption, because each server can
-// encrypt with its own key.
-func (c *change) movedTree(from string, top *storage.Entry) ([]stream.ChangeEvent, error) {
-	entries := c.db.SearchByDN(c.tx, from, storage.ScopeSubtree)
+// movedEntry is an entry of a moved tree in its new place.
+type movedEntry struct {
+	event stream.ChangeEvent
+	from  schema.Key
+}
+
+// movedTree returns the entries at and below from as they are after the move of
+// from to the name of top. The limit counts the data before the encryption,
+// because each server can encrypt with its own key.
+func (c *change) movedTree(from, top *storage.Entry, to schema.DN) ([]movedEntry, error) {
+	entries := c.db.SearchByDN(c.tx, from.DN, storage.ScopeSubtree)
 	defer entries.Close()
-	var moved []stream.ChangeEvent
+	depth := len(from.Key.Names())
+	var moved []movedEntry
 	total := 0
 	for entries.Next() {
 		entry := entries.Entry()
 		event := stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: top, OldDN: entry.DN}
-		if entry.DN != from {
-			entry.DN = strings.TrimSuffix(entry.DN, from) + top.DN
-			if entry.HasAttribute(attrEntryDN) {
-				entry.SetStringAttribute(attrEntryDN, entry.DN)
+		if entry.Key != from.Key {
+			name, err := c.name(entry.DN)
+			if err != nil {
+				return nil, err
 			}
+			entry.DN = name.Lowest(name.Depth() - depth).Below(to).String()
 			event.Entry = entry
 		}
 		size, err := engine.EntrySize(event.Entry)
@@ -189,33 +205,36 @@ func (c *change) movedTree(from string, top *storage.Entry) ([]stream.ChangeEven
 		if total += size; total > engine.MaxEntrySize {
 			return nil, TooLarge
 		}
-		moved = append(moved, event)
+		moved = append(moved, movedEntry{event: event, from: entry.Key})
 	}
 	return moved, entries.Error()
 }
 
 // move deletes all entries before it stores the first one again, so that no uid
 // is there twice.
-func (c *change) move(moved []stream.ChangeEvent) error {
-	for _, event := range moved {
-		if err := c.db.Delete(c.tx, event.OldDN); err != nil {
+func (c *change) move(moved []movedEntry) error {
+	for _, entry := range moved {
+		if err := c.db.Delete(c.tx, entry.event.OldDN); err != nil {
 			return err
 		}
 	}
-	for _, event := range moved {
-		if err := errors.Join(c.put(event), c.moveLogin(event.OldDN, event.Entry.DN)); err != nil {
+	for _, entry := range moved {
+		if err := c.put(entry.event); err != nil {
+			return err
+		}
+		if err := c.moveLogin(entry.from, entry.event.Entry.Key); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *change) moveLogin(from, to string) error {
-	state, exists, err := c.db.Value(c.tx, loginPrefix+from)
-	if err != nil || !exists {
+func (c *change) moveLogin(from, to schema.Key) error {
+	state, exists, err := c.db.Value(c.tx, loginName(from))
+	if err != nil || !exists || from == to {
 		return err
 	}
-	return errors.Join(c.db.DeleteValue(c.tx, loginPrefix+from), c.db.SetValue(c.tx, loginPrefix+to, state))
+	return errors.Join(c.db.DeleteValue(c.tx, loginName(from)), c.db.SetValue(c.tx, loginName(to), state))
 }
 
 func (o Set) apply(c *change) error {
@@ -227,15 +246,15 @@ func (o Set) apply(c *change) error {
 }
 
 func (o SetLogin) apply(c *change) error {
-	dn, err := CanonicalDN(o.DN)
+	entry, err := c.find(o.Key)
 	if err != nil {
 		return err
 	}
-	if err := c.require(dn, NotFound); err != nil {
-		return err
+	if entry == nil {
+		return NotFound
 	}
 	if len(o.State) == 0 {
-		return c.db.DeleteValue(c.tx, loginPrefix+dn)
+		return c.db.DeleteValue(c.tx, loginName(o.Key))
 	}
-	return c.db.SetValue(c.tx, loginPrefix+dn, o.State)
+	return c.db.SetValue(c.tx, loginName(o.Key), o.State)
 }

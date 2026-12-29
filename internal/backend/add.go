@@ -26,11 +26,11 @@ func (b *ObaBackend) CreateBaseEntries(ctx context.Context, baseDN string) error
 	if _, created, err := b.store.Value(baseEntriesName); err != nil || created {
 		return err
 	}
-	base, err := writtenDN(baseDN)
+	base, err := b.entryName(baseDN)
 	if err != nil {
 		return fmt.Errorf("base DN %q: %w", baseDN, err)
 	}
-	err = b.store.WriteTree(ctx, func() (replica.Operation, error) { return b.baseEntries(base) })
+	err = b.store.WriteTree(ctx, func() (replica.Operation, error) { return b.baseEntries(base.String()) })
 	if err := backendError(err); err != nil {
 		return fmt.Errorf("create the base entries: %w", err)
 	}
@@ -47,7 +47,7 @@ func (b *ObaBackend) baseEntries(base string) (replica.Operation, error) {
 	}
 	batch := replica.Batch{replica.Set{Name: baseEntriesName, Value: []byte(base)}}
 	for _, entry := range []*Entry{top, organizationalUnit("users", base), organizationalUnit("groups", base)} {
-		_, err := b.getStored(entry.DN)
+		_, err := b.getEntry(entry.DN)
 		if err == nil {
 			continue
 		}
@@ -58,7 +58,7 @@ func (b *ObaBackend) baseEntries(base string) (replica.Operation, error) {
 		if err != nil {
 			return nil, err
 		}
-		batch = append(batch, replica.Add{Entry: stored, Top: entry.DN == base})
+		batch = append(batch, replica.Add{Entry: stored, Top: entry == top})
 	}
 	return batch, nil
 }
@@ -80,7 +80,7 @@ func (b *ObaBackend) add(ctx context.Context, w replica.Writer, entry *Entry, bi
 	if err != nil {
 		return err
 	}
-	return write(ctx, w, stored.DN, func() (replica.Operation, error) { return replica.Add{Entry: stored}, nil })
+	return write(ctx, w, stored.Key, func() (replica.Operation, error) { return replica.Add{Entry: stored}, nil })
 }
 
 // newEntry returns the form in which a new entry is stored.
@@ -88,14 +88,13 @@ func (b *ObaBackend) newEntry(entry *Entry, bindDN string) (*storage.Entry, erro
 	if entry == nil || entry.DN == "" {
 		return nil, ErrInvalidEntry
 	}
-	dn, err := writtenDN(entry.DN)
+	name, err := b.entryName(entry.DN)
 	if err != nil {
 		return nil, err
 	}
-	if entry, err = b.completeEntry(entry); err != nil {
+	if entry, err = b.completeEntry(entry, name); err != nil {
 		return nil, err
 	}
-	entry.DN = dn
 	SetOperationalAttrs(entry, OpAdd, bindDN)
 
 	if err := b.protectEntry(entry, bindDN); err != nil {
@@ -104,16 +103,19 @@ func (b *ObaBackend) newEntry(entry *Entry, bindDN string) (*storage.Entry, erro
 	if err := b.checkEntry(entry); err != nil {
 		return nil, err
 	}
-	return convertToStorageEntry(entry), nil
+	stored := convertToStorageEntry(entry)
+	stored.Key = name.Key()
+	return stored, nil
 }
 
 // GetEntry retrieves an entry by its DN.
 // Returns nil if the entry does not exist.
 func (b *ObaBackend) GetEntry(dn string) (*storage.Entry, error) {
-	if dn == "" {
-		return nil, ErrInvalidDN
+	name, err := b.entryName(dn)
+	if err != nil {
+		return nil, err
 	}
-	entry, err := b.getStored(normalizeDN(dn))
+	entry, err := b.getStored(name.Key())
 	if errors.Is(err, ErrEntryNotFound) {
 		return nil, nil
 	}

@@ -20,7 +20,7 @@ func sampleOperations() []Operation {
 		Set{Name: "acl", Value: []byte("rules")},
 		Set{Name: "acl", Value: []byte{}},
 		Set{Name: "acl"},
-		SetLogin{DN: "uid=a", State: []byte("3 failures")},
+		SetLogin{Key: "uid=a", State: []byte("3 failures")},
 		Batch{Delete{DN: "uid=a"}, Set{Name: "acl", Value: []byte("rules")}},
 	}
 }
@@ -51,21 +51,5 @@ func TestDamagedCommandIsNotRead(t *testing.T) {
 	}
 	if _, err := DecodeCommand([]byte{200, 0}); !errors.Is(err, ErrUnknownCommand) {
 		t.Errorf("unknown kind: %v, want ErrUnknownCommand", err)
-	}
-}
-
-func TestCanonicalDN(t *testing.T) {
-	for dn, want := range map[string]string{
-		"UID=Alice , OU=Users,dc=example,dc=com": "uid=alice,ou=users,dc=example,dc=com",
-		"uid = a,dc=b":                           "uid=a,dc=b",
-		`cn=smith\, a,dc=b`:                      `cn=smith\, a,dc=b`,
-		"":                                       "",
-		"no equals sign":                         "",
-		`cn=a\ ,dc=b`:                            "",
-	} {
-		got, err := CanonicalDN(dn)
-		if got != want || (want == "") != errors.Is(err, InvalidDN) {
-			t.Errorf("CanonicalDN(%q) = %q, %v, want %q", dn, got, err, want)
-		}
 	}
 }

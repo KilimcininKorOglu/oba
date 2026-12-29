@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 	"github.com/KilimcininKorOglu/oba/internal/wire"
@@ -66,27 +67,26 @@ func (m *Machine) Value(name string) ([]byte, bool, error) {
 }
 
 // Login returns what SetLogin stored for an entry, or nil.
-func (m *Machine) Login(dn string) ([]byte, error) {
-	canonical, err := CanonicalDN(dn)
-	if err != nil {
-		return nil, err
-	}
-	state, _, err := m.db.Value(nil, loginPrefix+canonical)
+func (m *Machine) Login(key schema.Key) ([]byte, error) {
+	state, _, err := m.db.Value(nil, loginName(key))
 	return state, err
 }
 
-// Logins returns what SetLogin stored, by the DN of the entry.
-func (m *Machine) Logins() (map[string][]byte, error) {
+// Logins returns what SetLogin stored, by the key of the entry.
+func (m *Machine) Logins() (map[schema.Key][]byte, error) {
 	stored, err := m.db.Values(loginPrefix)
 	if err != nil {
 		return nil, err
 	}
-	logins := make(map[string][]byte, len(stored))
+	logins := make(map[schema.Key][]byte, len(stored))
 	for name, state := range stored {
-		logins[strings.TrimPrefix(name, loginPrefix)] = state
+		logins[schema.Key(strings.TrimPrefix(name, loginPrefix))] = state
 	}
 	return logins, nil
 }
+
+// loginName returns the name of the value with the failed logins of an entry.
+func loginName(key schema.Key) string { return loginPrefix + string(key) }
 
 // State implements consensus.StateMachine.
 func (m *Machine) State() (consensus.Position, consensus.Members, error) {

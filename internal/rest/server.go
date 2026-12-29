@@ -178,7 +178,7 @@ func (s *Server) setupMiddleware() {
 
 	// Admin-only endpoints
 	if len(s.config.AdminDNs) > 0 {
-		s.router.Use(AdminOnlyMiddleware(s.config.AdminDNs, []string{
+		s.router.Use(AdminOnlyMiddleware(s.backend, s.config.AdminDNs, []string{
 			"/api/v1/acl",
 			"/api/v1/config",
 			membersPath,

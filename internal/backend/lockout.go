@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -40,17 +41,14 @@ func (s loginState) plus(other loginState) loginState {
 }
 
 // storedLogin returns the replicated state of an account.
-func (b *ObaBackend) storedLogin(name string) (state loginState, err error) {
+func (b *ObaBackend) storedLogin(key schema.Key) (state loginState, err error) {
 	var data []byte
-	if b.isRoot(name) {
+	if b.isRootKey(key) {
 		data, _, err = b.store.Value(rootLoginName)
 	} else {
-		data, err = b.store.Login(name)
+		data, err = b.store.Login(key)
 	}
-	if errors.Is(err, replica.InvalidDN) || err == nil && data == nil {
-		return state, nil // No account can have such a name.
-	}
-	if err != nil {
+	if data == nil || err != nil {
 		return state, err
 	}
 	return state, json.Unmarshal(data, &state)
@@ -58,10 +56,10 @@ func (b *ObaBackend) storedLogin(name string) (state loginState, err error) {
 
 // addLogins adds the logins that a server counted to the stored state. Several
 // servers can each count less than the limit, so the sum decides about the lock.
-func (b *ObaBackend) addLogins(ctx context.Context, w replica.Writer, name string, recent recentLogin) error {
+func (b *ObaBackend) addLogins(ctx context.Context, w replica.Writer, key schema.Key, recent recentLogin) error {
 	enabled, maxAttempts, duration := b.GetRateLimitConfig()
-	return write(ctx, w, name, func() (replica.Operation, error) {
-		before, err := b.storedLogin(name)
+	return write(ctx, w, key, func() (replica.Operation, error) {
+		before, err := b.storedLogin(key)
 		if err != nil {
 			return nil, err
 		}
@@ -73,11 +71,11 @@ func (b *ObaBackend) addLogins(ctx context.Context, w replica.Writer, name strin
 		if state == before {
 			return nil, errUnchanged
 		}
-		return b.loginOperation(name, state)
+		return b.loginOperation(key, state)
 	})
 }
 
-func (b *ObaBackend) loginOperation(name string, state loginState) (replica.Operation, error) {
+func (b *ObaBackend) loginOperation(key schema.Key, state loginState) (replica.Operation, error) {
 	var data []byte
 	if state != (loginState{}) {
 		var err error
@@ -85,23 +83,23 @@ func (b *ObaBackend) loginOperation(name string, state loginState) (replica.Oper
 			return nil, err
 		}
 	}
-	if b.isRoot(name) {
+	if b.isRootKey(key) {
 		return replica.Set{Name: rootLoginName, Value: data}, nil
 	}
-	return replica.SetLogin{DN: name, State: data}, nil
+	return replica.SetLogin{Key: key, State: data}, nil
 }
 
 // IsAccountLocked checks if failed logins have locked an account. Bind checks the
 // lock of an administrator, because only a client with the password may learn it.
 func (b *ObaBackend) IsAccountLocked(dn string) bool {
 	enabled, _, duration := b.GetRateLimitConfig()
-	if !enabled {
-		return false
+	name, err := b.entryName(dn)
+	if !enabled || err != nil {
+		return false // No account can have an invalid name.
 	}
-	name := normalizeDN(dn)
-	stored, err := b.storedLogin(name)
+	stored, err := b.storedLogin(name.Key())
 	// A counter that cannot be read must not open the account.
-	return err != nil || b.recent.get(name).over(stored).locked(duration)
+	return err != nil || b.recent.get(name.Key()).over(stored).locked(duration)
 }
 
 // LockStatus tells if an account is locked, by failed logins or by an
@@ -110,7 +108,7 @@ func (b *ObaBackend) LockStatus(dn string) (bool, error) {
 	if b.IsAccountLocked(dn) {
 		return true, nil
 	}
-	entry, err := b.getEntry(normalizeDN(dn))
+	entry, err := b.getEntry(dn)
 	if errors.Is(err, ErrEntryNotFound) {
 		return false, nil
 	}
@@ -123,15 +121,16 @@ func (b *ObaBackend) LockStatus(dn string) (bool, error) {
 // do not fill the replicated log.
 func (b *ObaBackend) RecordAuthFailure(dn string) {
 	enabled, maxAttempts, _ := b.GetRateLimitConfig()
-	name, err := writtenDN(dn)
-	if !enabled || err != nil || len(name) > engine.MaxDNSize {
+	name, err := b.entryName(dn)
+	key := name.Key()
+	if !enabled || err != nil || len(key) > engine.MaxDNSize {
 		return // No account can have an invalid name, and it could be very long.
 	}
-	stored, err := b.storedLogin(name)
+	stored, err := b.storedLogin(key)
 	if err != nil {
 		stored = loginState{} // The count in memory still locks the account.
 	}
-	if b.recent.fail(name, stored, maxAttempts) {
+	if b.recent.fail(key, stored, maxAttempts) {
 		b.loginWriter.Go(b.storeRecentLogins)
 	}
 }
@@ -140,15 +139,16 @@ func (b *ObaBackend) RecordAuthFailure(dn string) {
 // no leader is there, so it does not wait for the store. Most logins have nothing
 // to forget and need no write.
 func (b *ObaBackend) RecordAuthSuccess(dn string) {
-	if enabled, _, _ := b.GetRateLimitConfig(); !enabled {
+	name, err := b.entryName(dn)
+	if enabled, _, _ := b.GetRateLimitConfig(); !enabled || err != nil {
 		return
 	}
-	name := normalizeDN(dn)
-	stored, err := b.storedLogin(name)
-	if err == nil && stored == (loginState{}) && b.recent.get(name) == (recentLogin{}) {
+	key := name.Key()
+	stored, err := b.storedLogin(key)
+	if err == nil && stored == (loginState{}) && b.recent.get(key) == (recentLogin{}) {
 		return
 	}
-	if b.recent.succeed(name) {
+	if b.recent.succeed(key) {
 		b.loginWriter.Go(b.storeRecentLogins)
 	}
 }
@@ -157,31 +157,31 @@ func (b *ObaBackend) RecordAuthSuccess(dn string) {
 // While no leader takes them they stay, and the next login tries again.
 func (b *ObaBackend) storeRecentLogins() {
 	for {
-		name, recent, more := b.recent.next()
+		key, recent, more := b.recent.next()
 		if !more {
 			return
 		}
-		err := b.storeLogin(name, recent)
+		err := b.storeLogin(key, recent)
 		switch {
 		case err == nil, errors.Is(err, ErrEntryNotFound) && recent.State.Failures == 0:
-			b.recent.stored(name, recent)
+			b.recent.stored(key, recent)
 		case !errors.Is(err, ErrEntryNotFound):
-			b.recent.retryLater(name)
+			b.recent.retryLater(key)
 			return
 		}
 	}
 }
 
 // storeLogin returns ErrEntryNotFound for a name without an account.
-func (b *ObaBackend) storeLogin(name string, recent recentLogin) error {
-	if !b.isRoot(name) {
-		if _, err := b.getStored(name); errors.Is(err, ErrEntryNotFound) {
+func (b *ObaBackend) storeLogin(key schema.Key, recent recentLogin) error {
+	if !b.isRootKey(key) {
+		if _, err := b.getStored(key); errors.Is(err, ErrEntryNotFound) {
 			return err
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), loginTimeout)
 	defer cancel()
-	return b.submit(ctx, request{Action: loginAction, Own: true, DN: name, Login: recent})
+	return b.submit(ctx, request{Action: loginAction, Own: true, Account: key, Login: recent})
 }
 
 // UnlockAccount removes both locks of an account, the one of failed logins and
@@ -192,32 +192,40 @@ func (b *ObaBackend) UnlockAccount(dn, bindDN string) error {
 }
 
 func (b *ObaBackend) unlockAccount(r request) error {
+	name, err := b.entryName(r.DN)
+	if err != nil {
+		return err
+	}
 	if err := b.submit(context.Background(), r); err != nil {
 		return err
 	}
-	b.recent.forget(normalizeDN(r.DN))
+	b.recent.forget(name.Key())
 	return nil
 }
 
 // unlock removes both locks with one command, so an account is never half
 // unlocked.
 func (b *ObaBackend) unlock(ctx context.Context, w replica.Writer, dn, bindDN string) error {
-	name := normalizeDN(dn)
-	b.recent.forget(name)
-	return write(ctx, w, name, func() (replica.Operation, error) {
+	name, err := b.entryName(dn)
+	if err != nil {
+		return err
+	}
+	key := name.Key()
+	b.recent.forget(key)
+	return write(ctx, w, key, func() (replica.Operation, error) {
 		var batch replica.Batch
-		login, err := b.storedLogin(name)
+		login, err := b.storedLogin(key)
 		if err != nil {
 			return nil, err
 		}
 		if login != (loginState{}) {
-			cleared, err := b.loginOperation(name, loginState{})
+			cleared, err := b.loginOperation(key, loginState{})
 			if err != nil {
 				return nil, err
 			}
 			batch = append(batch, cleared)
 		}
-		entry, err := b.withoutLock(name, bindDN)
+		entry, err := b.withoutLock(dn, bindDN)
 		if err != nil {
 			return nil, err
 		}
@@ -233,8 +241,8 @@ func (b *ObaBackend) unlock(ctx context.Context, w replica.Writer, dn, bindDN st
 
 // withoutLock returns the entry without the lock of an administrator, or nil when
 // there is no such lock.
-func (b *ObaBackend) withoutLock(name, bindDN string) (*Entry, error) {
-	entry, err := b.getEntry(name)
+func (b *ObaBackend) withoutLock(dn, bindDN string) (*Entry, error) {
+	entry, err := b.getEntry(dn)
 	if errors.Is(err, ErrEntryNotFound) {
 		return nil, nil
 	}
@@ -255,19 +263,21 @@ func (b *ObaBackend) GetLockedAccountCount() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	states := make(map[string]loginState, len(logins)+1)
-	for name, data := range logins {
+	states := make(map[schema.Key]loginState, len(logins)+1)
+	for key, data := range logins {
 		var state loginState
 		if err := json.Unmarshal(data, &state); err != nil {
 			return 0, err
 		}
-		states[name] = state
+		states[key] = state
 	}
-	if states[b.rootDN], err = b.storedLogin(b.rootDN); err != nil {
-		return 0, err
+	if root := b.rootKey(); root != "" {
+		if states[root], err = b.storedLogin(root); err != nil {
+			return 0, err
+		}
 	}
-	for name, recent := range b.recent.all() {
-		states[name] = recent.over(states[name])
+	for key, recent := range b.recent.all() {
+		states[key] = recent.over(states[key])
 	}
 	count := 0
 	for _, state := range states {

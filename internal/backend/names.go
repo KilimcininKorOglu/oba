@@ -82,7 +82,11 @@ func (b *ObaBackend) indexName(name string) string {
 	if !known || b.attributeTypes().HasSubtypes(description.Type) {
 		return ""
 	}
-	return schema.Description{Type: description.Type}.Key()
+	key := schema.Description{Type: description.Type}.Key()
+	if _, computed := computedAttributes("")[key]; computed {
+		return "" // No entry stores it.
+	}
+	return key
 }
 
 // Attribute is an attribute of an entry as a client gets it.

@@ -86,12 +86,12 @@ func TestBasicAuthObeysLockout(t *testing.T) {
 func TestAdminOnlyMiddleware(t *testing.T) {
 	h := newBulkTestHandlers(t)
 	const user = bulkTestDN
-	admin := AdminOnlyMiddleware([]string{"CN=Admin,dc=example,dc=com"}, []string{"/config"}, []string{"/config/public"})
+	admin := AdminOnlyMiddleware(h.backend, []string{"CN=Admin,dc=example,dc=com"}, []string{"/config"}, []string{"/config/public"})
 	handler := AuthMiddleware(h.auth, []string{"/config/anonymous"})(admin(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
 	adminToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken(cookieTestRootDN))(t))
-	spacedToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken("cn=admin, dc=example, dc=com"))(t))
+	spacedToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken(`2.5.4.3=\61dmin, dc=example, dc=com`))(t))
 	userToken := authHeader("Bearer " + testutil.Must(h.auth.generateToken(user))(t))
 
 	tests := []struct {
@@ -101,7 +101,7 @@ func TestAdminOnlyMiddleware(t *testing.T) {
 		status  int
 	}{
 		{"admin", "/config", adminToken, http.StatusNoContent},
-		{"admin who wrote spaces in the DN", "/config", spacedToken, http.StatusNoContent},
+		{"admin in another spelling", "/config", spacedToken, http.StatusNoContent},
 		{"user", "/config", userToken, http.StatusForbidden},
 		{"user below an admin path", "/config/logging", userToken, http.StatusForbidden},
 		{"user on an excluded path", "/config/public", userToken, http.StatusNoContent},

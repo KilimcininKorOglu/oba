@@ -42,10 +42,11 @@
 //	    pageID, slotID := iter.Location()
 //	}
 //
-// # DN Parsing
+// # Keys
 //
-// The package includes utilities for parsing and normalizing DNs:
+// Every DN in this package is a key (schema.Key), never the text of a client. So
+// the tree compares names by their bytes. SplitKey splits a key into its names:
 //
-//	components := radix.ParseDN("uid=alice,ou=users,dc=example,dc=com")
-//	// Returns: ["uid=alice", "ou=users", "dc=example", "dc=com"]
+//	components, err := radix.SplitKey("uid=alice,ou=users,dc=example,dc=com")
+//	// Returns: ["dc=com", "dc=example", "ou=users", "uid=alice"]
 package radix

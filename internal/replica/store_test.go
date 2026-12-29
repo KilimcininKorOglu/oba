@@ -95,7 +95,7 @@ func TestConcurrentWritesLoseNothing(t *testing.T) {
 		}
 	})
 	wg.Wait()
-	want := fmt.Sprintf("count=%d;entrydn=%s;moves=%d;uid=alice;", clients*rounds, alice, rounds)
+	want := fmt.Sprintf("key=%s;count=%d;moves=%d;uid=alice;", alice, clients*rounds, rounds)
 	testutil.Equal(t, "alice", s.content()[alice], want)
 }
 

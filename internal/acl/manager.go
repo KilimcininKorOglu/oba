@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/value"
 )
 
@@ -89,7 +90,7 @@ func NewManager(cfg *ManagerConfig) (*Manager, error) {
 		filePath:  cfg.FilePath,
 		logger:    cfg.Logger,
 		config:    rules,
-		evaluator: NewEvaluator(rules),
+		evaluator: newEvaluator(rules, cfg.Logger),
 		fileRules: rules,
 		stats:     ManagerStats{FilePath: cfg.FilePath, LastReload: time.Now()},
 	}
@@ -214,7 +215,7 @@ func (m *Manager) Refresh() error {
 		rules = stored.Rules
 	}
 	// A reader that holds the configuration from before keeps it unchanged.
-	m.config, m.evaluator = rules, NewEvaluator(rules)
+	m.config, m.evaluator = rules, newEvaluator(rules, m.logger)
 	return nil
 }
 
@@ -327,34 +328,10 @@ func (m *Manager) GetConfig() *Config {
 	return m.config
 }
 
-// AccessTo returns the access of the user to the target entry.
-func (m *Manager) AccessTo(bindDN, targetDN string) Access {
-	return m.GetEvaluator().AccessTo(bindDN, targetDN)
-}
-
-// CheckAccess checks if access is allowed.
-func (m *Manager) CheckAccess(ctx *AccessContext) bool {
-	return m.GetEvaluator().CheckAccess(ctx)
-}
-
-// CanRead checks if the user can read the target entry.
-func (m *Manager) CanRead(bindDN, targetDN string) bool {
-	return m.GetEvaluator().CanRead(bindDN, targetDN)
-}
-
-// CanWrite checks if the user can write to the target entry.
-func (m *Manager) CanWrite(bindDN, targetDN string) bool {
-	return m.GetEvaluator().CanWrite(bindDN, targetDN)
-}
-
-// CanDelete checks if the user can delete the target entry.
-func (m *Manager) CanDelete(bindDN, targetDN string) bool {
-	return m.GetEvaluator().CanDelete(bindDN, targetDN)
-}
-
-// CanSearch checks if the user can search the target entry.
-func (m *Manager) CanSearch(bindDN, targetDN string) bool {
-	return m.GetEvaluator().CanSearch(bindDN, targetDN)
+// AccessTo returns the access of the user to the target entry, see
+// Evaluator.AccessTo.
+func (m *Manager) AccessTo(types *schema.Schema, user, target schema.Key) Access {
+	return m.GetEvaluator().AccessTo(types, user, target)
 }
 
 // Stats returns reload statistics.

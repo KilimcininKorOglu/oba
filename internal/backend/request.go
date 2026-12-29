@@ -40,6 +40,7 @@ type request struct {
 	Entry   *Entry
 	Changes []Modification
 	Move    *ModifyDNRequest
+	Account schema.Key // The account of Login
 	Login   recentLogin
 	Schema  []byte // Own definitions, see AddDefinitions
 }
@@ -97,7 +98,7 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 	case unlockAction:
 		return b.unlock(ctx, w, r.DN, r.User)
 	case loginAction:
-		return b.addLogins(ctx, w, r.DN, r.Login)
+		return b.addLogins(ctx, w, r.Account, r.Login)
 	case schemaAction:
 		return b.addDefinitions(ctx, w, r.Schema)
 	}
@@ -106,9 +107,9 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 
 // authorize checks the rights of the user. A move needs the returned check for
 // each entry of the tree.
-func (b *ObaBackend) authorize(r *request) (func(oldDN, newDN string) error, error) {
+func (b *ObaBackend) authorize(r *request) (func(from, to schema.DN) error, error) {
 	if r.Own {
-		return func(string, string) error { return nil }, nil
+		return func(schema.DN, schema.DN) error { return nil }, nil
 	}
 	session := b.As(r.User)
 	return session.permitMove, session.permit(r)
@@ -122,26 +123,23 @@ func (s *Session) permit(r *request) error {
 	case modifyAction:
 		return s.permitModify(r.DN, r.Changes)
 	case deleteAction:
-		if r.DN == "" {
-			return ErrInvalidDN
-		}
-		return s.require(acl.Delete, r.DN)
+		return s.requireOn(r.DN, acl.Delete)
 	case moveAction:
 		if r.Move == nil || r.Move.DN == "" || r.Move.NewRDN == "" {
 			return ErrInvalidDN
 		}
 		return nil // moveTree asks permitMove for each entry of the tree.
 	case unlockAction:
-		return s.require(acl.Write, r.DN, AccountLockedAttribute)
+		return s.requireOn(r.DN, acl.Write, AccountLockedAttribute)
 	}
 	return ErrInsufficientAccess
 }
 
-// write changes the entry dn. Build reads the entry and returns the operation,
-// and no other write of the entry comes in between. A request can come a second
-// time, so only build may look at the stored data.
-func write(ctx context.Context, w replica.Writer, dn string, build func() (replica.Operation, error)) error {
-	return backendError(w.Write(ctx, dn, build))
+// write changes the entry with the key. Build reads the entry and returns the
+// operation, and no other write of the entry comes in between. A request can come
+// a second time, so only build may look at the stored data.
+func write(ctx context.Context, w replica.Writer, key schema.Key, build func() (replica.Operation, error)) error {
+	return backendError(w.Write(ctx, string(key), build))
 }
 
 // backendError returns the backend error for a refusal and every other error

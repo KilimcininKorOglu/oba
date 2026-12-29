@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
@@ -8,6 +9,8 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
+// A DN below SearchByFilter is the key of an entry (schema.Key).
+//
 // A search first makes a list of DNs and then reads each entry in its snapshot.
 // The list can hold too many DNs but never too few:
 //
@@ -39,20 +42,24 @@ func (db *ObaDB) SearchByFilter(txnIface any, baseDN string, scope storage.Scope
 	if db.closed {
 		return &errorIterator{err: ErrDatabaseClosed}
 	}
+	base, err := db.Schema().ParseDN(baseDN)
+	if err != nil {
+		return &errorIterator{err: fmt.Errorf("%w: %w", ErrInvalidDN, err)}
+	}
 	view := db.view(txnIface)
-	dns, err := db.searchDNs(view, normalizeDN(baseDN), radix.Scope(scope), f)
+	dns, err := db.searchDNs(view, string(base.Key()), radix.Scope(scope), f)
 	if err != nil {
 		return &errorIterator{err: err}
 	}
 	return &entryIterator{view: view, dns: dns}
 }
 
-// searchDNs returns the DNs of the entries to read, in the order of the DN tree.
+// searchDNs returns the keys of the entries to read, in the order of the DN tree.
 func (db *ObaDB) searchDNs(view readView, base string, scope radix.Scope, f *filter.Filter) ([]string, error) {
 	var path []string
 	if base != "" || scope != radix.ScopeSubtree {
 		var err error
-		if path, err = radix.ParseDN(base); err != nil {
+		if path, err = radix.SplitKey(base); err != nil {
 			return nil, err
 		}
 	}
@@ -103,7 +110,7 @@ func inScope(dns []string, base []string, scope radix.Scope) ([]string, error) {
 	}
 	places := make([]place, 0, len(dns))
 	for _, dn := range dns {
-		path, err := radix.ParseDN(dn)
+		path, err := radix.SplitKey(dn)
 		if err != nil {
 			return nil, err
 		}

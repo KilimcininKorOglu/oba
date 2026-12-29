@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
 
 // Scope represents the LDAP search scope.
@@ -35,8 +36,11 @@ const (
 
 // Entry represents an LDAP entry stored in the database.
 type Entry struct {
-	// DN is the distinguished name of the entry.
+	// DN is the distinguished name of the entry, as it was written.
 	DN string
+
+	// Key is the same for all spellings of the DN. The engine sets it.
+	Key schema.Key
 
 	// Attributes contains the entry's attribute values.
 	// Key is the attribute name (lowercase), value is a slice of attribute values.
@@ -104,6 +108,7 @@ func (e *Entry) Clone() *Entry {
 
 	clone := &Entry{
 		DN:         e.DN,
+		Key:        e.Key,
 		Attributes: make(map[string][][]byte, len(e.Attributes)),
 	}
 

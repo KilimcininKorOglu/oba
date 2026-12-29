@@ -19,14 +19,16 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
-	"github.com/KilimcininKorOglu/oba/internal/storage/radix"
 )
 
 // directory is what the handlers may use of the backend. An operation on entries
 // is only in the session of a user, which checks the access rights.
 type directory interface {
 	backend.Backend
+	ParseDN(dn string) (schema.DN, error)
+	MovedDN(req *backend.ModifyDNRequest) (string, error)
 	Stats() *storage.EngineStats
 	GetLockedAccountCount() (int, error)
 	GetDisabledAccountCount() int
@@ -89,7 +91,7 @@ func (h *Handlers) session(r *http.Request) *backend.Session {
 }
 
 // writeEntry answers a write with the entry as the user may read it. A user who
-// may not find the entry gets only its DN.
+// may not find the entry gets only its DN. A POST gives the entry a new address.
 func (h *Handlers) writeEntry(w http.ResponseWriter, r *http.Request, status int, dn string) {
 	entry, err := h.session(r).Get(dn)
 	if errors.Is(err, backend.ErrEntryNotFound) {
@@ -99,6 +101,9 @@ func (h *Handlers) writeEntry(w http.ResponseWriter, r *http.Request, status int
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
+	}
+	if r.Method == http.MethodPost {
+		w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(entry.DN))
 	}
 	writeJSON(w, status, convertEntry(entry, h.allAttributes()))
 }
@@ -273,7 +278,7 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := search(r.Context(), h.session(r), target, time.Duration(timeLimit)*time.Second)
+	entries, err := h.search(r.Context(), h.session(r), target, time.Duration(timeLimit)*time.Second)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
@@ -308,7 +313,7 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 
 // search runs the search with the rights of the session. A time limit of zero
 // means no limit.
-func search(ctx context.Context, session *backend.Session, target searchTarget, timeLimit time.Duration) ([]*backend.Entry, error) {
+func (h *Handlers) search(ctx context.Context, session *backend.Session, target searchTarget, timeLimit time.Duration) ([]*backend.Entry, error) {
 	req := backend.SearchRequest{
 		BaseDN:    target.baseDN,
 		Scope:     storage.Scope(target.scope),
@@ -320,7 +325,7 @@ func search(ctx context.Context, session *backend.Session, target searchTarget, 
 		return nil, err
 	}
 	if len(entries) == 0 && target.scope == ldap.ScopeSingleLevel && target.filter == nil {
-		return childrenFromSubtree(ctx, session, req)
+		return h.childrenFromSubtree(ctx, session, req)
 	}
 	return entries, nil
 }
@@ -328,25 +333,30 @@ func search(ctx context.Context, session *backend.Session, target searchTarget, 
 // childrenFromSubtree finds the children of a base entry that is not stored, so
 // that a listing shows them. When the children are not stored either, it
 // returns a container for each one that has stored descendants.
-func childrenFromSubtree(ctx context.Context, session *backend.Session, req backend.SearchRequest) ([]*backend.Entry, error) {
-	baseDN := req.BaseDN
+func (h *Handlers) childrenFromSubtree(ctx context.Context, session *backend.Session, req backend.SearchRequest) ([]*backend.Entry, error) {
 	req.Scope = storage.ScopeSubtree
 	subtree, err := session.Search(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
+	base, err := h.backend.ParseDN(req.BaseDN)
+	if err != nil {
+		return nil, err
+	}
 	var children []*backend.Entry
-	containers := make(map[string]*backend.Entry)
+	containers := make(map[schema.Key]*backend.Entry)
 	for _, entry := range subtree {
-		dn, err := childAbove(entry.DN, baseDN)
+		name, err := h.backend.ParseDN(entry.DN)
 		if err != nil {
 			return nil, err
 		}
-		if dn == entry.DN {
+		switch levels := name.Depth() - base.Depth(); {
+		case levels == 1:
 			children = append(children, entry)
-		} else if dn != "" && containers[dn] == nil {
-			containers[dn] = newContainer(dn)
+		case levels > 1:
+			child := name.Above(levels - 1)
+			containers[child.Key()] = newContainer(child)
 		}
 	}
 	if len(children) > 0 {
@@ -357,27 +367,11 @@ func childrenFromSubtree(ctx context.Context, session *backend.Session, req back
 	}), nil
 }
 
-// childAbove returns the direct child of the base that holds the entry, or the
-// entry itself when it is a direct child. The base itself gives "".
-func childAbove(dn, baseDN string) (string, error) {
-	for dn != "" {
-		direct, err := radix.IsDirectChildOf(dn, baseDN)
-		if err != nil || direct {
-			return dn, err
-		}
-		if dn, err = radix.GetParentDN(dn); err != nil {
-			return "", err
-		}
-	}
-	return "", nil
-}
-
-func newContainer(dn string) *backend.Entry {
-	entry := backend.NewEntry(dn)
+func newContainer(name schema.DN) *backend.Entry {
+	entry := backend.NewEntry(name.String())
 	entry.SetAttribute("objectClass", "top", "organizationalUnit")
-	rdn, _, _ := strings.Cut(dn, ",")
-	if attribute, value, found := strings.Cut(rdn, "="); found {
-		entry.SetAttribute(attribute, value)
+	for _, value := range name.Name().Values {
+		entry.SetAttribute(value.Type, value.Value)
 	}
 	return entry
 }
@@ -410,7 +404,6 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditLog(r, "entry added", "dn", req.DN)
-	w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(req.DN))
 	h.writeEntry(w, r, http.StatusCreated, req.DN)
 }
 
@@ -597,17 +590,17 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 		NewSuperior:  req.NewSuperior,
 	}
 
-	if err := h.session(r).ModifyDN(modifyReq); err != nil {
+	newDN, err := h.backend.MovedDN(modifyReq)
+	if err == nil {
+		err = h.session(r).ModifyDN(modifyReq)
+	}
+	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
 		return
 	}
 
-	// Calculate new DN for response
-	newDN := calculateNewDN(dn, req.NewRDN, req.NewSuperior)
-
 	h.auditLog(r, "entry moved", "oldDN", dn, "newDN", newDN)
-	w.Header().Set("Location", "/api/v1/entries/"+url.PathEscape(newDN))
 	h.writeEntry(w, r, http.StatusOK, newDN)
 }
 
@@ -870,15 +863,4 @@ func convertEntry(e *backend.Entry, selection *backend.Selection) *Entry {
 		entry.Attributes[attribute.Name] = attribute.Values
 	}
 	return entry
-}
-
-func calculateNewDN(oldDN, newRDN, newSuperior string) string {
-	if newSuperior != "" {
-		return newRDN + "," + newSuperior
-	}
-	parts := strings.SplitN(oldDN, ",", 2)
-	if len(parts) == 2 {
-		return newRDN + "," + parts[1]
-	}
-	return newRDN
 }

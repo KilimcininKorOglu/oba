@@ -13,7 +13,7 @@ import (
 
 func storedPasswords(t *testing.T, b *ObaBackend, dn string) []string {
 	t.Helper()
-	return testutil.Must(b.getEntry(normalizeDN(dn)))(t).GetAttribute(PasswordAttribute)
+	return testutil.Must(b.getEntry(dn))(t).GetAttribute(PasswordAttribute)
 }
 
 func checkHashed(t *testing.T, values []string, count int) {
