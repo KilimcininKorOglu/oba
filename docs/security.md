@@ -242,9 +242,19 @@ Oba refuses a value with any other scheme, such as `{SSHA}`, because nobody coul
 
 #### Upgrade from a version that stored plain text
 
-Earlier versions stored `userPassword` in plain text. After the start the server hashes these passwords in the background. Users keep their passwords.
+Version 1.1.0 and earlier stored `userPassword` in plain text. The server does not open their data directory, so move the entries with an LDIF file:
 
-- Backups and unused pages of `data.oba` from before the upgrade can still hold plain text passwords. Protect or delete old backups, and let users change their passwords if somebody else could read these files.
+```bash
+# While the old server runs
+ldapsearch -x -LLL -o ldif-wrap=no -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -W -b "dc=example,dc=com" "(objectClass=*)" > old.ldif
+
+# With the new version, into a data directory without a database
+oba restore -format ldif -input old.ldif -config /etc/oba/config.yaml
+```
+
+The new server stores the passwords as hashes. Users keep their passwords.
+
+- `old.ldif`, old backups and the old data directory hold plain text passwords. Delete or protect them, and let users change their passwords if somebody else could read these files.
 
 ## Rate Limiting and Account Lockout
 
