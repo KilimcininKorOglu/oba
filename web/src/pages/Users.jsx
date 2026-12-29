@@ -6,16 +6,22 @@ import MoveEntryForm from '../components/MoveEntryForm';
 import Page from '../components/Page';
 import Pane from '../components/Pane';
 import PasswordForm from '../components/PasswordForm';
+import PersonFacts from '../components/PersonFacts';
+import PersonPhoto from '../components/PersonPhoto';
 import SearchBox from '../components/SearchBox';
 import Table from '../components/Table';
 import UserForm from '../components/UserForm';
 import { Button, Facts } from '../components/controls';
 import { useDirectoryPage } from '../hooks/useDirectoryPage';
+import { usePhotos } from '../hooks/usePhotos';
+import { departmentMarks } from '../utils/department';
 import { dnKey, entryName, parentDN } from '../utils/dn';
 import { anyValueFilter, attributeValues } from '../utils/filter';
 import { linkClass } from '../utils/styles';
+import { personName, textAttributes } from '../utils/userFields';
 
 const searchAttributes = ['uid', 'cn', 'mail'];
+const attributes = ['objectClass', 'uid', 'cn', 'obaDisabled', ...textAttributes].join(','); // No photos, see usePhotos.
 const usersPerFilter = 10; // The DNs of a whole page do not fit in one URL.
 
 // The page changes `member`, which only this class allows.
@@ -33,14 +39,15 @@ async function loadGroups(users, baseDN) {
     baseDN: `ou=groups,${baseDN}`,
     scope: 'sub',
     filter: anyValueFilter(groupClass, 'member', dns),
-    attributes: 'member'
+    attributes: 'member,businessCategory'
   })));
 
   const groups = new Map(users.map(user => [dnKey(user.dn), new Map()]));
   for (const group of answers.flatMap(answer => answer.entries)) {
     const members = attributeValues(group, 'member');
+    const isDepartment = departmentMarks(group).length > 0;
     for (const member of members) {
-      groups.get(dnKey(member))?.set(group.dn, { dn: group.dn, onlyMember: members.length === 1 });
+      groups.get(dnKey(member))?.set(group.dn, { dn: group.dn, onlyMember: members.length === 1, isDepartment });
     }
   }
   return groups;
@@ -60,7 +67,6 @@ async function loadDetails(users, baseDN) {
 const isUserDisabled = (user) =>
   ['true', '1', 'yes'].includes(attributeValues(user, 'obaDisabled')[0]?.toLowerCase());
 
-const userName = (user) => attributeValues(user, 'cn')[0] || entryName(user.dn);
 
 function UserStatus({ locked, disabled }) {
   return (
@@ -71,7 +77,7 @@ function UserStatus({ locked, disabled }) {
   );
 }
 
-function UserDetails({ user, groups, locked, disabled, onAction, onForm }) {
+function UserDetails({ user, photos, groups, locked, disabled, onAction, onForm }) {
   return (
     <>
       {locked && (
@@ -80,6 +86,7 @@ function UserDetails({ user, groups, locked, disabled, onAction, onForm }) {
           <Button variant="onAlert" onClick={() => onAction('unlock')}>Unlock account</Button>
         </div>
       )}
+      <PersonPhoto photo={photos[0]} name={personName(user)} className="mb-5 size-24 text-3xl" />
       <Facts
         items={[
           ['User ID', attributeValues(user, 'uid')[0]],
@@ -101,6 +108,7 @@ function UserDetails({ user, groups, locked, disabled, onAction, onForm }) {
           ['Location', <span key="dn" className="font-mono text-sm font-normal break-all">{parentDN(user.dn)}</span>]
         ].filter(([, value]) => value)}
       />
+      <PersonFacts user={user} department={groups.filter(group => group.isDepartment).map(({ dn }) => entryName(dn))[0]} />
       <div className="mt-7 grid grid-cols-2 gap-2.5">
         <Button onClick={() => onForm('password')}>Set password</Button>
         <Button onClick={() => onForm('edit')}>Edit user</Button>
@@ -116,7 +124,7 @@ function UserDetails({ user, groups, locked, disabled, onAction, onForm }) {
 }
 
 /** The form that is open in the pane. */
-function UserPaneForm({ form, user, groups, baseDN, onCancel, onDone }) {
+function UserPaneForm({ form, user, photos, groups, baseDN, onCancel, onDone }) {
   switch (form) {
     case 'password':
       return <PasswordForm dn={user.dn} onCancel={onCancel} onSaved={onDone} />;
@@ -124,38 +132,48 @@ function UserPaneForm({ form, user, groups, baseDN, onCancel, onDone }) {
       return <MoveEntryForm entry={user} kind="User" base={`ou=users,${baseDN}`} onCancel={onCancel} onMoved={onDone} />;
     default:
       return (
-        <UserForm user={user} groups={groups} groupClass={groupClass} baseDN={baseDN} onCancel={onCancel} onSaved={onDone} />
+        <UserForm
+          user={user}
+          photos={photos}
+          groups={groups}
+          groupClass={groupClass}
+          baseDN={baseDN}
+          onCancel={onCancel}
+          onSaved={onDone}
+        />
       );
   }
 }
 
 /** Shows one user, or a form for this user, or without a user the form for a new one. */
-function UserPane({ user, form, groups, locked, disabled, baseDN, onAction, onForm, onClose, onDone }) {
+function UserPane({ user, form, photos, groups, locked, disabled, baseDN, onAction, onForm, onClose, onDone }) {
   const closeForm = () => onForm(null);
   if (form) {
     return (
-      <Pane title={formTitles[form]} subtitle={user && userName(user)} hasForm onClose={closeForm}>
-        <UserPaneForm form={form} user={user} groups={groups} baseDN={baseDN} onCancel={closeForm} onDone={onDone} />
+      <Pane title={formTitles[form]} subtitle={user && personName(user)} hasForm onClose={closeForm}>
+        <UserPaneForm form={form} user={user} photos={photos} groups={groups} baseDN={baseDN} onCancel={closeForm} onDone={onDone} />
       </Pane>
     );
   }
   return (
-    <Pane title={userName(user)} onClose={onClose}>
-      <UserDetails user={user} groups={groups} locked={locked} disabled={disabled} onAction={onAction} onForm={onForm} />
+    <Pane title={personName(user)} onClose={onClose}>
+      <UserDetails user={user} photos={photos} groups={groups} locked={locked} disabled={disabled} onAction={onAction} onForm={onForm} />
     </Pane>
   );
 }
 
 export default function Users() {
   const { baseDN, entries: users, details, loading, openEntry, query, pagination, reload, run, search, goTo, open, close } =
-    useDirectoryPage({ ou: 'users', objectClass: 'person', searchAttributes, loadDetails });
+    useDirectoryPage({ ou: 'users', objectClass: 'person', searchAttributes, attributes, loadDetails });
   const [form, setForm] = useState(null); // The open form: a key of formTitles
   const [toDelete, setToDelete] = useState(null);
 
   // The details come with the users, so they exist for each user that the page shows.
   const groupsOf = (user) => [...details.groups.get(dnKey(user.dn)).values()];
   const isLocked = (user) => details.locked.has(user.dn);
-  const stateOf = (user) => ({ groups: groupsOf(user), locked: isLocked(user), disabled: isUserDisabled(user) });
+  const stateOf = (user) => (user
+    ? { groups: groupsOf(user), locked: isLocked(user), disabled: isUserDisabled(user) }
+    : { groups: [] });
 
   const finishForm = () => {
     setForm(null);
@@ -174,7 +192,7 @@ export default function Users() {
       header: 'Name',
       render: (user) => (
         <>
-          <span className={`block font-semibold ${isUserDisabled(user) ? 'text-off' : ''}`}>{userName(user)}</span>
+          <span className={`block font-semibold ${isUserDisabled(user) ? 'text-off' : ''}`}>{personName(user)}</span>
           <span className="block text-sm text-muted">{attributeValues(user, 'uid')[0]}</span>
         </>
       )
@@ -189,13 +207,15 @@ export default function Users() {
   ];
 
   const paneUser = form === 'add' ? null : openEntry;
+  const photos = usePhotos(paneUser?.dn, users);
   const isPaneOpen = form === 'add' || openEntry !== null;
   const pane = isPaneOpen && (
     <UserPane
       key={`${paneUser?.dn} ${form}`}
       user={paneUser}
       form={form}
-      {...(paneUser ? stateOf(paneUser) : { groups: [] })}
+      photos={photos}
+      {...stateOf(paneUser)}
       baseDN={baseDN}
       onAction={(action) => actions[action](paneUser)}
       onForm={setForm}
@@ -227,7 +247,7 @@ export default function Users() {
       {toDelete && (
         <ConfirmDialog
           title="Delete this user?"
-          message={`${userName(toDelete)} (${attributeValues(toDelete, 'uid')[0] ?? entryName(toDelete.dn)}) will be deleted.`}
+          message={`${personName(toDelete)} (${attributeValues(toDelete, 'uid')[0] ?? entryName(toDelete.dn)}) will be deleted.`}
           confirmText="Delete user"
           onClose={() => setToDelete(null)}
           onConfirm={() => run(() => api.deleteEntry(toDelete.dn), 'User deleted')}

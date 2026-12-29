@@ -1213,6 +1213,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: management
 description:: WcO2bmV0aW0=
+businessCategory: department
 member: uid=elif.aydin,ou=management,ou=users,dc=example,dc=com
 member: uid=murat.kaya,ou=management,ou=users,dc=example,dc=com
 member: uid=zeynep.demir,ou=management,ou=users,dc=example,dc=com
@@ -1223,6 +1224,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: engineering
 description:: WWF6xLFsxLFtIEdlbGnFn3Rpcm1l
+businessCategory: department
 member: uid=can.yildiz,ou=engineering,ou=users,dc=example,dc=com
 member: uid=ayse.celik,ou=engineering,ou=users,dc=example,dc=com
 member: uid=emre.sahin,ou=engineering,ou=users,dc=example,dc=com
@@ -1238,6 +1240,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: information-technology
 description: Bilgi Teknolojileri
+businessCategory: department
 member: uid=onur.tekin,ou=information-technology,ou=users,dc=example,dc=com
 member: uid=gizem.kurt,ou=information-technology,ou=users,dc=example,dc=com
 member: uid=tolga.acar,ou=information-technology,ou=users,dc=example,dc=com
@@ -1248,6 +1251,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: human-resources
 description:: xLBuc2FuIEtheW5ha2xhcsSx
+businessCategory: department
 member: uid=pinar.erdem,ou=human-resources,ou=users,dc=example,dc=com
 member: uid=berk.gunes,ou=human-resources,ou=users,dc=example,dc=com
 
@@ -1257,6 +1261,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: finance
 description: Finans ve Muhasebe
+businessCategory: department
 member: uid=hakan.bulut,ou=finance,ou=users,dc=example,dc=com
 member: uid=nazli.ucar,ou=finance,ou=users,dc=example,dc=com
 
@@ -1266,6 +1271,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: sales
 description:: U2F0xLHFnw==
+businessCategory: department
 member: uid=serkan.toprak,ou=sales,ou=users,dc=example,dc=com
 member: uid=derya.ates,ou=sales,ou=users,dc=example,dc=com
 member: uid=umut.cetin,ou=sales,ou=users,dc=example,dc=com
@@ -1277,6 +1283,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: marketing
 description: Pazarlama
+businessCategory: department
 member: uid=melis.kaplan,ou=marketing,ou=users,dc=example,dc=com
 member: uid=arda.yalcin,ou=marketing,ou=users,dc=example,dc=com
 
@@ -1286,6 +1293,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: support
 description:: TcO8xZ90ZXJpIERlc3Rlaw==
+businessCategory: department
 member: uid=cem.ozkan,ou=support,ou=users,dc=example,dc=com
 member: uid=buse.keskin,ou=support,ou=users,dc=example,dc=com
 member: uid=okan.sari,ou=support,ou=users,dc=example,dc=com
@@ -1296,6 +1304,7 @@ objectClass: top
 objectClass: groupOfNames
 cn: operations
 description: Operasyon ve Lojistik
+businessCategory: department
 member: uid=levent.duman,ou=operations,ou=users,dc=example,dc=com
 member: uid=sibel.tas,ou=operations,ou=users,dc=example,dc=com
 

@@ -1,19 +1,31 @@
 import { useState } from 'react';
 import api from '../api/client';
 import EntrySelect from './EntrySelect';
-import { FormActions, TextField } from './controls';
+import { CheckField, FormActions, TextField } from './controls';
 import { useToast } from '../context/ToastContext';
 import { firstValueChanges, valueChanges } from '../utils/changes';
+import { departmentCategory, departmentMarks } from '../utils/department';
 import { entryName, escapeDNValue } from '../utils/dn';
 import { attributeValues } from '../utils/filter';
 
-const emptyForm = { cn: '', description: '', members: [] };
+const emptyForm = { cn: '', description: '', isDepartment: false, members: [] };
 
 const formOf = (group) => ({
   cn: entryName(group.dn),
   description: attributeValues(group, 'description')[0] || '',
+  isDepartment: departmentMarks(group).length > 0,
   members: attributeValues(group, 'member')
 });
+
+function departmentChanges(group, isDepartment) {
+  const marks = departmentMarks(group);
+  if (isDepartment === marks.length > 0) return [];
+  return [{
+    operation: isDepartment ? 'add' : 'delete',
+    attribute: 'businessCategory',
+    values: isDepartment ? [departmentCategory] : marks
+  }];
+}
 
 async function saveGroup(group, form, baseDN) {
   // A group cannot be empty (RFC 4519), so the administrator stands in.
@@ -21,6 +33,7 @@ async function saveGroup(group, form, baseDN) {
   if (group) {
     const changes = [
       ...firstValueChanges('description', attributeValues(group, 'description'), form.description),
+      ...departmentChanges(group, form.isDepartment),
       ...valueChanges('member', attributeValues(group, 'member'), members)
     ];
     if (changes.length > 0) await api.modifyEntry(group.dn, changes);
@@ -30,7 +43,8 @@ async function saveGroup(group, form, baseDN) {
     objectClass: ['groupOfNames', 'top'],
     cn: [form.cn],
     member: members,
-    ...(form.description && { description: [form.description] })
+    ...(form.description && { description: [form.description] }),
+    ...(form.isDepartment && { businessCategory: [departmentCategory] })
   });
 }
 
@@ -63,6 +77,11 @@ export default function GroupForm({ group, baseDN, onCancel, onSaved }) {
         optional
         value={form.description}
         onChange={(e) => setForm({ ...form, description: e.target.value })}
+      />
+      <CheckField
+        label="This group is a department"
+        checked={form.isDepartment}
+        onChange={(e) => setForm({ ...form, isDepartment: e.target.checked })}
       />
       <EntrySelect
         label="Members"

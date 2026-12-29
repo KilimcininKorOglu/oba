@@ -100,7 +100,7 @@ The DN of a person is `uid=<uid>,ou=<department>,ou=users,dc=example,dc=com`.
 
 ## Groups
 
-Each department has two groups with its name. `cn=<department>,ou=groups` lists its people by DN (`groupOfNames`), and `cn=<department>,ou=unix,ou=groups` holds the number and the login names for file permissions on the Linux servers (`posixGroup`, `gidNumber` 2001 to 2009). RFC 2307 does not allow one entry to be both. The other groups are:
+Each department has two groups with its name. `cn=<department>,ou=groups` lists its people by DN (`groupOfNames`, with `businessCategory: department` for the web panel), and `cn=<department>,ou=unix,ou=groups` holds the number and the login names for file permissions on the Linux servers (`posixGroup`, `gidNumber` 2001 to 2009). RFC 2307 does not allow one entry to be both. The other groups are:
 
 | Group              | Purpose                                          | Members |
 |--------------------|--------------------------------------------------|---------|

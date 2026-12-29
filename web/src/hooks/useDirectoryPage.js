@@ -14,9 +14,10 @@ const nothing = { key: null, baseDN: '', entries: [], total: 0, hasMore: false, 
  * the search text and the DN of the open entry.
  *
  * `loadDetails(entries)` returns what the page shows beside the entries. It and
- * `searchAttributes` must stay the same between two renders.
+ * `searchAttributes` must stay the same between two renders. `attributes` names the
+ * attributes to load with commas between them. The default is all.
  */
-export function useDirectoryPage({ ou, objectClass, searchAttributes, loadDetails }) {
+export function useDirectoryPage({ ou, objectClass, searchAttributes, attributes = '*', loadDetails }) {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -47,6 +48,7 @@ export function useDirectoryPage({ ou, objectClass, searchAttributes, loadDetail
         baseDN: `ou=${ou},${baseDN}`,
         scope: 'sub',
         filter: containsFilter(objectClass, searchAttributes, query),
+        attributes,
         limit: pageSize,
         offset
       });
@@ -71,7 +73,7 @@ export function useDirectoryPage({ ou, objectClass, searchAttributes, loadDetail
       }
     );
     return () => { current = false; };
-  }, [ou, objectClass, searchAttributes, loadDetails, query, offset, key, showPage, showToast]);
+  }, [ou, objectClass, searchAttributes, attributes, loadDetails, query, offset, key, showPage, showToast]);
 
   const reload = () => setVersion(v => v + 1);
 
