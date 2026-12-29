@@ -144,7 +144,12 @@ func (s *Store) keep() error {
 	if err := s.updateRecord(s.ctx, s.greetMembers()); err != nil {
 		return err
 	}
-	return s.identity.follow()
+	// The record can have brought the ID. This server counts as joined only with
+	// the ID on its disk: without it, the others would refuse it after a restart.
+	if err := s.identity.follow(); err != nil {
+		return err
+	}
+	return s.updateRecord(s.ctx, nil)
 }
 
 // greetMembers gives the ID of the data to the members that do not have it on
@@ -184,9 +189,12 @@ func (s *Store) updateRecord(ctx context.Context, greeted []uint64) error {
 			return nil, err
 		}
 		status := s.node.Status()
-		known := before
-		known.ID = cmp.Or(before.ID, s.identity.DataID())
-		after, err := known.updated(status.Members, append(greeted, status.ID))
+		known, joined := before, slices.Clone(greeted)
+		if own := s.identity.DataID(); own != "" {
+			known.ID = cmp.Or(before.ID, own)
+			joined = append(joined, status.ID)
+		}
+		after, err := known.updated(status.Members, joined)
 		if err != nil {
 			return nil, err
 		}

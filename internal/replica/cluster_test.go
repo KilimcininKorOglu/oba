@@ -403,6 +403,38 @@ func TestMemberWithoutItsDataIsRefused(t *testing.T) {
 }
 
 // A directory that lost only its log must not start as a new server.
+// A joined member that comes without the ID of the data is refused for good. So no
+// server, also not the leader, may count as joined before the ID is on its disk.
+func TestJoinedServersHaveTheIDOnTheirDisk(t *testing.T) {
+	c := &testCluster{t: t, authority: testutil.Must(peer.NewAuthority(time.Hour))(t), servers: map[uint64]*clusterServer{}}
+	for id := range uint64(3) {
+		c.first = append(c.first, consensus.Member{ID: id + 1, Addr: freeAddress(t)})
+	}
+	moveIdentity := func(s *clusterServer, dir string) {
+		s.identity.mu.Lock()
+		defer s.identity.mu.Unlock()
+		s.identity.path = filepath.Join(dir, IdentityFileName)
+	}
+	for _, member := range c.first[:2] {
+		// Two of three servers elect a leader, and neither can write the ID.
+		moveIdentity(c.start(member, t.TempDir(), false), filepath.Join(t.TempDir(), "missing"))
+	}
+	var record clusterRecord
+	c.waitFor("cluster record", func() bool {
+		record = testutil.Must(c.leader().clusterRecord())(t)
+		return record.ID != ""
+	})
+	for _, id := range record.Joined {
+		testutil.Equal(t, fmt.Sprintf("ID on the disk of joined server %d", id), c.servers[id].identity.DataID(), record.ID)
+	}
+
+	for _, s := range c.servers {
+		moveIdentity(s, s.dir)
+	}
+	c.start(c.first[2], t.TempDir(), false)
+	c.allJoined()
+}
+
 func TestDirectoryWithoutItsLogDoesNotStart(t *testing.T) {
 	c := newCluster(t, 3)
 	c.allJoined()
