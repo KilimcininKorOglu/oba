@@ -43,6 +43,8 @@ When the server ends a connection on its own, it sends a Notice of Disconnection
 | The server stops                              | `unavailable`          |
 | The server has too many connections           | `busy`                 |
 
+An LDAPS client above the limit gets no notice, because the server does not start a handshake for it.
+
 At a stop, the server closes the listeners, tells each connection to end and waits only for running writes. An idle client does not delay the stop.
 
 ### Limits

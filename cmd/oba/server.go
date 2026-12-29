@@ -17,6 +17,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
+	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
@@ -64,6 +65,8 @@ type LDAPServer struct {
 	readTimeout    time.Duration
 	writeTimeout   time.Duration
 	settingsMu     sync.RWMutex
+
+	connections atomic.Int64 // open LDAP and LDAPS connections
 }
 
 // Start starts the LDAP server and blocks until it stops. When a part of the
@@ -257,21 +260,53 @@ func (s *LDAPServer) acceptConnections(listener net.Listener, isTLS bool) {
 			s.logger.Warn("accept error", "error", err.Error())
 			continue
 		}
-		s.wg.Go(func() { s.handleConnection(conn, isTLS) })
+		open := s.connections.Add(1)
+		if limit := s.GetMaxConnections(); limit > 0 && open > int64(limit) {
+			s.refuseConnection(conn, isTLS)
+			s.connections.Add(-1)
+			continue
+		}
+		s.wg.Go(func() {
+			defer s.connections.Add(-1)
+			s.handleConnection(conn, isTLS)
+		})
 	}
+}
+
+// refuseConnection closes a connection above the limit. An LDAPS client gets no
+// notice, because the handshake before it is the work that the limit saves.
+func (s *LDAPServer) refuseConnection(conn net.Conn, isTLS bool) {
+	s.logger.WithSource("ldap").Warn("connection refused, the server has too many",
+		"client", conn.RemoteAddr().String(), "limit", s.GetMaxConnections())
+	if !isTLS {
+		s.newConnection(conn).Disconnect(ldap.ResultBusy, "the server has too many connections")
+		return
+	}
+	if err := conn.Close(); err != nil {
+		s.logger.WithSource("ldap").Debug("connection close error", "error", err.Error())
+	}
+}
+
+func (s *LDAPServer) newConnection(conn net.Conn) *server.Connection {
+	return server.NewConnection(conn, &server.Server{
+		Handler: s.handler,
+		Logger:  s.logger,
+		Timeouts: func() server.Timeouts {
+			return server.Timeouts{Read: s.GetReadTimeout(), Write: s.GetWriteTimeout()}
+		},
+	})
 }
 
 // handleConnection handles a single client connection.
 func (s *LDAPServer) handleConnection(conn net.Conn, isTLS bool) {
-	// Create server struct for connection
-	srv := &server.Server{
-		Handler: s.handler,
-		Logger:  s.logger,
+	c := s.newConnection(conn)
+	if isTLS {
+		if err := c.AcceptTLS(); err != nil {
+			c.Logger().Debug("TLS handshake failed",
+				"client", conn.RemoteAddr().String(), "error", errors.Join(err, c.Close()).Error())
+			return
+		}
 	}
-
-	// Create and handle connection
-	c := server.NewConnection(conn, srv)
-	c.SetTLS(isTLS)
 	c.SetPersistentSearchHandler(s.persistentSearchHandler)
 	c.Handle()
 }

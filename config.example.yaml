@@ -11,11 +11,11 @@ server:
   tlsCert: ""
   # Path to TLS private key file
   tlsKey: ""
-  # Maximum concurrent connections
+  # Maximum open LDAP and LDAPS connections together (0: no limit)
   maxConnections: 10000
-  # Read timeout per operation
+  # Longest time for a started message or a TLS handshake to arrive (0: no limit)
   readTimeout: 30s
-  # Write timeout per operation
+  # Longest time for a client to take one message (0: no limit)
   writeTimeout: 30s
   # PID file path (for reload command)
   pidFile: "/var/run/oba.pid"

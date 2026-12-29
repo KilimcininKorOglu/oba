@@ -52,6 +52,8 @@ type Connection struct {
 	messageID int
 	// mu protects concurrent access to connection state
 	mu sync.Mutex
+	// writeMu lets one message out at a time, with its own deadline
+	writeMu sync.Mutex
 	// closed indicates whether the connection has been closed
 	closed bool
 	// handler is the operation handler for this connection
@@ -83,6 +85,8 @@ type Server struct {
 	Handler *Handler
 	// Logger is the server's logger
 	Logger logging.Logger
+	// Timeouts returns the current limits. Without it there are none.
+	Timeouts func() Timeouts
 }
 
 // NewConnection creates a new Connection for the given network connection.
@@ -186,10 +190,7 @@ func (c *Connection) endClosedAccount() bool {
 		return false
 	}
 	c.Logger().Warn("connection ended", "dn", bindDN, "error", reason.DiagnosticMessage)
-	err := c.WriteMessage(createExtendedResponse(0, &ExtendedResponse{Result: *reason, OID: noticeOfDisconnectionOID}))
-	if err = errors.Join(err, c.Close()); err != nil && !errors.Is(err, net.ErrClosed) {
-		c.Logger().Debug("notice of disconnection failed", "error", err.Error())
-	}
+	c.Disconnect(reason.ResultCode, reason.DiagnosticMessage)
 	return true
 }
 
@@ -675,6 +676,9 @@ func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
 	if err := c.readInto(&message, length); err != nil {
 		return nil, err
 	}
+	if err := c.conn.SetReadDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
 
 	msg, err := ldap.ParseLDAPMessage(message.Bytes())
 	if err != nil {
@@ -693,6 +697,10 @@ func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
 // returns the length.
 func (c *Connection) readHeader(message *bytes.Buffer) (int, error) {
 	if err := c.readInto(message, 1); err != nil {
+		return 0, err
+	}
+	// The limit starts with the message, so a client can wait between two.
+	if err := c.conn.SetReadDeadline(deadline(c.timeouts().Read)); err != nil {
 		return 0, err
 	}
 	if message.Bytes()[0] != byte(ber.ClassUniversal|ber.TypeConstructed|ber.TagSequence) {
@@ -730,28 +738,30 @@ func (c *Connection) readInto(message *bytes.Buffer, n int) error {
 	return err
 }
 
-// WriteMessage writes an LDAP message to the connection.
+// WriteMessage writes an LDAP message to the connection. A message that does not
+// go out as a whole closes the connection, because the client could not read what
+// comes after it.
 func (c *Connection) WriteMessage(msg *ldap.LDAPMessage) error {
 	if msg == nil {
 		return errEncodeResponse
 	}
-
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return ErrConnectionClosed
-	}
-	c.mu.Unlock()
-
-	// Encode the message
 	data, err := msg.Encode()
 	if err != nil {
 		return err
 	}
 
-	// Write to the connection
-	_, err = c.conn.Write(data)
-	return err
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.isClosed() {
+		return ErrConnectionClosed
+	}
+	if err = c.conn.SetWriteDeadline(deadline(c.timeouts().Write)); err == nil {
+		_, err = c.conn.Write(data)
+	}
+	if err != nil {
+		return errors.Join(err, c.Close())
+	}
+	return nil
 }
 
 // Close closes the connection.

@@ -50,7 +50,7 @@ func (h *StartTLSHandler) Handle(conn *Connection, req *ExtendedRequest) (*Exten
 // message, so nothing that came before the handshake counts as protected.
 func (c *Connection) startTLS(config *tls.Config) error {
 	tlsConn := tls.Server(c.conn, config)
-	if err := tlsConn.Handshake(); err != nil {
+	if err := c.handshake(tlsConn); err != nil {
 		return err
 	}
 	c.mu.Lock()
