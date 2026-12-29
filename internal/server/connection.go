@@ -294,6 +294,9 @@ func (c *Connection) handleBind(msg *request) *ldap.LDAPMessage {
 		c.logger.Warn("bind request parse error",
 			"error", err.Error(),
 			"message_id", msg.MessageID)
+		if errors.Is(err, ldap.ErrUnknownAuthMethod) { // RFC 4511, 4.2: more choices can exist.
+			return c.createBindResponse(msg.MessageID, ldap.ResultAuthMethodNotSupported, "", "unknown authentication method")
+		}
 		return c.createBindResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid bind request")
 	}
 

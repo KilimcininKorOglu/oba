@@ -22,6 +22,6 @@ func TestFailedBindEndsTheLogin(t *testing.T) {
 
 	// A name without a password proves no identity (RFC 4513, 5.1.2).
 	c := connect(t, srv)
-	testutil.Equal(t, "bind without a password", c.bind(rootDN, ""), ldap.ResultInvalidCredentials)
+	testutil.Equal(t, "bind without a password", c.bind(rootDN, ""), ldap.ResultUnwillingToPerform)
 	checkRefusals(t, srv, c)
 }

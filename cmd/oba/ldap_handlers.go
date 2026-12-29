@@ -125,7 +125,30 @@ func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
 	}
 }
 
+// refuseBind returns the reason why a bind request cannot be a login at all, or
+// nil. Such a request is no failed login of the account that it names.
+func refuseBind(req *ldap.BindRequest) *server.OperationResult {
+	refuse := func(code ldap.ResultCode, message string) *server.OperationResult {
+		return &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
+	}
+	switch {
+	case req.Version != server.LDAPVersion3:
+		return refuse(ldap.ResultProtocolError, "only LDAP version 3 is supported")
+	case req.AuthMethod != ldap.AuthMethodSimple:
+		return refuse(ldap.ResultAuthMethodNotSupported, "the SASL mechanism is not supported")
+	case req.Name != "" && len(req.SimplePassword) == 0:
+		// RFC 4513, 5.1.2: a client could take the success for a login.
+		return refuse(ldap.ResultUnwillingToPerform, "a login needs a password")
+	case req.Name == "" && len(req.SimplePassword) > 0:
+		return refuse(ldap.ResultInvalidCredentials, "a login needs a name")
+	}
+	return nil
+}
+
 func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server.OperationResult {
+	if refusal := refuseBind(req); refusal != nil {
+		return refusal
+	}
 	if req.IsAnonymous() {
 		return operationResult(nil)
 	}
