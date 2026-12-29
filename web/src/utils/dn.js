@@ -57,11 +57,10 @@ export function entryName(dn) {
   return dn ? namingValues(splitDN(dn)[0])[0][1] : '';
 }
 
-/** Tells if two texts name the same entry, apart from the case and the escapes. */
-export function sameDN(a, b) {
-  const form = (dn) => JSON.stringify(splitDN(dn).map((rdn) =>
+/** Returns the same text for all spellings of a DN, apart from the case and the escapes. */
+export function dnKey(dn) {
+  return JSON.stringify(splitDN(dn).map((rdn) =>
     namingValues(rdn).map(([type, value]) => `${type}=${value}`.toLowerCase()).sort()));
-  return form(a) === form(b);
 }
 
 /** Writes a value so that it can stand in a DN (RFC 4514, 2.4). */

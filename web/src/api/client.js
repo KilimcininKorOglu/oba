@@ -54,7 +54,10 @@ class ObaAPI {
       body: JSON.stringify({ dn, password })
     });
 
-    const data = await response.json();
+    // A proxy answers with a page when no server is behind it.
+    const data = await response.json().catch(() => {
+      throw new Error('The server does not answer');
+    });
 
     if (response.ok && data.success && data.token) {
       this.setToken(data.token);
@@ -63,12 +66,31 @@ class ObaAPI {
     return data;
   }
 
+  // The cookie holds the session and only the server can remove it, so a failed
+  // logout is an error: the user is still signed in.
   async logout() {
-    await fetch(`${this.baseURL}/auth/logout`, {
+    const response = await fetch(`${this.baseURL}/auth/logout`, {
       method: 'POST',
       credentials: 'include',
-    }).catch(() => {});
+    });
+    if (!response.ok) throw new Error('Logout failed');
     this.setToken(null);
+  }
+
+  /**
+   * Returns the user of the session cookie, or null without a session. It does not
+   * use send, because a signed-out user is a normal answer here.
+   */
+  async whoAmI() {
+    const response = await fetch(`${this.baseURL}/auth/whoami`, { credentials: 'include' });
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error('The server does not answer');
+    return response.json();
+  }
+
+  async getBaseDN() {
+    const { baseDN } = await this.request('GET', '/config/public');
+    return baseDN;
   }
 
   getHealth() {
@@ -142,8 +164,8 @@ class ObaAPI {
     return this.request('POST', `/entries/${encodeURIComponent(dn)}/unlock`);
   }
 
-  getLockStatus(dn) {
-    return this.request('GET', `/entries/${encodeURIComponent(dn)}/lock-status`);
+  getLockStatuses(dns) {
+    return this.request('POST', '/lock-status', { dns });
   }
 
   compare(dn, attribute, value) {
