@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Plus, Edit, Trash2, ChevronUp, ChevronDown, RefreshCw } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -30,7 +30,7 @@ export default function ACL() {
   const [formData, setFormData] = useState(emptyRule);
   const [deleteIndex, setDeleteIndex] = useState(null);
 
-  const fetchACL = async () => {
+  const fetchACL = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getACL();
@@ -40,11 +40,11 @@ export default function ACL() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     fetchACL();
-  }, []);
+  }, [fetchACL]);
 
   const handlePolicyChange = async (policy) => {
     try {

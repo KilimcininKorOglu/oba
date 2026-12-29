@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, ChevronRight, Trash2, Eye } from 'lucide-react';
 import api from '../api/client';
@@ -19,7 +19,7 @@ export default function Entries() {
   const baseDN = searchParams.get('baseDN') || '';
   const offset = parseInt(searchParams.get('offset') || '0');
 
-  const fetchEntries = async () => {
+  const fetchEntries = useCallback(async () => {
     setLoading(true);
     try {
       const params = { scope: 'one', limit: 20, offset };
@@ -42,11 +42,11 @@ export default function Entries() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [baseDN, offset, setSearchParams, showToast]);
 
   useEffect(() => {
     fetchEntries();
-  }, [baseDN, offset]);
+  }, [fetchEntries]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;

@@ -69,7 +69,7 @@ export default function EntryDetail() {
       }
     };
     fetchEntry();
-  }, [decodedDN]);
+  }, [decodedDN, showToast]);
 
   const handleDelete = async () => {
     try {

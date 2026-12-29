@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download, Trash2, Search } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -7,29 +7,26 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useToast } from '../context/ToastContext';
 import { formatDate } from '../utils/dateFormat';
 
+const pageSize = 100;
+const noFilters = { level: '', source: '', search: '' };
+
+/** Returns the filters that have a value. */
+const filterParams = (filters) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+
 export default function Logs() {
   const { showToast } = useToast();
   const [logs, setLogs] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showClear, setShowClear] = useState(false);
-  const [filters, setFilters] = useState({
-    level: '',
-    source: '',
-    search: ''
-  });
-  const pageSize = 100;
+  const [filters, setFilters] = useState(noFilters); // As typed
+  const [applied, setApplied] = useState(noFilters); // Of the last search
   const [pagination, setPagination] = useState({ offset: 0, total: 0, hasMore: false });
 
-  const fetchLogs = async (offset = 0) => {
+  const fetchLogs = useCallback(async (offset = 0) => {
     setLoading(true);
     try {
-      const params = {};
-      if (filters.level) params.level = filters.level;
-      if (filters.source) params.source = filters.source;
-      if (filters.search) params.search = filters.search;
-      params.limit = pageSize.toString();
-      params.offset = offset.toString();
+      const params = { ...filterParams(applied), limit: pageSize, offset };
 
       const data = await api.getLogs(params);
       
@@ -53,25 +50,29 @@ export default function Logs() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [applied, showToast]);
 
-  const fetchStats = async () => {
+  const fetchStats = useCallback(async () => {
     try {
       const data = await api.getLogStats();
       setStats(data);
-    } catch {
-      // ignore
+    } catch (err) {
+      showToast(err.message, 'error');
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     fetchLogs();
-    fetchStats();
-  }, []);
+  }, [fetchLogs]);
 
+  useEffect(() => {
+    fetchStats();
+  }, [fetchStats]);
+
+  // A new object reads the logs again, also when the filters are the same.
   const handleSearch = (e) => {
     e.preventDefault();
-    fetchLogs(0);
+    setApplied({ ...filters });
   };
 
   const handleClear = async () => {
@@ -92,12 +93,7 @@ export default function Logs() {
 
   const handleExport = async (format) => {
     try {
-      const params = { format };
-      if (filters.level) params.level = filters.level;
-      if (filters.source) params.source = filters.source;
-      if (filters.search) params.search = filters.search;
-
-      const { file, missing } = await api.exportLogs(params);
+      const { file, missing } = await api.exportLogs({ ...filterParams(applied), format });
       if (missing) {
         showToast(`No logs from node ${missing} in the file: it does not answer`, 'warning');
       }

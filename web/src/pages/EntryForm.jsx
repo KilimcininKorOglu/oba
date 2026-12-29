@@ -42,7 +42,7 @@ export default function EntryForm() {
       };
       fetchEntry();
     }
-  }, [isEdit, decodedDN]);
+  }, [isEdit, decodedDN, showToast]);
 
   const addAttribute = () => {
     setAttributes([...attributes, { key: '', values: [''] }]);

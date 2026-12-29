@@ -47,11 +47,12 @@ function formatNumber(num) {
   return num.toString();
 }
 
-function StatCard({ icon: Icon, label, value, color, subValue }) {
+function StatCard(card) {
+  const { label, value, color, subValue } = card;
   return (
     <div className="bg-zinc-800 rounded-lg border border-zinc-700 p-4">
       <div className="flex items-center gap-3 mb-2">
-        <Icon className={`w-5 h-5 ${color}`} />
+        <card.icon className={`w-5 h-5 ${color}`} />
         <span className="text-sm text-zinc-400">{label}</span>
       </div>
       <p className={`text-2xl font-semibold ${color}`}>{value}</p>
@@ -60,10 +61,11 @@ function StatCard({ icon: Icon, label, value, color, subValue }) {
   );
 }
 
-function OperationCard({ icon: Icon, label, count, color }) {
+function OperationCard(card) {
+  const { label, count, color } = card;
   return (
     <div className="flex items-center gap-3 p-3 bg-zinc-700/50 rounded-lg">
-      <Icon className={`w-4 h-4 ${color}`} />
+      <card.icon className={`w-4 h-4 ${color}`} />
       <span className="text-sm text-zinc-300 flex-1">{label}</span>
       <span className="text-sm font-medium text-zinc-100">{formatNumber(count)}</span>
     </div>
