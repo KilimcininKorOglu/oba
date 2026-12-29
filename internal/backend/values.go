@@ -50,7 +50,7 @@ func (b *ObaBackend) attributeTypes() *schema.Schema {
 func (b *ObaBackend) valueKeys(attribute string) func(value string) string {
 	base, _, _ := strings.Cut(attribute, ";")
 	switch b.attributeTypes().GetEffectiveEqualityMatch(base) {
-	case "caseIgnoreMatch", "caseIgnoreIA5Match", "caseIgnoreListMatch", "objectIdentifierMatch", "booleanMatch", "UUIDMatch":
+	case "caseIgnoreMatch", "caseIgnoreIA5Match", "caseIgnoreListMatch", "objectIdentifierMatch", "booleanMatch", "uuidMatch":
 		return foldText
 	case "telephoneNumberMatch", "numericStringMatch":
 		return func(value string) string {

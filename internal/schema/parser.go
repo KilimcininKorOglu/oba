@@ -2,6 +2,7 @@ package schema
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -49,8 +50,19 @@ func nameKeyword(name *string, names *[]string) keyword {
 	}}
 }
 
+// keywordFor returns the keyword of the word. RFC 4512, 4.1: a definition can have
+// extensions, which start with X- and take a value. Other unknown words are wrong.
+func keywordFor(word string, keywords map[string]keyword) (keyword, bool) {
+	word = strings.ToUpper(word)
+	if strings.HasPrefix(word, "X-") {
+		return keyword{takesValue: true, apply: func(string) {}}, true
+	}
+	found, known := keywords[word]
+	return found, known
+}
+
 // parseDefinition reads "( OID KEYWORD value ... )", stores the OID and applies
-// the known keywords. A definition with a wrong form gives the error invalid.
+// the keywords. A definition with a wrong form gives the error invalid.
 func parseDefinition(s string, invalid error, oid *string, keywords map[string]keyword) error {
 	s = strings.TrimSpace(s)
 	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
@@ -67,9 +79,9 @@ func parseDefinition(s string, invalid error, oid *string, keywords map[string]k
 	*oid = tokens[0]
 
 	for i := 1; i < len(tokens); i++ {
-		word, known := keywords[strings.ToUpper(tokens[i])]
+		word, known := keywordFor(tokens[i], keywords)
 		if !known {
-			continue
+			return fmt.Errorf("%w: %s has the unknown word %q", invalid, *oid, tokens[i])
 		}
 		value := ""
 		if word.takesValue {

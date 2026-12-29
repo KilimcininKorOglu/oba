@@ -130,12 +130,8 @@ func addDefinition[T any](value string, parse func(string) (T, error), add func(
 func LoadDefaultSchema() *Schema {
 	s := NewSchema()
 
-	// The order makes the dependencies available when they are needed.
 	for _, load := range []func(*Schema) error{
-		loadDefaultSyntaxes,
-		loadDefaultMatchingRules,
-		loadDefaultAttributeTypes,
-		loadDefaultObjectClasses,
+		loadStandardDefinitions,
 		resolveObjectClassInheritance,
 		resolveAttributeTypeInheritance,
 	} {

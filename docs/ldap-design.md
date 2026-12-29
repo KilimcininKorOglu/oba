@@ -73,6 +73,8 @@ The schema has two parts:
 - **Standard definitions** are in the program. They come from the RFCs, plus the attributes of Oba itself, such as `obaDisabled`. Attributes that only the server uses are operational, so they need no object class.
 - **Own definitions** come from the operator, in a file in the LDIF form of RFC 4512, 4.2 (`directory.schemaFile`). The leader checks them and stores them in the replicated database as a named value, so all servers have the same schema.
 
+The standard definitions come from RFC 4512, 4517, 4519, 4523, 4524, 4530, 5020, 2079, 2307, 2798, 3045, 3296 and 3672. `authPassword` of RFC 3112 is not defined: passwords have one attribute, `userPassword`, and a second one would hold hashes that the login does not use.
+
 An own definition can add attribute types and object classes. It cannot change or remove a standard definition or a stored own definition, because stored entries depend on it. A wrong definition is refused as a whole, with the reason, and the old schema stays.
 
 The schema is always enforced. No setting turns it off.

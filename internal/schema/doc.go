@@ -86,10 +86,10 @@
 // Load schema from LDIF or use built-in defaults:
 //
 //	// Load default schema
-//	schema := schema.LoadDefaults()
+//	s := schema.LoadDefaultSchema()
 //
 //	// Load from LDIF file
-//	schema, err := schema.LoadFromLDIF("/path/to/schema.ldif")
+//	s, err := schema.LoadSchema("/path/to/schema.ldif")
 //
 // # Standard Syntaxes
 //
