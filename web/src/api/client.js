@@ -93,6 +93,18 @@ class ObaAPI {
     return baseDN;
   }
 
+  getSchema() {
+    return this.request('GET', '/schema');
+  }
+
+  addSchemaAttribute(attribute) {
+    return this.request('POST', '/schema/attributes', attribute);
+  }
+
+  deleteSchemaDefinition(oid) {
+    return this.request('DELETE', `/schema/${encodeURIComponent(oid)}`);
+  }
+
   getHealth() {
     return this.request('GET', '/health');
   }

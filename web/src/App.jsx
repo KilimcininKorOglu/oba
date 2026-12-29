@@ -15,6 +15,7 @@ import Search from './pages/Search';
 import Bulk from './pages/Bulk';
 import Compare from './pages/Compare';
 import ACL from './pages/ACL';
+import Schema from './pages/Schema';
 import Config from './pages/Config';
 import Logs from './pages/Logs';
 
@@ -48,6 +49,7 @@ function AppRoutes() {
         <Route path="bulk" element={<Bulk />} />
         <Route path="compare" element={<Compare />} />
         <Route path="acl" element={<ACL />} />
+        <Route path="schema" element={<Schema />} />
         <Route path="config" element={<Config />} />
         <Route path="logs" element={<Logs />} />
       </Route>

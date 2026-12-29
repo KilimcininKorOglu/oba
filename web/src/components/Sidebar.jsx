@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, FolderTree, Users, UsersRound, Search, Layers, GitCompare, Shield, Settings, FileText, LogOut } from 'lucide-react';
+import { LayoutDashboard, FolderTree, Users, UsersRound, Search, Layers, GitCompare, Shield, ListTree, Settings, FileText, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { entryName } from '../utils/dn';
@@ -16,6 +16,7 @@ const navItems = [
 
 const adminItems = [
   { to: '/acl', icon: Shield, label: 'ACL Rules' },
+  { to: '/schema', icon: ListTree, label: 'Schema' },
   { to: '/config', icon: Settings, label: 'Config' },
   { to: '/logs', icon: FileText, label: 'Logs' },
 ];
