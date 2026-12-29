@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import Page from '../components/Page';
@@ -93,7 +93,7 @@ function ClusterServers({ cluster }) {
                 {id}
                 {id === cluster.nodeId && <span className="font-normal text-muted"> (answers this page)</span>}
               </td>
-              <td className="pr-4 font-mono text-sm break-all">{addr}</td>
+              <td className="pr-4 font-mono text-sm wrap-anywhere">{addr.split(/(?=:\d+$)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</td>
               <td className={`capitalize ${id === cluster.leaderId ? 'font-semibold' : ''}`}>{roleOf(id, cluster)}</td>
             </tr>
           ))}
