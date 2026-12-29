@@ -118,7 +118,7 @@ export default function EntryDetail() {
   };
 
   const hasUserPassword = entry?.attributes?.userPassword || entry?.attributes?.objectClass?.some(oc => 
-    ['person', 'inetOrgPerson', 'organizationalPerson', 'account'].includes(oc.toLowerCase())
+    ['person', 'inetorgperson', 'organizationalperson', 'account'].includes(oc.toLowerCase())
   );
 
   if (loading) {
