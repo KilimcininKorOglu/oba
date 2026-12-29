@@ -8,6 +8,7 @@ import { dnKey, entryName } from '../utils/dn';
 
 const maxOptions = 50;
 const dropdownHeight = 250;
+const minDropdownHeight = 160; // With less space below, the list opens above.
 
 /**
  * Selects entries by their DN. The server searches, because a directory can have
@@ -59,7 +60,7 @@ export default function EntrySelect({ base, objectClass, value, onChange, placeh
     if (!isOpen) {
       const rect = containerRef.current.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
-      const openAbove = spaceBelow < dropdownHeight && rect.top > spaceBelow;
+      const openAbove = spaceBelow < minDropdownHeight && rect.top > spaceBelow;
       setDropdownStyle({
         position: 'fixed',
         left: rect.left,
