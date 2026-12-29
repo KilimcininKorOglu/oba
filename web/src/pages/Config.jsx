@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Edit, Check, X } from 'lucide-react';
 import api from '../api/client';
 import Header from '../components/Header';
@@ -13,7 +13,7 @@ const hotReloadableFields = {
   server: ['maxConnections', 'readTimeout', 'writeTimeout'],
   security: ['rateLimit', 'passwordPolicy'],
   'security.rateLimit': ['enabled', 'maxAttempts', 'lockoutDuration'],
-  'security.passwordPolicy': ['enabled', 'minLength', 'requireUppercase', 'requireLowercase', 'requireDigit', 'requireSpecial'],
+  'security.passwordPolicy': ['enabled', 'minLength', 'requireUppercase', 'requireLowercase', 'requireDigit', 'requireSpecial', 'maxAge', 'historyCount'],
   rest: ['rateLimit', 'tokenTTL', 'corsOrigins']
 };
 
@@ -26,7 +26,7 @@ export default function Config() {
   const [editField, setEditField] = useState(null);
   const [editValue, setEditValue] = useState('');
 
-  const fetchConfig = async () => {
+  const fetchConfig = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getConfig();
@@ -36,11 +36,11 @@ export default function Config() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     fetchConfig();
-  }, []);
+  }, [fetchConfig]);
 
   const handleReload = async () => {
     try {
