@@ -1,355 +1,110 @@
-// Package server provides the LDAP server implementation.
 package server
 
 import (
+	"context"
 	"crypto/rand"
-	"encoding/base64"
-	"encoding/binary"
-	"errors"
-	"strings"
-	"sync"
-	"time"
+	"crypto/sha256"
+	"math"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
 
-// Paging errors.
-var (
-	// ErrInvalidCookie is returned when the paging cookie is invalid or expired.
-	ErrInvalidCookie = errors.New("server: invalid or expired paging cookie")
+// maxPagedSearches is how many paged searches a connection can have open. One
+// more closes the oldest (RFC 2696, 3).
+const maxPagedSearches = 8
 
-	// ErrInvalidPageSize is returned when the requested page size is out of range.
-	ErrInvalidPageSize = errors.New("server: invalid page size")
-	// ErrCookieMismatch is returned when the cookie doesn't match the search parameters.
-	ErrCookieMismatch = errors.New("server: cookie does not match search parameters")
-)
-
-// PagedSearchState holds the state for a paged search operation.
-// This state is stored server-side and referenced by an opaque cookie.
-type PagedSearchState struct {
-	// ID is the unique identifier for this search state.
-	ID string
-	// BaseDN is the base DN of the search.
-	BaseDN string
-	// Scope is the search scope.
-	Scope ldap.SearchScope
-	// Filter is the search filter (stored as string representation for comparison).
-	FilterStr string
-	// Attributes is the list of requested attributes.
-	Attributes []string
-	// TypesOnly indicates whether only attribute types should be returned.
-	TypesOnly bool
-	// Position is the current position in the result set.
-	Position int
-	// TotalCount is the total number of matching entries.
-	TotalCount int
-	// Results holds all matching entries for this search.
-	Results []*SearchEntry
-	// CreatedAt is when this state was created.
-	CreatedAt time.Time
-	// LastAccessed is when this state was last accessed.
-	LastAccessed time.Time
+// Pages gives the result of a search in parts.
+type Pages interface {
+	// Next returns the next entries, at most size of them. It returns false when
+	// the search is over, also because of an error in the result.
+	Next(ctx context.Context, size int) (result *SearchResult, more bool)
+	// Size returns how many entries the search found.
+	Size() int
 }
 
-// PagedSearchManager manages paged search states.
-type PagedSearchManager struct {
-	// states maps cookie IDs to search states.
-	states map[string]*PagedSearchState
-	// mu protects concurrent access to states.
-	mu sync.RWMutex
-	// stateTimeout is how long a state is valid.
-	stateTimeout time.Duration
-	// maxStates is the maximum number of concurrent paged searches.
-	maxStates int
+// requestKey tells if two search requests are the same.
+type requestKey [sha256.Size]byte
+
+// pagedSearch is a search whose client has not read all pages.
+type pagedSearch struct {
+	cookie  string
+	request requestKey
+	pages   Pages
 }
 
-// PagedSearchManagerConfig holds configuration for the PagedSearchManager.
-type PagedSearchManagerConfig struct {
-	// StateTimeout is how long a paged search state is valid (default: 5 minutes).
-	StateTimeout time.Duration
-	// MaxStates is the maximum number of concurrent paged searches (default: 1000).
-	MaxStates int
+// pagedSearches holds the open paged searches of a connection, the oldest first.
+// So a cookie is worth nothing on another connection. Only the worker uses it.
+type pagedSearches struct {
+	open []pagedSearch
 }
 
-// DefaultPagedSearchManagerConfig returns the default configuration.
-func DefaultPagedSearchManagerConfig() *PagedSearchManagerConfig {
-	return &PagedSearchManagerConfig{
-		StateTimeout: 5 * time.Minute,
-		MaxStates:    1000,
+// add keeps a search and returns the cookie for its next page.
+func (p *pagedSearches) add(request requestKey, pages Pages) []byte {
+	if len(p.open) == maxPagedSearches {
+		p.open = slices.Delete(p.open, 0, 1)
 	}
+	cookie := rand.Text()
+	p.open = append(p.open, pagedSearch{cookie: cookie, request: request, pages: pages})
+	return []byte(cookie)
 }
 
-// NewPagedSearchManager creates a new PagedSearchManager.
-func NewPagedSearchManager(config *PagedSearchManagerConfig) *PagedSearchManager {
-	if config == nil {
-		config = DefaultPagedSearchManagerConfig()
-	}
-
-	mgr := &PagedSearchManager{
-		states:       make(map[string]*PagedSearchState),
-		stateTimeout: config.StateTimeout,
-		maxStates:    config.MaxStates,
-	}
-
-	// Start cleanup goroutine
-	go mgr.cleanupLoop()
-
-	return mgr
-}
-
-// CreateState creates a new paged search state and returns its cookie.
-func (m *PagedSearchManager) CreateState(
-	baseDN string,
-	scope ldap.SearchScope,
-	filterStr string,
-	attributes []string,
-	typesOnly bool,
-	results []*SearchEntry,
-) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// Check if we've reached the maximum number of states
-	if len(m.states) >= m.maxStates {
-		// Try to clean up expired states first
-		m.cleanupExpiredLocked()
-		if len(m.states) >= m.maxStates {
-			return "", errors.New("server: maximum number of paged searches reached")
-		}
-	}
-
-	// Generate a unique ID
-	id, err := generateCookieID()
-	if err != nil {
-		return "", err
-	}
-
-	now := time.Now()
-	state := &PagedSearchState{
-		ID:           id,
-		BaseDN:       baseDN,
-		Scope:        scope,
-		FilterStr:    filterStr,
-		Attributes:   attributes,
-		TypesOnly:    typesOnly,
-		Position:     0,
-		TotalCount:   len(results),
-		Results:      results,
-		CreatedAt:    now,
-		LastAccessed: now,
-	}
-
-	m.states[id] = state
-
-	return id, nil
-}
-
-// GetState retrieves a paged search state by its cookie ID.
-func (m *PagedSearchManager) GetState(cookieID string) (*PagedSearchState, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	state, ok := m.states[cookieID]
-	if !ok {
-		return nil, ErrInvalidCookie
-	}
-
-	// Check if state has expired
-	if time.Since(state.LastAccessed) > m.stateTimeout {
-		delete(m.states, cookieID)
-		return nil, ErrInvalidCookie
-	}
-
-	// Update last accessed time
-	state.LastAccessed = time.Now()
-
-	return state, nil
-}
-
-// UpdatePosition updates the position in a paged search state.
-func (m *PagedSearchManager) UpdatePosition(cookieID string, newPosition int) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	state, ok := m.states[cookieID]
-	if !ok {
-		return ErrInvalidCookie
-	}
-
-	state.Position = newPosition
-	state.LastAccessed = time.Now()
-
-	return nil
-}
-
-// DeleteState removes a paged search state.
-func (m *PagedSearchManager) DeleteState(cookieID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	delete(m.states, cookieID)
-}
-
-// cleanupLoop periodically cleans up expired states.
-func (m *PagedSearchManager) cleanupLoop() {
-	ticker := time.NewTicker(m.stateTimeout / 2)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		m.mu.Lock()
-		m.cleanupExpiredLocked()
-		m.mu.Unlock()
-	}
-}
-
-// cleanupExpiredLocked removes expired states. Must be called with lock held.
-func (m *PagedSearchManager) cleanupExpiredLocked() {
-	now := time.Now()
-	for id, state := range m.states {
-		if now.Sub(state.LastAccessed) > m.stateTimeout {
-			delete(m.states, id)
-		}
-	}
-}
-
-// generateCookieID generates a unique cookie ID.
-func generateCookieID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-// EncodeCookie encodes a cookie ID into a cookie byte slice.
-// The cookie format is: [version(1)] [id_length(2)] [id(n)]
-func EncodeCookie(cookieID string) []byte {
-	idBytes := []byte(cookieID)
-	cookie := make([]byte, 3+len(idBytes))
-	cookie[0] = 1                                                 // Version 1
-	binary.BigEndian.PutUint16(cookie[1:3], uint16(len(idBytes))) // #nosec G115 -- generateCookieID makes IDs of 22 bytes
-	copy(cookie[3:], idBytes)
-	return cookie
-}
-
-// DecodeCookie decodes a cookie byte slice into a cookie ID.
-func DecodeCookie(cookie []byte) (string, error) {
-	if len(cookie) < 3 {
-		return "", ErrInvalidCookie
-	}
-
-	version := cookie[0]
-	if version != 1 {
-		return "", ErrInvalidCookie
-	}
-
-	idLen := binary.BigEndian.Uint16(cookie[1:3])
-	if len(cookie) < 3+int(idLen) {
-		return "", ErrInvalidCookie
-	}
-
-	return string(cookie[3 : 3+idLen]), nil
-}
-
-// ValidateSearchParameters checks if the search parameters match the stored state.
-func (s *PagedSearchState) ValidateSearchParameters(
-	baseDN string,
-	scope ldap.SearchScope,
-	filterStr string,
-	attributes []string,
-	typesOnly bool,
-) error {
-	if s.BaseDN != baseDN {
-		return ErrCookieMismatch
-	}
-	if s.Scope != scope {
-		return ErrCookieMismatch
-	}
-	if s.FilterStr != filterStr {
-		return ErrCookieMismatch
-	}
-	if s.TypesOnly != typesOnly {
-		return ErrCookieMismatch
-	}
-	// Note: We don't validate attributes as clients may request different attributes
-	// for different pages (though this is unusual).
-
-	return nil
-}
-
-// GetPage returns a page of results starting from the current position.
-// Returns the entries for this page and whether there are more results.
-func (s *PagedSearchState) GetPage(pageSize int) ([]*SearchEntry, bool) {
-	if s.Position >= len(s.Results) {
+// take removes the search with this cookie and returns it. Each cookie is good
+// for one request. It returns false when there is none, and when the request is
+// not the one that began the search.
+func (p *pagedSearches) take(cookie []byte, request requestKey) (Pages, bool) {
+	i := slices.IndexFunc(p.open, func(s pagedSearch) bool { return s.cookie == string(cookie) })
+	if i < 0 {
 		return nil, false
 	}
-
-	end := min(s.Position+pageSize, len(s.Results))
-
-	entries := s.Results[s.Position:end]
-	hasMore := end < len(s.Results)
-
-	return entries, hasMore
+	found := p.open[i]
+	p.open = slices.Delete(p.open, i, i+1)
+	return found.pages, found.request == request
 }
 
-// filterToString converts a search filter to a string for comparison.
-// This is a simple representation for state validation.
-func filterToString(f *ldap.SearchFilter) string {
-	if f == nil {
-		return "(objectClass=*)"
+// searchPage answers a search with one page of its result.
+func (c *Connection) searchPage(msg *request, req *ldap.SearchRequest, page *PagedResultsControl) *SearchResult {
+	key := requestKey(sha256.Sum256(msg.Operation.Data))
+	if len(page.Cookie) == 0 {
+		if req.SizeLimit > 0 && int64(page.Size) >= int64(req.SizeLimit) {
+			return c.handler.HandleSearch(msg.ctx, c, req) // One page holds it all (RFC 2696, 3).
+		}
+		req.Paged = true
+		result := c.handler.HandleSearch(msg.ctx, c, req)
+		if result.Pages != nil {
+			return c.nextPage(msg, key, result.Pages, page.Size)
+		}
+		if result.ResultCode == ldap.ResultSuccess { // It has no more than one page.
+			result.addControl(PagedResultsOID, &PagedResultsControl{Size: estimate(len(result.Entries))})
+		}
+		return result
 	}
 
-	switch f.Type {
-	case ldap.FilterTagAnd:
-		return "(&" + filtersToString(f.Children) + ")"
-	case ldap.FilterTagOr:
-		return "(|" + filtersToString(f.Children) + ")"
-	case ldap.FilterTagNot:
-		return "(!" + filterToString(f.Child) + ")"
-	case ldap.FilterTagPresent:
-		return "(" + f.Attribute + "=*)"
-	case ldap.FilterTagSubstrings:
-		return "(" + f.Attribute + "=" + substringsToString(f.Substrings) + ")"
+	pages, open := c.paged.take(page.Cookie, key)
+	switch {
+	case !open:
+		return refuseSearch(ldap.ResultUnwillingToPerform, "the paged search is not open")
+	case page.Size == 0: // The client wants no more pages.
+		result := &SearchResult{}
+		result.addControl(PagedResultsOID, &PagedResultsControl{})
+		return result
 	}
-
-	operator, known := comparisonOperators[f.Type]
-	if !known {
-		return "(unknown)"
-	}
-	return "(" + f.Attribute + operator + string(f.Value) + ")"
+	return c.nextPage(msg, key, pages, page.Size)
 }
 
-var comparisonOperators = map[int]string{
-	ldap.FilterTagEquality:       "=",
-	ldap.FilterTagGreaterOrEqual: ">=",
-	ldap.FilterTagLessOrEqual:    "<=",
-	ldap.FilterTagApproxMatch:    "~=",
+// nextPage reads a page. A first request with the size 0 names no size, so it
+// gets everything.
+func (c *Connection) nextPage(msg *request, key requestKey, pages Pages, size int32) *SearchResult {
+	if size == 0 {
+		size = math.MaxInt32
+	}
+	result, more := pages.Next(msg.ctx, int(size))
+	response := &PagedResultsControl{Size: estimate(pages.Size())}
+	if more && msg.ctx.Err() == nil {
+		response.Cookie = c.paged.add(key, pages)
+	}
+	result.addControl(PagedResultsOID, response)
+	return result
 }
 
-func filtersToString(filters []*ldap.SearchFilter) string {
-	var sb strings.Builder
-	for _, f := range filters {
-		sb.WriteString(filterToString(f))
-	}
-	return sb.String()
-}
-
-func substringsToString(s *ldap.SubstringComponents) string {
-	if s == nil {
-		return ""
-	}
-	var sb strings.Builder
-	sb.Write(s.Initial)
-	sb.WriteString("*")
-	for _, part := range s.Any {
-		sb.Write(part)
-		sb.WriteString("*")
-	}
-	sb.Write(s.Final)
-	return sb.String()
-}
-
-// FilterToString exports the filterToString function for use in handlers.
-func FilterToString(f *ldap.SearchFilter) string {
-	return filterToString(f)
-}
+func estimate(entries int) int32 { return int32(min(entries, math.MaxInt32)) } // #nosec G115 -- min keeps it in the range

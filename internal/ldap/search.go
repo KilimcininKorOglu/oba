@@ -157,6 +157,10 @@ type SearchRequest struct {
 	Filter *SearchFilter
 	// Attributes is the list of attributes to return (empty = all user attributes)
 	Attributes []string
+
+	// Paged tells that the client reads the result in pages (RFC 2696). It comes
+	// from a control and not from the operation.
+	Paged bool
 }
 
 // Errors for SearchRequest parsing

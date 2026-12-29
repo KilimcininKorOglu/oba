@@ -46,7 +46,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		WithSubschemaSubentry(backend.SubschemaDN).
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
-		WithSupportedControls(server.PersistentSearchOID).
+		WithSupportedControls(server.SupportedControls()...).
 		WithSupportedFeatures(allOperationalOID, trueFalseFiltersOID, languageTagsOID, languageRangesOID))
 
 	h.SetUserCheck(handlers.checkUser)
@@ -159,18 +159,26 @@ func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
 
 func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 	session := h.backend.As(conn.BindDN())
-	entries, err := session.Search(ctx, backend.SearchRequest{
+	request := backend.SearchRequest{
 		BaseDN:    req.BaseObject,
 		Scope:     storage.Scope(req.Scope),
 		Filter:    convertSearchFilter(req.Filter),
 		SizeLimit: req.SizeLimit,
 		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
-	})
-	if err == nil && len(entries) == 0 && req.BaseObject != "" {
+	}
+	if req.Paged {
+		return h.searchPages(ctx, conn.BindDN(), request, req)
+	}
+	entries, err := session.Search(ctx, request)
+	if err == nil && len(entries) == 0 {
 		err = checkBase(ctx, session, req.BaseObject)
 	}
+	return h.searchResult(session, req, entries, err)
+}
 
-	// A search that ends at a limit has entries and an error.
+// searchResult makes the result of a search. A search that ends at a limit has
+// entries and an error.
+func (h *ldapHandlers) searchResult(session *backend.Session, req *ldap.SearchRequest, entries []*backend.Entry, err error) *server.SearchResult {
 	result := &server.SearchResult{OperationResult: *resultFor(session, req.BaseObject, err)}
 	selection := h.backend.Select(req.Attributes...)
 	for _, entry := range entries {
@@ -179,10 +187,45 @@ func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req 
 	return result
 }
 
+// searchPages begins a search whose result the client reads in pages.
+func (h *ldapHandlers) searchPages(ctx context.Context, user string, request backend.SearchRequest, req *ldap.SearchRequest) *server.SearchResult {
+	session := h.backend.As(user)
+	found, err := session.Find(ctx, request)
+	if err == nil && found.Size() == 0 {
+		err = checkBase(ctx, session, req.BaseObject)
+	}
+	if err != nil || found.Size() == 0 {
+		return h.searchResult(session, req, nil, err)
+	}
+	return &server.SearchResult{Pages: &searchPages{handlers: h, user: user, req: req, found: found}}
+}
+
+// searchPages gives the pages of a search. Each page follows the rights and the
+// account state that the user has at that time.
+type searchPages struct {
+	handlers *ldapHandlers
+	user     string
+	req      *ldap.SearchRequest
+	found    *backend.ResultSet
+}
+
+// Size implements server.Pages.
+func (p *searchPages) Size() int { return p.found.Size() }
+
+// Next implements server.Pages.
+func (p *searchPages) Next(ctx context.Context, size int) (*server.SearchResult, bool) {
+	session := p.handlers.backend.As(p.user)
+	entries, more, err := p.found.Next(ctx, session, size)
+	return p.handlers.searchResult(session, p.req, entries, err), more
+}
+
 // checkBase returns ErrEntryNotFound for a search base that is missing. A base
 // that the user may not find gives the same answer, unless the user may find an
 // entry below it, because the name of that entry tells of the base.
 func checkBase(ctx context.Context, session *backend.Session, dn string) error {
+	if dn == "" { // The root of the tree is always there.
+		return nil
+	}
 	exists, err := session.Exists(dn)
 	if err != nil || exists {
 		return err

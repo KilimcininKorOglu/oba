@@ -72,6 +72,8 @@ type Connection struct {
 	requests *requests
 	// persistent waits for the persistent searches, which run beside the worker
 	persistent sync.WaitGroup
+	// paged holds the searches whose client has not read all pages
+	paged pagedSearches
 	// lastWrite is the end of every write when the server stops, else zero
 	lastWrite time.Time
 }
@@ -234,7 +236,7 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls: []string{PersistentSearchOID}, interruptible: true,
+		controls: []string{PersistentSearchOID, PagedResultsOID}, interruptible: true,
 	},
 	ldap.ApplicationAddRequest:      {handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse},
 	ldap.ApplicationDelRequest:      {handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse},
@@ -272,8 +274,10 @@ func (c *Connection) refuseControl(msg *request, op operation, oid string) *ldap
 	return answer
 }
 
-// setUser sets the user whose rights the next operations have.
+// setUser sets the user whose rights the next operations have. The paged searches
+// of the last user end.
 func (c *Connection) setUser(bindDN string, authenticated bool) {
+	c.paged = pagedSearches{}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.bindDN = bindDN
@@ -323,96 +327,6 @@ func (c *Connection) handleBind(msg *request) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 	return c.createBindResponse(msg.MessageID, result)
-}
-
-// handleSearch handles a search request.
-func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
-	start := time.Now()
-
-	req, err := ldap.ParseSearchRequest(msg.Operation.Data)
-	if err != nil {
-		c.logger.Warn("search request parse error",
-			"error", err.Error(),
-			"message_id", msg.MessageID)
-		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid search request")
-	}
-
-	c.logger.Debug("search request",
-		"base_dn", req.BaseObject,
-		"scope", req.Scope.String(),
-		"size_limit", req.SizeLimit,
-		"time_limit", req.TimeLimit,
-		"message_id", msg.MessageID)
-
-	psCtrl, err := FindPersistentSearchControl(msg.Controls)
-	if err != nil {
-		c.logger.Warn("persistent search control parse error",
-			"error", err.Error(),
-			"message_id", msg.MessageID)
-		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid persistent search control")
-	}
-	if psCtrl != nil && c.persistentSearchHandler != nil {
-		c.startPersistentSearch(msg, req, psCtrl)
-		return nil // The search sends its own responses.
-	}
-	if psCtrl != nil && psCtrl.Criticality {
-		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "", "persistent search not supported")
-	}
-
-	// Call the handler
-	result := c.handler.HandleSearch(msg.ctx, c, req)
-
-	if err := c.sendEntries(msg, result.Entries); err != nil {
-		c.logger.Info("search ended early",
-			"base_dn", req.BaseObject,
-			"reason", err.Error(),
-			"duration_ms", time.Since(start).Milliseconds())
-		return nil
-	}
-
-	// Log search completion
-	if result.ResultCode == ldap.ResultSuccess {
-		c.logger.Info("search completed",
-			"base_dn", req.BaseObject,
-			"scope", req.Scope.String(),
-			"results", len(result.Entries),
-			"duration_ms", time.Since(start).Milliseconds())
-	} else {
-		c.logger.Warn("search failed",
-			"base_dn", req.BaseObject,
-			"scope", req.Scope.String(),
-			"result_code", result.ResultCode.String(),
-			"error", result.DiagnosticMessage,
-			"duration_ms", time.Since(start).Milliseconds())
-	}
-
-	// Return the search done response
-	return c.createSearchDoneResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
-}
-
-// startPersistentSearch lets a persistent search run beside the worker.
-func (c *Connection) startPersistentSearch(msg *request, req *ldap.SearchRequest, ctrl *PersistentSearchControl) {
-	c.logger.Info("starting persistent search",
-		"base_dn", req.BaseObject,
-		"scope", req.Scope.String(),
-		"changes_only", ctrl.ChangesOnly,
-		"message_id", msg.MessageID)
-	msg.detached = true
-	c.persistent.Go(func() {
-		defer c.requests.finish(msg)
-		c.persistentSearchHandler.Handle(c, msg, req, ctrl)
-	})
-}
-
-// sendEntries sends the results of a search. It returns an error when the search
-// was stopped or the connection has ended.
-func (c *Connection) sendEntries(msg *request, entries []*SearchEntry) error {
-	for _, entry := range entries {
-		if err := c.send(msg, c.createSearchEntryResponse(msg.MessageID, entry)); err != nil {
-			return err
-		}
-	}
-	return msg.ctx.Err()
 }
 
 // handleAdd handles an add request.

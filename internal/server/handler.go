@@ -34,6 +34,11 @@ type SearchResult struct {
 	OperationResult
 	// Entries contains the search result entries
 	Entries []*SearchEntry
+	// Pages replaces Entries for a request with Paged. A handler can also give all
+	// entries at once.
+	Pages Pages
+
+	controls []ldap.Control // Go with the last response.
 }
 
 // BindResult represents the result of a bind operation.

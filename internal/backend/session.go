@@ -130,35 +130,56 @@ type SearchRequest struct {
 // found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded. The search stops
 // with the error of ctx when ctx ends.
 func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, error) {
+	var results []*Entry
+	err := s.search(ctx, req, func(_ schema.Key, entry *Entry) { results = append(results, entry) })
+	return results, err
+}
+
+// search calls found for each entry of the result.
+func (s *Session) search(ctx context.Context, req SearchRequest, found func(schema.Key, *Entry)) error {
 	base, err := s.backend.ParseDN(req.BaseDN)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var deadline time.Time
-	if req.TimeLimit > 0 {
-		deadline = time.Now().Add(req.TimeLimit)
-	}
-
+	limit := startTimeLimit(req.TimeLimit)
 	evaluator := filter.NewEvaluator(s.backend.attributeTypes())
-	var results []*Entry
-	err = s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
-		if err := ctx.Err(); err != nil {
+	count := 0
+	return s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
+		if err := limit.check(ctx); err != nil {
 			return err
-		}
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			return ErrTimeLimitExceeded
 		}
 		entry := s.show(stored, req.Filter, evaluator)
 		if entry == nil {
 			return nil
 		}
-		if req.SizeLimit > 0 && len(results) == req.SizeLimit {
+		if req.SizeLimit > 0 && count == req.SizeLimit {
 			return ErrSizeLimitExceeded
 		}
-		results = append(results, entry)
+		count++
+		found(stored.Key, entry)
 		return nil
 	})
-	return results, err
+}
+
+// timeLimit is the time when a search has to end, or zero for none.
+type timeLimit time.Time
+
+func startTimeLimit(duration time.Duration) timeLimit {
+	if duration <= 0 {
+		return timeLimit{}
+	}
+	return timeLimit(time.Now().Add(duration))
+}
+
+// check returns the reason to stop a search, or nil.
+func (l timeLimit) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if end := time.Time(l); !end.IsZero() && time.Now().After(end) {
+		return ErrTimeLimitExceeded
+	}
+	return nil
 }
 
 // Get returns the entry dn as the user may see it. An entry that the user may

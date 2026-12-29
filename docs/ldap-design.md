@@ -88,6 +88,19 @@ A search with an empty base and the scope `base` reads the root DSE (RFC 4512, 5
 - `supportedControl`, `supportedExtension` and `supportedFeatures` name only what the server does. A new control, operation or feature is added there together with its code.
 - A search below the root does not find the root DSE. The scope `one` holds only entries with a name of one part, such as `o=company`. A client finds the top entries of the server in `namingContexts`.
 
+### Paged Results
+
+A client can read the result of a search in pages (RFC 2696). The first page fixes the list of entries. The server keeps only their names, and reads the entries for each page.
+
+- The open search belongs to the connection. Its cookie is worth nothing on another connection, and so also nothing on another server of a cluster. A bind ends all paged searches of the connection.
+- A cookie is random and good for one request. The request must be the same as the first one, except for the page size. Any other cookie or request gets `unwillingToPerform`, and a search whose cookie came with another request ends.
+- A connection has at most 8 open paged searches. One more ends the oldest.
+- Each page follows the access rules and the account state of its own time. An entry that was deleted, or that does not match any more, is left out. A new entry does not appear.
+- The size limit of the request holds for all pages together. The page that reaches it ends the search with `sizeLimitExceeded`. A page size that is not below the size limit has no effect. The time limit holds for each page.
+- The size in the response is the number of entries that the user could find at the start. It never counts entries that the access rules hide.
+- The page size 0 with a cookie ends the search. The page size 0 without a cookie asks for all entries at once.
+- A persistent search has no pages. It ignores the control, and refuses it when it is critical.
+
 ## Schema
 
 ### Definitions
