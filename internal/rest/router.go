@@ -19,7 +19,7 @@ type Route struct {
 type Router struct {
 	routes     []Route
 	middleware []Middleware
-	notFound   http.HandlerFunc
+	protection []Middleware
 }
 
 // Middleware is a function that wraps an http.Handler.
@@ -27,15 +27,19 @@ type Middleware func(http.Handler) http.Handler
 
 // NewRouter creates a new router.
 func NewRouter() *Router {
-	return &Router{
-		routes:   make([]Route, 0),
-		notFound: defaultNotFound,
-	}
+	return &Router{}
 }
 
-// Use adds middleware to the router.
+// Use adds middleware that sees every request.
 func (r *Router) Use(mw Middleware) {
 	r.middleware = append(r.middleware, mw)
+}
+
+// Protect adds middleware that runs after the one of Use and only before a
+// route. An answer of the router itself, such as 404, shows no data and needs no
+// login.
+func (r *Router) Protect(mw Middleware) {
+	r.protection = append(r.protection, mw)
 }
 
 // Handle registers a route.
@@ -72,42 +76,68 @@ func (r *Router) DELETE(pattern string, handler http.HandlerFunc) {
 	r.Handle(http.MethodDelete, pattern, handler)
 }
 
-// OPTIONS registers an OPTIONS route.
-func (r *Router) OPTIONS(pattern string, handler http.HandlerFunc) {
-	r.Handle(http.MethodOptions, pattern, handler)
-}
-
-// ServeHTTP implements http.Handler.
+// ServeHTTP implements http.Handler. No answer may stay in a cache, because each
+// one depends on the rights of the user and on the present data.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	handler, params := r.find(req)
-	if handler == nil {
-		r.notFound(w, req)
-		return
-	}
-	for _, v := range slices.Backward(r.middleware) {
-		handler = v(handler)
-	}
-	handler.ServeHTTP(w, req.WithContext(withParams(req.Context(), params)))
+	wrap(handler, r.middleware).ServeHTTP(w, req.WithContext(withParams(req.Context(), params)))
 }
 
-// find returns the handler of the request and the parameters in its path. A
-// browser asks with OPTIONS before it sends a request to another origin. No
-// route answers that, but the CORS middleware does.
+func wrap(handler http.Handler, middleware []Middleware) http.Handler {
+	for _, mw := range slices.Backward(middleware) {
+		handler = mw(handler)
+	}
+	return handler
+}
+
+// find returns the handler of the request and the parameters in its path. A GET
+// route also answers HEAD: net/http sends the header and drops the content
+// (RFC 9110, 9.3.2).
 func (r *Router) find(req *http.Request) (http.Handler, map[string]string) {
+	var methods []string // The methods of the path, without the one of the request.
 	for _, route := range r.routes {
-		if route.Method != req.Method && req.Method != http.MethodOptions {
-			continue
-		}
 		params, ok := matchPattern(route.Pattern, req.URL.EscapedPath())
 		if !ok {
 			continue
 		}
-		if route.Method != req.Method {
-			return r.notFound, params
+		if route.Method == req.Method || (route.Method == http.MethodGet && req.Method == http.MethodHead) {
+			return wrap(route.Handler, r.protection), params
 		}
-		return route.Handler, params
+		methods = append(methods, route.Method)
 	}
-	return nil, nil
+	if len(methods) == 0 {
+		return http.HandlerFunc(notFound), nil
+	}
+	return r.withoutRoute(methods), nil
+}
+
+// withoutRoute answers a request for a path that has routes only for the other
+// methods. It tells which ones, and OPTIONS asks for nothing else (RFC 9110,
+// 9.1 and 9.3.7). A browser sends OPTIONS before a request to another origin.
+func (r *Router) withoutRoute(methods []string) http.Handler {
+	if slices.Contains(methods, http.MethodGet) {
+		methods = append(methods, http.MethodHead)
+	}
+	allow := strings.Join(append(methods, http.MethodOptions), ", ")
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Allow", allow)
+		switch {
+		case req.Method == http.MethodOptions:
+			w.WriteHeader(http.StatusNoContent)
+		case r.implements(req.Method):
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "this endpoint allows only "+allow)
+		default:
+			writeError(w, http.StatusNotImplemented, "not_implemented", "unknown method")
+		}
+	})
+}
+
+// implements tells if any path has the method.
+func (r *Router) implements(method string) bool {
+	return method == http.MethodHead || slices.ContainsFunc(r.routes, func(route Route) bool {
+		return route.Method == method
+	})
 }
 
 type paramsKey struct{}
@@ -156,6 +186,6 @@ func matchPattern(pattern, path string) (map[string]string, bool) {
 	return params, true
 }
 
-func defaultNotFound(w http.ResponseWriter, r *http.Request) {
+func notFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 }

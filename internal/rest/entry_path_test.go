@@ -37,7 +37,7 @@ func TestPathNamesOneEntry(t *testing.T) {
 			status             int
 		}{
 			{http.MethodPatch, path, replaceBody("description", name), http.StatusOK},
-			{http.MethodPut, path, replaceBody("l", name), http.StatusOK},
+			{http.MethodPatch, path, replaceBody("l", name), http.StatusOK},
 			{http.MethodPost, path + "/disable", "", http.StatusOK},
 			{http.MethodPost, path + "/unlock", "", http.StatusOK},
 			{http.MethodGet, path + "/lock-status", "", http.StatusOK},

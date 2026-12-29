@@ -85,8 +85,8 @@ func TestUserCannotChangeOtherEntries(t *testing.T) {
 	alice := requestsOf(t, s, bulkTestDN)
 	for _, tt := range []struct{ name, method, path, body string }{
 		{"add", http.MethodPost, "/api/v1/entries", "{" + carolBody + "}"},
-		{"put", http.MethodPut, entryPath(accessTestBob), replaceBody("cn", "Mallory")},
-		{"patch", http.MethodPatch, entryPath(accessTestBob), replaceBody("userPassword", "Mallory-1")},
+		{"cn", http.MethodPatch, entryPath(accessTestBob), replaceBody("cn", "Mallory")},
+		{"password", http.MethodPatch, entryPath(accessTestBob), replaceBody("userPassword", "Mallory-1")},
 		{"delete", http.MethodDelete, entryPath(accessTestBob), ""},
 		{"move", http.MethodPost, entryPath(accessTestBob) + "/move", `{"newRDN":"uid=robert","deleteOldRDN":true}`},
 		{"disable", http.MethodPost, entryPath(accessTestBob) + "/disable", ""},

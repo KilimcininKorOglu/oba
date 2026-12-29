@@ -41,7 +41,7 @@ func TestPreflightIsAnswered(t *testing.T) {
 		{"/api/v1/config/logging", "https://app.example.com", http.StatusNoContent, "https://app.example.com"},
 		{entryPath(accessTestBob), "https://app.example.com", http.StatusNoContent, "https://app.example.com"},
 		{"/api/v1/config/logging", "https://evil.example.com", http.StatusNoContent, ""},
-		{"/api/v1/no-such-path", "https://app.example.com", http.StatusNotFound, ""},
+		{"/api/v1/no-such-path", "https://app.example.com", http.StatusNotFound, "https://app.example.com"},
 	} {
 		r := httptest.NewRequest(http.MethodOptions, tt.path, nil)
 		r.Header.Set("Origin", tt.origin)

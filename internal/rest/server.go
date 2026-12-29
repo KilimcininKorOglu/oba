@@ -102,7 +102,6 @@ func (s *Server) setupRoutes() {
 
 	s.router.GET("/api/v1/entries/{dn}", s.handlers.HandleGetEntry)
 	s.router.POST("/api/v1/entries", s.handlers.HandleAddEntry)
-	s.router.PUT("/api/v1/entries/{dn}", s.handlers.HandleModifyEntry)
 	s.router.PATCH("/api/v1/entries/{dn}", s.handlers.HandleModifyEntry)
 	s.router.DELETE("/api/v1/entries/{dn}", s.handlers.HandleDeleteEntry)
 	s.router.POST("/api/v1/entries/{dn}/move", s.handlers.HandleModifyDN)
@@ -168,7 +167,7 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(CORSMiddleware(s.GetCORSOrigins))
 	s.router.Use(RateLimitMiddleware(s.GetRateLimit))
 
-	s.router.Use(AuthMiddleware(s.auth, []string{
+	s.router.Protect(AuthMiddleware(s.auth, []string{
 		"/api/v1/health",
 		"/api/v1/auth/bind",
 		"/api/v1/auth/logout",
@@ -178,7 +177,7 @@ func (s *Server) setupMiddleware() {
 
 	// Admin-only endpoints
 	if len(s.config.AdminDNs) > 0 {
-		s.router.Use(AdminOnlyMiddleware(s.backend, s.config.AdminDNs, []string{
+		s.router.Protect(AdminOnlyMiddleware(s.backend, s.config.AdminDNs, []string{
 			"/api/v1/acl",
 			"/api/v1/config",
 			membersPath,

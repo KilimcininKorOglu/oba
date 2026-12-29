@@ -426,7 +426,7 @@ func modifications(changes []ModifyChange) ([]backend.Modification, error) {
 	return converted, nil
 }
 
-// HandleModifyEntry handles PUT/PATCH /api/v1/entries/{dn}
+// HandleModifyEntry handles PATCH /api/v1/entries/{dn}
 func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 	h.modifyCount.Add(1)

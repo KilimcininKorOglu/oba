@@ -72,6 +72,13 @@ Exception: Streaming search uses NDJSON (Newline Delimited JSON):
 Content-Type: application/x-ndjson
 ```
 
+### Methods
+
+- HEAD works on every GET endpoint. It gives the same status and headers without the content.
+- A method that the path does not have gives `405 Method Not Allowed`. The `Allow` header lists the methods of the path.
+- A method that no endpoint has gives `501 Not Implemented`.
+- Every answer has `Cache-Control: no-store`, because it holds directory data or a token.
+
 ---
 
 ## Configuration
@@ -872,12 +879,11 @@ curl -X POST http://localhost:8080/api/v1/entries \
 
 ### Modify Entry
 
-Modify an existing LDAP entry. Supports both PUT and PATCH methods.
+Change attributes of an existing LDAP entry. Attributes that the request does not name stay as they are. There is no PUT for an entry: it gives `405 Method Not Allowed`.
 
 #### Request
 
 ```
-PUT /api/v1/entries/{dn}
 PATCH /api/v1/entries/{dn}
 ```
 
@@ -2359,7 +2365,9 @@ All errors are returned as JSON with consistent structure.
 | `read_only_attribute`          | 400         | Only the server sets this attribute                                  |
 | `not_allowed_on_rdn`           | 400         | Only a rename can remove an RDN value                                |
 | `value_exists`                 | 409         | The attribute already has the value                                  |
-| `not_found`                    | 404         | Entry not found                                                      |
+| `not_found`                    | 404         | Entry or endpoint not found                                          |
+| `method_not_allowed`           | 405         | The path does not have the method, see the `Allow` header            |
+| `not_implemented`              | 501         | No endpoint has the method                                           |
 | `parent_not_found`             | 404         | Parent of the new entry does not exist                               |
 | `new_superior_not_found`       | 404         | New parent of the move does not exist                                |
 | `entry_exists`                 | 409         | Entry already exists                                                 |
@@ -2444,11 +2452,7 @@ The `Retry-After` header indicates how many seconds to wait before retrying.
 
 ### Client IP Detection
 
-The server determines client IP in the following order:
-
-1. `X-Forwarded-For` header (first IP in the list)
-2. `X-Real-IP` header
-3. Remote address from the connection
+The limit counts the address of the connection. It ignores `X-Forwarded-For` and `X-Real-IP`, because a client can write any address there. All clients behind one proxy share one bucket. Every request counts, also one that gets `404`, `405` or an answer to OPTIONS.
 
 ---
 
@@ -2487,7 +2491,7 @@ Access-Control-Max-Age: 86400
 
 ### Preflight Requests
 
-OPTIONS requests are handled automatically and return `204 No Content` with appropriate CORS headers.
+An OPTIONS request needs no login. It gives `204 No Content` with the CORS headers and with the methods of the path in the `Allow` header.
 
 ---
 
@@ -2685,7 +2689,6 @@ curl -X POST http://localhost:8080/api/v1/compare \
 | GET    | `/api/v1/search`                   | Search entries with pagination | Yes           |
 | GET    | `/api/v1/search/stream`            | Stream search results (NDJSON) | Yes           |
 | POST   | `/api/v1/entries`                  | Create new entry               | Yes           |
-| PUT    | `/api/v1/entries/{dn}`             | Modify entry                   | Yes           |
 | PATCH  | `/api/v1/entries/{dn}`             | Modify entry                   | Yes           |
 | DELETE | `/api/v1/entries/{dn}`             | Delete entry                   | Yes           |
 | POST   | `/api/v1/entries/{dn}/move`        | Rename/move entry              | Yes           |

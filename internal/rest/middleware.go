@@ -100,21 +100,9 @@ func logFailedRequest(logger logging.Logger, w *loggingResponseWriter, r *http.R
 func CORSMiddleware(allowedOrigins func() []string) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origins := allowedOrigins()
-			if len(origins) == 0 {
-				next.ServeHTTP(w, r)
-				return
-			}
-
 			if origin := r.Header.Get("Origin"); origin != "" {
-				allowOrigin(w.Header(), origins, origin)
+				allowOrigin(w.Header(), allowedOrigins(), origin)
 			}
-
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-
 			next.ServeHTTP(w, r)
 		})
 	}

@@ -14,8 +14,7 @@
 //
 //	GET    /api/v1/entries/{dn} - Get single entry
 //	POST   /api/v1/entries      - Create new entry
-//	PUT    /api/v1/entries/{dn} - Update entry (full replace)
-//	PATCH  /api/v1/entries/{dn} - Update entry (partial)
+//	PATCH  /api/v1/entries/{dn} - Change attributes of an entry
 //	DELETE /api/v1/entries/{dn} - Delete entry
 //	POST   /api/v1/entries/{dn}/move - Rename/move entry
 //
