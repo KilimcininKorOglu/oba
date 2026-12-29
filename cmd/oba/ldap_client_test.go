@@ -55,7 +55,8 @@ func (c *ldapClient) send(tag int, data []byte, controls ...ldap.Control) {
 		Operation: &ldap.RawOperation{Tag: tag, Data: data},
 		Controls:  controls,
 	}
-	testutil.NoError(c.t, c.conn.SetDeadline(time.Now().Add(10*time.Second)))
+	// A write waits 10 seconds for a leader, so its refusal must still arrive.
+	testutil.NoError(c.t, c.conn.SetDeadline(time.Now().Add(30*time.Second)))
 	testutil.Must(c.conn.Write(testutil.Must(message.Encode())(c.t)))(c.t)
 }
 
@@ -63,6 +64,7 @@ func (c *ldapClient) send(tag int, data []byte, controls ...ldap.Control) {
 func (c *ldapClient) receive() *ldap.LDAPMessage {
 	c.t.Helper()
 	read := func(n int) []byte {
+		c.t.Helper()
 		data := make([]byte, n)
 		testutil.Must(io.ReadFull(c.conn, data))(c.t)
 		return data

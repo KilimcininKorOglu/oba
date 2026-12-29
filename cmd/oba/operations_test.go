@@ -230,15 +230,19 @@ func TestBindStopsTheSearches(t *testing.T) {
 	c.sendExtended(whoAmI, nil)
 	waiting := c.nextID
 	c.sendBind(rootDN, rootPW)
+	loginID := c.nextID
+	// The search can send results until the server has handled the login. The server
+	// takes the next request only after that.
+	c.sendExtended(whoAmI, nil)
 
 	user := c.expectStopped(search)
 	testutil.Equal(t, "waiting request", user.MessageID, waiting)
 	testutil.Equal(t, "its user", string(parseExtended(t, user).value), "dn:"+aliceDN)
 	login := c.receive()
-	testutil.Equal(t, "message ID of the login", login.MessageID, c.nextID)
+	testutil.Equal(t, "message ID of the login", login.MessageID, loginID)
 	testutil.Equal(t, "login", resultCode(t, login), ldap.ResultSuccess)
 	testutil.Equal(t, "persistent searches", srv.persistentSearchHandler.ActiveSessions(), 0)
-	testutil.Equal(t, "new user", string(c.extended(whoAmI, nil).value), "dn:"+rootDN)
+	testutil.Equal(t, "new user", string(c.receiveExtended().value), "dn:"+rootDN)
 	testutil.Equal(t, "change", c.replace(bobDN, "mail", "new@example.com"), ldap.ResultSuccess)
 }
 
