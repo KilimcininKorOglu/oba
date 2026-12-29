@@ -125,7 +125,7 @@ export default function Users() {
 
   // saveUser writes the user without the groups and returns the DN.
   const saveUser = async () => {
-    const fullName = `${form.givenName} ${form.sn}`;
+    const fullName = [form.givenName, form.sn].filter(Boolean).join(' ');
     if (editUser) {
       const changes = userChanges(fullName);
       if (changes.length > 0) await api.modifyEntry(editUser.dn, changes);
@@ -135,9 +135,9 @@ export default function Users() {
     await api.addEntry(dn, {
       objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
       uid: [form.uid],
-      givenName: [form.givenName],
       sn: [form.sn],
       cn: [fullName],
+      ...(form.givenName && { givenName: [form.givenName] }),
       ...(form.mail && { mail: [form.mail] }),
       ...(form.password && { userPassword: [form.password] })
     });
@@ -242,10 +242,9 @@ export default function Users() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-1">First Name (givenName) *</label>
+            <label className="block text-sm font-medium text-zinc-300 mb-1">First Name (givenName)</label>
             <input
               type="text"
-              required
               value={form.givenName}
               onChange={(e) => setForm({ ...form, givenName: e.target.value })}
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-md text-zinc-100 focus:outline-none focus:border-blue-500"
