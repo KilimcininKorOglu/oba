@@ -149,6 +149,8 @@ type searchOptions struct {
 	rootDSE bool
 	// base replaces dc=example,dc=com.
 	base string
+	// baseOnly searches the base alone and not the entries below it.
+	baseOnly bool
 }
 
 // Encode makes a search a request with one answer, which is right for a search
@@ -158,8 +160,11 @@ func (o searchOptions) Encode() ([]byte, error) { return o.encode(), nil }
 func (o searchOptions) encode() []byte {
 	e := bertest.NewEncoder(256)
 	base, scope := cmp.Or(o.base, "dc=example,dc=com"), ldap.ScopeWholeSubtree
+	if o.rootDSE || o.baseOnly {
+		scope = ldap.ScopeBaseObject
+	}
 	if o.rootDSE {
-		base, scope = "", ldap.ScopeBaseObject
+		base = ""
 	}
 	e.WriteOctetString([]byte(base))
 	e.WriteEnumerated(int64(scope))

@@ -70,7 +70,15 @@ func (s *Session) access(dn string) acl.Access {
 	if s.root {
 		return acl.FullAccess()
 	}
-	if s.closed || s.backend.accessPolicy == nil {
+	if s.closed {
+		return acl.Access{}
+	}
+	// The schema holds no data of the directory, and a client needs it to work with
+	// the entries. checkTarget refuses each change of it.
+	if s.bindDN != "" && s.backend.isSubschema(dn) {
+		return acl.FullAccess()
+	}
+	if s.backend.accessPolicy == nil {
 		return acl.Access{}
 	}
 	return s.backend.accessPolicy.AccessTo(s.bindDN, dn)
@@ -120,7 +128,7 @@ func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, erro
 
 	evaluator := filter.NewEvaluator(s.backend.attributeTypes())
 	var results []*Entry
-	err := s.backend.scan(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
+	err := s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -169,10 +177,7 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 
 	searchable := filter.NewEntry(stored.DN)
 	shown := NewEntry(stored.DN)
-	for name, values := range stored.Attributes {
-		if isPasswordAttribute(name) {
-			continue
-		}
+	add := func(name string, values ...[]byte) {
 		ruleNames := s.backend.ruleNames(name)
 		if access.AllowsAttribute(acl.Search, ruleNames...) {
 			searchable.SetAttribute(name, values...)
@@ -181,6 +186,13 @@ func (s *Session) show(stored *storage.Entry, f *filter.Filter, evaluator *filte
 			shown.SetAttribute(name, toStrings(values)...)
 		}
 	}
+	for name, values := range stored.Attributes {
+		if !isPasswordAttribute(name) {
+			add(name, values...)
+		}
+	}
+	// RFC 4512, 4.2: every entry names its schema.
+	add(attrSubschemaSubentry, []byte(SubschemaDN))
 	if f != nil && !evaluator.Evaluate(f, searchable) {
 		return nil
 	}
@@ -201,7 +213,7 @@ func (s *Session) Exists(dn string) (bool, error) {
 	if !s.CanFind(name) {
 		return false, nil
 	}
-	_, err = s.backend.getStored(name)
+	_, err = s.backend.getShown(name)
 	if errors.Is(err, ErrEntryNotFound) {
 		return false, nil
 	}
@@ -316,10 +328,12 @@ func (s *Session) Compare(dn, attribute, value string) (bool, error) {
 	if err := s.require(acl.Compare, dn, attribute); err != nil {
 		return false, err
 	}
-	entry, err := s.backend.getEntry(normalizeDN(dn))
+	stored, err := s.backend.getShown(normalizeDN(dn))
 	if err != nil {
 		return false, err
 	}
+	entry := convertFromStorageEntry(stored)
+	entry.SetAttribute(attrSubschemaSubentry, SubschemaDN)
 	compared := s.comparable(entry, wanted)
 	if len(compared) == 0 {
 		return false, fmt.Errorf("%w: %s", ErrNoSuchAttribute, attribute)

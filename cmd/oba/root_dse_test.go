@@ -23,6 +23,7 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 	for name, want := range map[string][]string{
 		"namingContexts":       {"dc=example,dc=com"},
 		"supportedLDAPVersion": {"3"},
+		"subschemaSubentry":    {"cn=subschema"},
 		"supportedControl":     {server.PersistentSearchOID},
 		// RFC 4526, 2: true and false filters. RFC 3866, 4: language tags and
 		// language ranges.

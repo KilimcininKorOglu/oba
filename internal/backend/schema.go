@@ -1,10 +1,12 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
@@ -56,11 +58,11 @@ func (b *ObaBackend) addDefinitions(ctx context.Context, w replica.Writer, added
 		if err != nil {
 			return nil, err
 		}
-		merged, err := schema.Merge(stored, added)
+		merged, err := schema.Merge(stored, added, time.Now())
 		if err != nil {
 			return nil, err
 		}
-		if len(merged) == len(stored) {
+		if bytes.Equal(merged, stored) {
 			return nil, errUnchanged
 		}
 		return replica.Set{Name: replica.SchemaName, Value: merged}, nil

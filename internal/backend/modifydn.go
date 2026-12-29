@@ -45,6 +45,9 @@ func (b *ObaBackend) moveTree(ctx context.Context, w replica.Writer, req *Modify
 	if err != nil {
 		return err
 	}
+	if b.isSubschema(newDN) {
+		return ErrReadOnlyEntry
+	}
 	// The user must not learn from another error if the entry exists.
 	if err := allowed(oldDN, newDN); err != nil {
 		return err

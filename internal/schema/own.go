@@ -1,12 +1,12 @@
 package schema
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
 	"maps"
 	"reflect"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -37,13 +37,15 @@ func (d definition) names() []string {
 	return d.class.Names
 }
 
-// line returns the definition as a line of LDIF.
-func (d definition) line() string {
+func (d definition) attribute() string {
 	if d.at != nil {
-		return typesAttribute + ": " + d.text + "\n"
+		return typesAttribute
 	}
-	return classesAttribute + ": " + d.text + "\n"
+	return classesAttribute
 }
+
+// line returns the definition as a line of LDIF.
+func (d definition) line() string { return d.attribute() + ": " + d.text + "\n" }
 
 // WithDefinitions returns the built-in schema with the definitions of an
 // operator, which Merge has checked. Without definitions it is Default.
@@ -55,7 +57,12 @@ func WithDefinitions(own []byte) (*Schema, error) {
 	if len(definitions) == 0 {
 		return Default(), nil
 	}
-	return Default().extend(definitions)
+	extended, err := Default().extend(definitions)
+	if err != nil {
+		return nil, err
+	}
+	extended.modified, _ = splitModified(own)
+	return extended, nil
 }
 
 // CheckForm checks that the text is a schema file. Merge checks the rest, because
@@ -65,35 +72,50 @@ func CheckForm(text []byte) error {
 	return err
 }
 
-// Merge adds definitions to the stored ones and returns both. A definition that
-// is already stored changes nothing. On an error nothing is added.
-func Merge(stored, added []byte) ([]byte, error) {
+// Merge adds definitions to the stored ones and returns both with the time of the
+// change. A definition that is already stored changes nothing. On an error
+// nothing is added.
+func Merge(stored, added []byte, now time.Time) ([]byte, error) {
 	definitions, err := readDefinitions(stored)
 	if err != nil {
 		return nil, fmt.Errorf("the stored schema: %w", err)
-	}
-	known := make(map[string]definition)
-	for _, d := range definitions {
-		known[d.oid()] = d
 	}
 	more, err := readDefinitions(added)
 	if err != nil {
 		return nil, err
 	}
-	merged := bytes.Clone(stored)
+	if more, err = notDefined(definitions, more); err != nil || len(more) == 0 {
+		return stored, err
+	}
+	if _, err := Default().extend(append(definitions, more...)); err != nil {
+		return nil, err
+	}
+	modified, text := splitModified(stored)
+	merged := []byte(modifiedLine + nextModified(modified, now) + "\n" + text)
 	for _, d := range more {
-		if present, exists := known[d.oid()]; exists {
-			if !reflect.DeepEqual(present.at, d.at) || !reflect.DeepEqual(present.class, d.class) {
-				return nil, fmt.Errorf("%w: %s is already defined in another way", ErrDefinition, d.oid())
-			}
-			continue
-		}
-		known[d.oid()] = d
-		definitions = append(definitions, d)
 		merged = append(merged, d.line()...)
 	}
-	_, err = Default().extend(definitions)
-	return merged, err
+	return merged, nil
+}
+
+// notDefined returns the added definitions that are not among the present ones.
+// It refuses one that differs from a present one with the same OID.
+func notDefined(present, added []definition) ([]definition, error) {
+	known := make(map[string]definition)
+	for _, d := range present {
+		known[d.oid()] = d
+	}
+	var missing []definition
+	for _, d := range added {
+		same, exists := known[d.oid()]
+		if !exists {
+			known[d.oid()] = d
+			missing = append(missing, d)
+		} else if !reflect.DeepEqual(same.at, d.at) || !reflect.DeepEqual(same.class, d.class) {
+			return nil, fmt.Errorf("%w: %s is already defined in another way", ErrDefinition, d.oid())
+		}
+	}
+	return missing, nil
 }
 
 // extend returns a schema with the definitions of an operator. The receiver stays
@@ -104,6 +126,7 @@ func (s *Schema) extend(definitions []definition) (*Schema, error) {
 		AttributeTypes: maps.Clone(s.AttributeTypes),
 		Syntaxes:       s.Syntaxes,
 		MatchingRules:  s.MatchingRules,
+		own:            definitions,
 	}
 	taken := make(map[string]bool)
 	var types []*AttributeType
@@ -228,7 +251,7 @@ func readLine(line string) (definition, error) {
 		d.at, err = parseAttributeType(d.text)
 	case strings.ToLower(classesAttribute):
 		d.class, err = parseObjectClass(d.text)
-	case "version", "dn", "cn", "objectclass":
+	case "version", "dn", "cn", "objectclass", "modifytimestamp":
 		return definition{}, nil
 	default:
 		err = fmt.Errorf("%w: a schema file has no attribute %s", ErrDefinition, name)

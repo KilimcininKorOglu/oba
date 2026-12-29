@@ -57,6 +57,9 @@ type RootDSEConfig struct {
 
 	// SupportedFeatures contains the OIDs of supported LDAP features.
 	SupportedFeatures []string
+
+	// SubschemaSubentry is the DN of the entry that holds the schema.
+	SubschemaSubentry string
 }
 
 // DefaultVendorName is the default vendor name for the Oba LDAP server.
@@ -107,6 +110,12 @@ func (c *RootDSEConfig) WithSupportedControls(controls ...string) *RootDSEConfig
 // WithSupportedFeatures sets the supported feature OIDs.
 func (c *RootDSEConfig) WithSupportedFeatures(features ...string) *RootDSEConfig {
 	c.SupportedFeatures = features
+	return c
+}
+
+// WithSubschemaSubentry sets the DN of the entry that holds the schema.
+func (c *RootDSEConfig) WithSubschemaSubentry(dn string) *RootDSEConfig {
+	c.SubschemaSubentry = dn
 	return c
 }
 
@@ -185,6 +194,7 @@ func (p *RootDSEProvider) GetSearchEntry() *SearchEntry {
 	add("supportedExtension", dse.SupportedExtension...)
 	add("supportedControl", dse.SupportedControl...)
 	add("supportedFeatures", dse.SupportedFeatures...)
+	add("subschemaSubentry", p.config.SubschemaSubentry)
 	add("vendorName", dse.VendorName)
 	add("vendorVersion", dse.VendorVersion)
 	return entry

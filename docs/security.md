@@ -258,6 +258,7 @@ LDAP and the REST API obey the same rules:
 
 - The first rule that matches decides. Without a match `defaultPolicy` decides, which is `deny` by default.
 - The `rootDN` account always has full access, also without a rule.
+- Every user who is logged in can read the schema at `cn=subschema`, without a rule. An anonymous client needs a rule with this target.
 - A server without rules gives access only to `rootDN`. Set `defaultPolicy: allow` to give every client, anonymous ones included, full access.
 - A search returns the entries with the `search` right and the attributes with the `read` right. A filter matches only attributes with the `search` right.
 - An add needs the `add` right for the entry and for each attribute. A rename or a move needs `delete` for the old DN and `add` for the new DN, for each entry below it too.

@@ -21,6 +21,7 @@ var backendErrors = []struct {
 	message string
 }{
 	{backend.ErrInsufficientAccess, http.StatusForbidden, "insufficient_access", "insufficient access rights"},
+	{backend.ErrReadOnlyEntry, http.StatusForbidden, "read_only_entry", ""},
 	{backend.ErrTimeLimitExceeded, http.StatusRequestTimeout, "time_limit_exceeded", "search time limit exceeded"},
 	{backend.ErrPasswordRefused, http.StatusBadRequest, "password_refused", ""},
 	{replica.ErrUnknown, http.StatusServiceUnavailable, "result_unknown", "the result is not known, the change can still take effect"},

@@ -69,6 +69,9 @@ func (b *ObaBackend) readRequest(data []byte) (request, error) {
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&r); err != nil {
 		return request{}, fmt.Errorf("backend: decode a change: %w", err)
 	}
+	if err := b.checkTarget(&r); err != nil {
+		return request{}, err
+	}
 	return r, b.resolveNames(&r)
 }
 

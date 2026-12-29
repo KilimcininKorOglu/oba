@@ -5,7 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+var changeTime = time.Date(2030, time.March, 1, 10, 0, 0, 0, time.UTC)
 
 const (
 	directoryStringType = "SYNTAX 1.3.6.1.4.1.1466.115.121.1.15"
@@ -22,7 +25,7 @@ objectClasses: ( 1.3.6.1.4.1.99999.2.1 NAME 'companyEmployee' SUP top AUXILIARY 
 
 func mustMerge(t *testing.T, stored, added string) string {
 	t.Helper()
-	merged, err := Merge([]byte(stored), []byte(added))
+	merged, err := Merge([]byte(stored), []byte(added), changeTime)
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -73,11 +76,7 @@ func TestDefinitionsAreMergedOnce(t *testing.T) {
 		t.Errorf("the same file changed the stored definitions to %q", again)
 	}
 	more := "attributeTypes: ( 1.3.6.1.4.1.99999.1.3 NAME 'costCenter' " + directoryStringType + " )\n"
-	merged := mustMerge(t, stored, more)
-	if merged != stored+more {
-		t.Errorf("merged = %q, want the stored definitions and then the new one", merged)
-	}
-	s := mustBuild(t, merged)
+	s := mustBuild(t, mustMerge(t, stored, more))
 	if s.GetAttributeType("sicilNo") == nil || s.GetAttributeType("costCenter") == nil {
 		t.Error("the merged schema lacks a definition")
 	}
@@ -138,7 +137,7 @@ func TestWrongDefinitionsAreRefused(t *testing.T) {
 		"abstract below structural":   ownClass("NAME 'x' SUP person ABSTRACT"),
 		"structural below auxiliary":  ownClass("NAME 'x' SUP dcObject STRUCTURAL"),
 	} {
-		merged, err := Merge([]byte(stored), []byte(text))
+		merged, err := Merge([]byte(stored), []byte(text), changeTime)
 		if err == nil {
 			t.Errorf("%s: accepted as %q", name, strings.TrimPrefix(string(merged), stored))
 		}

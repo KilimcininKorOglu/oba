@@ -39,6 +39,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 	handlers := &ldapHandlers{backend: be, allowPlaintextBind: cfg.Security.AllowPlaintextBind}
 	rootDSE := server.NewRootDSEProvider(server.NewRootDSEConfig().
 		WithNamingContexts(cfg.Directory.BaseDN).
+		WithSubschemaSubentry(backend.SubschemaDN).
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID).

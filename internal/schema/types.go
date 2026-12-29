@@ -11,6 +11,9 @@ type Schema struct {
 	AttributeTypes map[string]*AttributeType
 	Syntaxes       map[string]*Syntax
 	MatchingRules  map[string]*MatchingRule
+
+	own      []definition // The definitions of the operator
+	modified string       // The time of their last change
 }
 
 // NewSchema creates a new empty Schema with initialized maps.

@@ -177,4 +177,12 @@ The message names the attribute or the class.
 
 The servers that apply the change do not check the schema again, so an entry that is in the log is always applied.
 
-A client reads the schema at `cn=subschema`, which `subschemaSubentry` names in the root DSE and in each entry (RFC 4512, 4.2 and 5.1).
+### Subschema Entry
+
+A client reads the schema at `cn=subschema`, which `subschemaSubentry` names in the root DSE and in each entry (RFC 4512, 4.2 and 5.1). The server makes this entry and the value of `subschemaSubentry` for each request and stores neither.
+
+- The entry has the classes `subentry` and `subschema` and holds `attributeTypes`, `objectClasses`, `matchingRules` and `ldapSyntaxes`. The texts are those of the definitions, the own ones included.
+- It is no part of the directory tree. Only a search with the entry as base and the scope `base` finds it.
+- Every user who is logged in can read it, without a rule. An anonymous client needs a rule for `cn=subschema`, because the names of the own attributes can tell something about the company.
+- Nobody can change, delete, rename or add it. The result is `unwillingToPerform`.
+- `modifyTimestamp` changes with the definitions, so that a client can keep the schema until then. The leader stores the time with the own definitions, and each change gets a later time than the one before. The built-in definitions have a fixed time, which a release that changes them raises. The entry shows the later of the two, so it is the same on all servers and after a restart.

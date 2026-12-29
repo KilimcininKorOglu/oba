@@ -1,0 +1,72 @@
+package schema
+
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	// standardCreated is the time of the first version of the built-in
+	// definitions.
+	standardCreated = "20261229000000Z"
+
+	// standardModified is the time of the present version. Clients keep the
+	// schema until this time changes, so set it with each change of a built-in
+	// definition. A test compares it with the definitions.
+	standardModified = "20261229000000Z"
+
+	timeLayout = "20060102150405Z"
+
+	// modifiedLine starts the stored own definitions with the time of their last
+	// change.
+	modifiedLine = "modifyTimestamp: "
+)
+
+// Definitions returns the text of every definition by the attribute of the
+// subschema subentry that holds it (RFC 4512, 4.2).
+func (s *Schema) Definitions() map[string][]string {
+	published := map[string][]string{
+		"ldapSyntaxes":   slices.Clone(standardSyntaxes),
+		"matchingRules":  slices.Clone(standardMatchingRules),
+		typesAttribute:   slices.Concat(standardAttributeTypes...),
+		classesAttribute: slices.Concat(standardObjectClasses...),
+	}
+	for _, d := range s.own {
+		published[d.attribute()] = append(published[d.attribute()], d.text)
+	}
+	return published
+}
+
+// Created returns the time of the first version of the schema.
+func (s *Schema) Created() string { return standardCreated }
+
+// Modified returns the time of the last change. It comes from the definitions, so
+// all servers with the same definitions return the same time.
+func (s *Schema) Modified() string { return max(standardModified, s.modified) }
+
+// splitModified separates the time of the last change from the stored own
+// definitions.
+func splitModified(stored []byte) (modified, definitions string) {
+	text, found := strings.CutPrefix(string(stored), modifiedLine)
+	if !found {
+		return "", text
+	}
+	modified, definitions, _ = strings.Cut(text, "\n")
+	return modified, definitions
+}
+
+// nextModified returns the time of a change that happens now. It is always later
+// than the time before, because a client compares only the times.
+func nextModified(before string, now time.Time) string {
+	next := now.UTC().Format(timeLayout)
+	before = max(before, standardModified)
+	if next > before {
+		return next
+	}
+	last, err := time.Parse(timeLayout, before)
+	if err != nil {
+		return next
+	}
+	return last.Add(time.Second).Format(timeLayout)
+}

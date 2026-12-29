@@ -103,6 +103,8 @@ rest:
 
 See `acl.example.yaml` for ACL configuration format.
 
+The server checks every entry against the schema of the LDAP RFCs. See `schema.example.ldif` to add own attributes and object classes.
+
 ## Supported Operations
 
 | Operation | Description               |

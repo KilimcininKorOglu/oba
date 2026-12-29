@@ -2334,6 +2334,7 @@ All errors are returned as JSON with consistent structure.
 | `password_refused`             | 400         | New password breaks the password policy                              |
 | `insufficient_access`          | 403         | No ACL rule allows the operation                                     |
 | `forbidden`                    | 403         | Endpoint is only for the administrator                               |
+| `read_only_entry`              | 403         | Only the server changes the entry `cn=subschema`                     |
 | `below_itself`                 | 400         | An entry cannot move below itself                                    |
 | `undefined_attribute_type`     | 400         | The schema does not know the attribute                               |
 | `no_such_attribute`            | 400         | The entry lacks the attribute or value                               |

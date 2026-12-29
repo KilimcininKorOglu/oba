@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +86,41 @@ func TestSchemaHoldsOnEachServer(t *testing.T) {
 		}
 	}
 	c.checkEqual()
+
+	// HAProxy sends a client to any server, so all show the same schema.
+	want := publishedEntry(c.root(1))
+	if !slices.ContainsFunc(want.attributes["attributeTypes"], func(text string) bool { return strings.Contains(text, "'sicilNo'") }) {
+		t.Error("the schema entry does not have sicilNo")
+	}
+	for _, id := range []uint64{2, 3} {
+		if got := publishedEntry(c.root(id)); !reflect.DeepEqual(got, want) {
+			t.Errorf("server %d shows another schema than server 1", id)
+		}
+	}
+}
+
+// publishedEntry returns the schema entry with all attributes (RFC 4512, 4.4).
+func publishedEntry(c *ldapClient) foundEntry {
+	c.t.Helper()
+	entries, code := c.search(searchOptions{
+		base: "cn=subschema", baseOnly: true, equal: [2]string{"objectClass", "subschema"}, attributes: []string{"*", "+"},
+	})
+	testutil.Equal(c.t, "search of the schema", code, ldap.ResultSuccess)
+	testutil.Equal(c.t, "found entries", len(entries), 1)
+	return entries["cn=subschema"]
+}
+
+// A search that finds nothing at an entry that exists is a success (RFC 4511, 4.5.3).
+func TestSchemaEntryOverLDAP(t *testing.T) {
+	srv := newDirectoryServer(t, nil)
+	alice := connectAs(t, srv, aliceDN, userSecret)
+	publishedEntry(alice)
+	entries, code := alice.search(searchOptions{base: "cn=subschema", baseOnly: true, equal: [2]string{"objectClass", "person"}})
+	testutil.Equal(t, "search of a person", code, ldap.ResultSuccess)
+	testutil.Equal(t, "found persons", len(entries), 0)
+	entries, code = connect(t, srv).search(searchOptions{base: "cn=subschema", baseOnly: true})
+	testutil.Equal(t, "anonymous search", code, ldap.ResultNoSuchObject)
+	testutil.Equal(t, "found by an anonymous client", len(entries), 0)
 }
 
 // The definitions stay when the file is gone. A file that the server cannot read
@@ -100,8 +137,13 @@ func TestSchemaFileOfASingleServer(t *testing.T) {
 		return file
 	}
 	example := string(testutil.Must(os.ReadFile(exampleSchemaFile))(t))
+	var modified string
 	for _, file := range []string{exampleSchemaFile, "", write(strings.Replace(example, " SINGLE-VALUE", "", 1))} {
 		srv := testutil.Must(start(file))(t)
+		present := srv.store.Data().Schema().Modified()
+		if modified = cmp.Or(modified, present); present != modified {
+			t.Errorf("the time of the last change = %s after a restart, want %s", present, modified)
+		}
 		at := srv.store.Data().Schema().GetAttributeType("sicilNo")
 		testutil.Equal(t, "sicilNo with a single value, file "+file, at != nil && at.SingleValue, true)
 		testutil.NoError(t, srv.discard())

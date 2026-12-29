@@ -115,9 +115,6 @@ func (d Description) join() string {
 	return strings.Join(append([]string{d.Type.CanonicalName()}, d.options...), ";")
 }
 
-// HasOptions tells if the description has a tag or a language range.
-func (d Description) HasOptions() bool { return len(d.options)+len(d.ranges) > 0 }
-
 // IsRange tells if the description has a language range. It then stands for many
 // attributes, so nothing can be stored under it (RFC 3866, 3).
 func (d Description) IsRange() bool { return len(d.ranges) > 0 }
