@@ -16,10 +16,16 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 )
 
+// loginError tells what is wrong with the credentials of a request. Any other
+// error of a login can be a fault of the server.
+type loginError string
+
+func (e loginError) Error() string { return string(e) }
+
 // Auth errors.
-var (
-	ErrInvalidToken = errors.New("rest: invalid token")
-	ErrTokenExpired = errors.New("rest: token expired")
+const (
+	ErrInvalidToken = loginError("rest: invalid token")
+	ErrTokenExpired = loginError("rest: token expired")
 )
 
 // JWTClaims represents JWT claims.
@@ -94,37 +100,67 @@ func (a *Authenticator) checkPassword(dn, password string) error {
 	return nil
 }
 
+// credentials returns the scheme of the request in lower case (RFC 9110, 11.1)
+// and what follows it. The token cookie counts as a bearer token.
+func credentials(r *http.Request) (scheme, value string) {
+	if header := r.Header.Get("Authorization"); header != "" {
+		scheme, value, _ = strings.Cut(header, " ")
+		return strings.ToLower(scheme), strings.TrimLeft(value, " ")
+	}
+	if cookie, err := r.Cookie("oba_token"); err == nil && cookie.Value != "" {
+		return "bearer", cookie.Value
+	}
+	return "", ""
+}
+
 // identify returns the DN of the user who sent the request. It accepts a bearer
 // token, the token cookie or basic authentication.
 func (a *Authenticator) identify(r *http.Request) (string, error) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		if cookie, err := r.Cookie("oba_token"); err == nil && cookie.Value != "" {
-			header = "Bearer " + cookie.Value
-		}
+	switch scheme, value := credentials(r); scheme {
+	case "":
+		return "", loginError("missing authorization header")
+	case "bearer":
+		return a.checkToken(value)
+	case "basic":
+		return a.checkBasic(r)
+	default:
+		return "", loginError("unsupported authorization type")
 	}
-	if header == "" {
-		return "", errors.New("missing authorization header")
-	}
+}
 
-	if token, found := strings.CutPrefix(header, "Bearer "); found {
-		claims, err := a.ValidateToken(token)
-		if err != nil {
-			return "", err
-		}
-		return claims.DN, a.backend.CheckAccount(claims.DN)
+func (a *Authenticator) checkToken(token string) (string, error) {
+	claims, err := a.ValidateToken(token)
+	if err != nil {
+		return "", err
 	}
-	if !strings.HasPrefix(header, "Basic ") {
-		return "", errors.New("unsupported authorization type")
-	}
+	return claims.DN, a.backend.CheckAccount(claims.DN)
+}
+
+func (a *Authenticator) checkBasic(r *http.Request) (string, error) {
 	dn, password, ok := r.BasicAuth()
 	if !ok {
-		return "", errors.New("invalid basic auth")
+		return "", loginError("invalid basic auth")
 	}
-	if err := a.checkPassword(dn, password); err != nil {
-		return "", errors.New("invalid credentials")
+	return dn, a.checkPassword(dn, password)
+}
+
+// refuseLogin answers a request whose user is not known. A fault of the server
+// keeps its own status, because a client drops a good token after a 401.
+func refuseLogin(w http.ResponseWriter, r *http.Request, err error) {
+	status, code, message := mapBackendError(err)
+	var problem loginError
+	if status >= http.StatusInternalServerError && !errors.As(err, &problem) {
+		writeError(w, status, code, message)
+		return
 	}
-	return dn, nil
+	message = err.Error()
+	switch scheme, _ := credentials(r); scheme {
+	case "bearer":
+		w.Header().Set("WWW-Authenticate", bearerChallenge+`, error="invalid_token"`)
+	case "basic":
+		message = "invalid credentials" // It does not tell if the account exists.
+	}
+	writeError(w, http.StatusUnauthorized, "unauthorized", message)
 }
 
 // generateToken creates a JWT token for the given DN.

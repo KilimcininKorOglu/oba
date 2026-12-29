@@ -182,6 +182,12 @@ curl http://localhost:8080/api/v1/search?baseDN=dc=example,dc=com \
   -H "Authorization: Basic Y249YWRtaW4sZGM9ZXhhbXBsZSxkYz1jb206YWRtaW4="
 ```
 
+### Refused Requests
+
+A request without a valid login gives `401 Unauthorized` with the header `WWW-Authenticate: Bearer realm="oba"`. For a token that is wrong or expired, or whose account is closed, the header also has `error="invalid_token"`: get a new token. The header does not offer Basic, because a browser would then show its own login window. Basic authentication works without that offer.
+
+A `503` means that the server cannot check the login now. The token can still be good, so keep it and try again.
+
 ### Public Endpoints (No Authentication Required)
 
 The following endpoints do not require authentication:

@@ -244,7 +244,7 @@ func AuthMiddleware(auth *Authenticator, excludePaths []string) Middleware {
 
 			bindDN, err := auth.identify(r)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+				refuseLogin(w, r, err)
 				return
 			}
 

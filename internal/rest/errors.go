@@ -82,7 +82,15 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	}
 }
 
+// bearerChallenge tells a client how to log in (RFC 6750, 3). Basic is not in it,
+// because a browser then shows its own login window over the panel.
+const bearerChallenge = `Bearer realm="oba"`
+
+// writeError answers with an error. Each 401 needs a challenge (RFC 9110, 15.5.2).
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	if status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
+		w.Header().Set("WWW-Authenticate", bearerChallenge)
+	}
 	writeJSON(w, status, ErrorResponse{
 		Error:   code,
 		Code:    status,
