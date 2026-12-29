@@ -226,6 +226,10 @@ const (
 	// ResultAssertionFailed indicates that the assertion of the request is not true
 	// (RFC 4528, 3).
 	ResultAssertionFailed ResultCode = 122
+
+	// ResultAuthorizationDenied indicates that the client may not work in the name
+	// of the user (RFC 4370, 3).
+	ResultAuthorizationDenied ResultCode = 123
 )
 
 var resultCodeNames = map[ResultCode]string{
@@ -273,6 +277,7 @@ var resultCodeNames = map[ResultCode]string{
 	ResultTooLate:                      "tooLate",
 	ResultCannotCancel:                 "cannotCancel",
 	ResultAssertionFailed:              "assertionFailed",
+	ResultAuthorizationDenied:          "authorizationDenied",
 }
 
 // String returns the string representation of the result code.

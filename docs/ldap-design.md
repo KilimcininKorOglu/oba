@@ -80,6 +80,18 @@ The bind handler decides which user is logged in. The name in a SASL bind reques
 - An authorization identity must name the user who logs in, as `dn:` and the DN in any spelling. Every other one is refused. An empty identity is never an anonymous login.
 - A refused login gives `invalidCredentials`.
 
+### Work in the Name of Another User
+
+A program that is logged in with its own account can ask the server to run a single request with the rights of another user (RFC 4370). The control holds the identity: `dn:` and the DN of an account, or nothing for an anonymous user.
+
+- An access rule must give the right `proxy` to the program, on the entry of the other user. `all` does not include this right, and the default policy never gives it. The root account of the configuration needs no rule.
+- An anonymous client has no other identity. Nobody but the root account itself can work as the root account. An account that is missing, or that an administrator has closed, cannot be used. Each of these cases gives the same answer, `authorizationDenied`. Every logged-in user can work as an anonymous one.
+- The operation then has exactly the rights of the other user, and none of the program. A change names the other user as its author.
+- The server checks the right for each request, for each event of a persistent search, and at the end of a transaction. Each page of a paged search needs the same user.
+- The control fits search, compare, add, delete, modify, rename, Password Modify, Who am I and Start Transaction. A transaction belongs to the user of its start, so the control on its updates or on its end gives `protocolError`.
+- A control that is not critical, or a second one, gives `protocolError` on every operation.
+- The log names both users: `login` is the program and `other_user` is the other one. A refused request has only the `identity` that the program sent.
+
 ### Root DSE
 
 A search with an empty base and the scope `base` reads the root DSE (RFC 4512, 5.1). Every client can read it, also before a login and without a rule.

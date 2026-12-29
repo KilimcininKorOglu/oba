@@ -11,24 +11,24 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/server"
 )
 
-func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
-	return h.change(conn, req.Options, req)
+func (h *ldapHandlers) add(_ *server.Connection, req *ldap.AddRequest) *server.OperationResult {
+	return h.change(req.Options, req)
 }
 
-func (h *ldapHandlers) delete(conn *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
-	return h.change(conn, req.Options, req)
+func (h *ldapHandlers) delete(_ *server.Connection, req *ldap.DeleteRequest) *server.OperationResult {
+	return h.change(req.Options, req)
 }
 
-func (h *ldapHandlers) modify(conn *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
-	return h.change(conn, req.Options, req)
+func (h *ldapHandlers) modify(_ *server.Connection, req *ldap.ModifyRequest) *server.OperationResult {
+	return h.change(req.Options, req)
 }
 
-func (h *ldapHandlers) modifyDN(conn *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
-	return h.change(conn, req.Options, req)
+func (h *ldapHandlers) modifyDN(_ *server.Connection, req *ldap.ModifyDNRequest) *server.OperationResult {
+	return h.change(req.Options, req)
 }
 
-func (h *ldapHandlers) change(conn *server.Connection, options ldap.Options, request any) *server.OperationResult {
-	session := openSession(h.backend, conn, options)
+func (h *ldapHandlers) change(options ldap.Options, request any) *server.OperationResult {
+	session := sessionOf(h.backend, options)
 	return h.changeResult(session, options, request, makeChange(session, request))
 }
 
@@ -109,14 +109,14 @@ func (h *ldapHandlers) changeResult(session *backend.Session, options ldap.Optio
 
 // changePassword serves the Password Modify operation (RFC 3062).
 func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.ExtendedRequest) (*server.ExtendedResponse, error) {
-	if refused := refusePasswordChange(conn); refused != nil {
+	if refused := refusePasswordChange(conn, req.User); refused != nil {
 		return &server.ExtendedResponse{Result: *refused}, nil
 	}
 	change, err := server.ParsePasswordModifyRequest(req.Value)
 	if err != nil {
 		return server.RefuseExtended(ldap.ResultProtocolError, "invalid password modify request"), nil
 	}
-	generated, err := setPassword(openSession(h.backend, conn, ldap.Options{}), conn.BindDN(), change)
+	generated, err := setPassword(sessionOf(h.backend, ldap.Options{User: req.User}), req.User, change)
 	if err != nil {
 		return &server.ExtendedResponse{Result: *operationResult(err)}, nil
 	}
@@ -127,14 +127,14 @@ func (h *ldapHandlers) changePassword(conn *server.Connection, req *server.Exten
 	return response, err
 }
 
-// refusePasswordChange returns the reason why the connection cannot change a
-// password, or nil. The operation does not protect the passwords by itself, so it
-// needs TLS.
-func refusePasswordChange(conn *server.Connection) *server.OperationResult {
+// refusePasswordChange returns the reason why the user cannot change a password on
+// the connection, or nil. The operation does not protect the passwords by itself, so
+// it needs TLS.
+func refusePasswordChange(conn *server.Connection, user string) *server.OperationResult {
 	switch {
 	case !conn.IsTLS():
 		return &server.OperationResult{ResultCode: ldap.ResultConfidentialityRequired, DiagnosticMessage: "a password change needs a TLS connection"}
-	case conn.BindDN() == "":
+	case user == "":
 		return &server.OperationResult{ResultCode: ldap.ResultUnwillingToPerform, DiagnosticMessage: "a password change needs a login"}
 	}
 	return nil
@@ -174,12 +174,14 @@ func updateOptions(request any) ldap.Options {
 }
 
 // commit makes all updates of a transaction or none (RFC 5805).
-func (h *ldapHandlers) commit(conn *server.Connection, updates []server.Update) *server.TransactionResult {
+func (h *ldapHandlers) commit(conn *server.Connection, user string, updates []server.Update) *server.TransactionResult {
 	transaction := &backend.Transaction{}
 	sessions := make([]*backend.Session, len(updates))
 	for i, update := range updates {
-		sessions[i] = openSession(h.backend, conn, updateOptions(update.Request)).Within(transaction)
-		if refused := collect(conn, sessions[i], update.Request); refused != nil {
+		options := updateOptions(update.Request)
+		options.User = user
+		sessions[i] = sessionOf(h.backend, options).Within(transaction)
+		if refused := collect(conn, user, sessions[i], update.Request); refused != nil {
 			return &server.TransactionResult{OperationResult: *refused, Failed: update.MessageID}
 		}
 	}
@@ -204,19 +206,19 @@ func (h *ldapHandlers) commit(conn *server.Connection, updates []server.Update) 
 
 // collect adds an update to the transaction of the session, or tells why it cannot
 // be part of one.
-func collect(conn *server.Connection, session *backend.Session, request any) *server.OperationResult {
+func collect(conn *server.Connection, user string, session *backend.Session, request any) *server.OperationResult {
 	var err error
 	change, isPassword := request.(*server.PasswordModifyRequest)
 	if !isPassword {
 		err = makeChange(session, request)
 	} else {
-		if refused := refusePasswordChange(conn); refused != nil {
+		if refused := refusePasswordChange(conn, user); refused != nil {
 			return refused
 		}
 		if change.NewPassword == nil {
 			return &server.OperationResult{ResultCode: ldap.ResultUnwillingToPerform, DiagnosticMessage: "a transaction cannot return a generated password"}
 		}
-		_, err = setPassword(session, conn.BindDN(), change)
+		_, err = setPassword(session, user, change)
 	}
 	if err != nil {
 		return operationResult(err)

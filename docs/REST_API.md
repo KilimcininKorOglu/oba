@@ -1781,14 +1781,14 @@ Response (invalid):
 
 #### ACL Rule Fields
 
-| Field        | Type     | Required | Description                                                                 |
-|--------------|----------|----------|-----------------------------------------------------------------------------|
-| `target`     | string   | Yes      | DN pattern this rule applies to (`*` for all)                               |
-| `subject`    | string   | Yes      | Who this rule applies to (DN, `authenticated`, `anonymous`, `self`)         |
-| `scope`      | string   | No       | `base`, `one`, or `subtree` (default: `subtree`)                            |
-| `rights`     | []string | Yes      | Access rights: `read`, `write`, `add`, `delete`, `search`, `compare`, `all` |
-| `attributes` | []string | No       | Specific attributes (empty = all)                                           |
-| `deny`       | bool     | No       | `true` for deny rule, `false` for allow                                     |
+| Field        | Type     | Required | Description                                                                                              |
+|--------------|----------|----------|----------------------------------------------------------------------------------------------------------|
+| `target`     | string   | Yes      | DN pattern this rule applies to (`*` for all)                                                            |
+| `subject`    | string   | Yes      | Who this rule applies to (DN, `authenticated`, `anonymous`, `self`)                                      |
+| `scope`      | string   | No       | `base`, `one`, or `subtree` (default: `subtree`)                                                         |
+| `rights`     | []string | Yes      | Access rights: `read`, `write`, `add`, `delete`, `search`, `compare`, `all`, `proxy` (not part of `all`) |
+| `attributes` | []string | No       | Specific attributes (empty = all)                                                                        |
+| `deny`       | bool     | No       | `true` for deny rule, `false` for allow                                                                  |
 
 #### Cluster Mode ACL Replication
 

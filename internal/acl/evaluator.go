@@ -85,6 +85,12 @@ func (a Access) Allows(operation Right) bool {
 	})
 }
 
+// AllowsProxy tells if a rule lets the user work in the name of the target. The
+// default policy has no say, because it knows nothing of this right.
+func (a Access) AllowsProxy() bool {
+	return Access{rules: a.rules}.Allows(Proxy)
+}
+
 // AllowsAttribute checks the operation on one attribute of the entry. The names
 // are all those of its type.
 func (a Access) AllowsAttribute(operation Right, names ...string) bool {

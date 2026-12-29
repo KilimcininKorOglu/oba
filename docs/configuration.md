@@ -376,7 +376,7 @@ The ACL file and the inline rules use the same fields. The first rule that match
 | target     | string   | DN or "*" for all entries                                                            |
 | subject    | string   | Who: DN, DN pattern with "*", "anonymous", "authenticated", "self"                   |
 | scope      | string   | base (the target), onelevel (its direct children), subtree (both and below, default) |
-| rights     | []string | Operations: read, write, add, delete, search, compare, all                           |
+| rights     | []string | Operations: read, write, add, delete, search, compare, all, proxy                    |
 | attributes | []string | Specific attributes or "*" for all                                                   |
 | deny       | bool     | true makes the rule refuse the rights (default: false)                               |
 

@@ -215,8 +215,8 @@ func (c *Connection) dispatchMessage(msg *request) *ldap.LDAPMessage {
 	if msg.operation.handle == nil {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
-	if msg.isExtended(PasswordModifyOID) {
-		msg.operation.controls = []string{TransactionOID}
+	if oid := msg.extendedOID(); oid != "" {
+		msg.operation.controls = extendedControls[oid]
 	}
 	response := c.runOperation(msg)
 	c.checkDeferred(msg, response)
@@ -225,12 +225,18 @@ func (c *Connection) dispatchMessage(msg *request) *ldap.LDAPMessage {
 
 func (c *Connection) runOperation(msg *request) *ldap.LDAPMessage {
 	op := msg.operation
+	if err := checkProxyControls(msg.Controls); err != nil {
+		return c.refuseControl(msg, ldap.ResultProtocolError, err.Error())
+	}
 	if oid := op.unavailableControl(msg.Controls); oid != "" {
 		return c.refuseControl(msg, ldap.ResultUnavailableCriticalExtension, "critical control not available: "+oid)
 	}
 	var err error
 	if msg.options, err = op.readOptions(msg.Controls); err != nil {
 		return c.refuseControl(msg, ldap.ResultProtocolError, err.Error())
+	}
+	if refused := c.chooseUser(msg); refused != nil {
+		return msg.result(refused)
 	}
 	return op.handle(c, msg)
 }
@@ -247,32 +253,41 @@ type operation struct {
 	interruptible bool
 }
 
+// extendedControls are the OIDs of the request controls that fit each extended
+// operation. The others take none.
+var extendedControls = map[string][]string{
+	PasswordModifyOID:   {TransactionOID, ProxyOID},
+	WhoAmIOID:           {ProxyOID},
+	StartTransactionOID: {ProxyOID},
+	EndTransactionOID:   {ProxyOID}, // It is always an error there, see chooseUser.
+}
+
 var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls:      []string{ManageDsaITOID, AssertionOID, PersistentSearchOID, PagedResultsOID, SortRequestOID},
+		controls:      []string{ManageDsaITOID, AssertionOID, ProxyOID, PersistentSearchOID, PagedResultsOID, SortRequestOID},
 		interruptible: true,
 	},
 	ldap.ApplicationAddRequest: {
 		handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PostReadOID, TransactionOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PostReadOID, TransactionOID, ProxyOID},
 	},
 	ldap.ApplicationDelRequest: {
 		handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, TransactionOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, TransactionOID, ProxyOID},
 	},
 	ldap.ApplicationModifyRequest: {
 		handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID, ProxyOID},
 	},
 	ldap.ApplicationModifyDNRequest: {
 		handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse,
-		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID},
+		controls: []string{ManageDsaITOID, AssertionOID, PreReadOID, PostReadOID, TransactionOID, ProxyOID},
 	},
 	ldap.ApplicationCompareRequest: {
 		handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse,
-		controls: []string{ManageDsaITOID, AssertionOID},
+		controls: []string{ManageDsaITOID, AssertionOID, ProxyOID},
 	},
 	ldap.ApplicationExtendedRequest: {handle: (*Connection).handleExtended, response: ldap.ApplicationExtendedResponse},
 }
@@ -583,7 +598,7 @@ func (c *Connection) handleExtended(msg *request) *ldap.LDAPMessage {
 		return createExtendedResponse(msg.MessageID, RefuseExtended(ldap.ResultProtocolError, "invalid extended request"))
 	}
 
-	req.busy = msg.busy
+	req.User, req.proxy, req.busy = msg.options.User, msg.options.Proxy, msg.busy
 	if msg.options.Transaction != nil { // Only Password Modify has the control.
 		change, err := ParsePasswordModifyRequest(req.Value)
 		if err != nil {

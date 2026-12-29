@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 )
@@ -169,6 +170,24 @@ func (h *ldapHandlers) mayActAs(user, authzID string) bool {
 	asked, askedErr := h.backend.ParseDN(dn)
 	own, ownErr := h.backend.ParseDN(user)
 	return askedErr == nil && ownErr == nil && asked.Key() == own.Key()
+}
+
+// actAs returns the user whom the identity of a proxied authorization control names
+// (RFC 4370, 3). An empty identity is an anonymous user, who has no rights of a
+// person, so it needs no rule.
+func (h *ldapHandlers) actAs(login, identity string) (string, *server.OperationResult) {
+	if identity == "" {
+		return "", nil
+	}
+	dn, isDN := cutDNPrefix(identity)
+	if !isDN {
+		return "", operationResult(backend.ErrMayNotActAs)
+	}
+	user, err := h.backend.As(login).ActAs(dn)
+	if err != nil {
+		return "", operationResult(err)
+	}
+	return user, nil
 }
 
 // cutDNPrefix returns the DN of an identity such as "dn:uid=ann,dc=example".

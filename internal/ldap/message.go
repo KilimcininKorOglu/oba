@@ -293,8 +293,8 @@ func encodeControl(encoder *ber.BEREncoder, ctrl Control) error {
 		}
 	}
 
-	// Write controlValue if present
-	if len(ctrl.Value) > 0 {
+	// Write controlValue if present. An empty value is not an absent one.
+	if ctrl.Value != nil {
 		if err := encoder.WriteOctetString(ctrl.Value); err != nil {
 			return err
 		}

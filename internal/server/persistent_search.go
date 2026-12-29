@@ -224,33 +224,34 @@ func (h *PersistentSearchHandler) Handle(
 		}
 	}
 
-	if err := h.streamChanges(conn, msg, req, sub, ctrl.ReturnECs); err != nil {
-		h.sendSearchDone(conn, msg, &OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()})
-		return
-	}
-	h.sendSearchDone(conn, msg, &OperationResult{ResultCode: ldap.ResultSuccess})
+	h.sendSearchDone(conn, msg, h.streamChanges(conn, msg, req, sub, ctrl.ReturnECs))
 }
 
-// streamChanges sends change events until the subscription or the operation ends.
+// streamChanges sends change events until the subscription or the operation ends,
+// and returns the result of the search. Like each request, each event needs the
+// right to work in the name of the user.
 func (h *PersistentSearchHandler) streamChanges(
 	conn *Connection,
 	msg *request,
 	req *ldap.SearchRequest,
 	sub *stream.Subscriber,
 	returnECs bool,
-) error {
+) *OperationResult {
 	for {
 		select {
 		case event, ok := <-sub.Channel:
 			if !ok || conn.endClosedAccount() {
-				return nil
+				return &OperationResult{ResultCode: ldap.ResultSuccess}
+			}
+			if _, refused := conn.userFor(req.Options.Proxy); refused != nil {
+				return refused
 			}
 			if err := h.sendChangeEvent(conn, msg, req, &event, returnECs); err != nil {
-				return err
+				return &OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
 			}
 
 		case <-msg.ctx.Done():
-			return nil
+			return &OperationResult{ResultCode: ldap.ResultSuccess}
 		}
 	}
 }

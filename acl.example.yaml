@@ -56,6 +56,14 @@ rules:
 #   delete  - Delete entries
 #   search  - Search for entries
 #   compare - Compare attribute values
+#   all     - All rights above
+#   proxy   - Work in the name of the users that the target covers, with their
+#             rights. Give it only to a program that you trust with all of them.
+#             "all" does not include it. Example:
+#
+#   - target: "ou=users,dc=example,dc=com"
+#     subject: "cn=portal,ou=services,dc=example,dc=com"
+#     rights: ["proxy"]
 
 # Available scopes:
 #   base     - Only the target entry itself

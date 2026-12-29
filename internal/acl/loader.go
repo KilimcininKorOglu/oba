@@ -175,6 +175,8 @@ func ParseRights(rights []string) (Right, error) {
 			result |= Search
 		case "compare":
 			result |= Compare
+		case "proxy":
+			result |= Proxy
 		case "all":
 			result |= All
 		default:

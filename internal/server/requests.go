@@ -278,12 +278,19 @@ func (c *Connection) accept(msg *ldap.LDAPMessage) bool {
 }
 
 // isExtended tells if the request is for the extended operation with this name.
-func (req *request) isExtended(oid string) bool {
+func (req *request) isExtended(oid string) bool { return req.extendedOID() == oid }
+
+// extendedOID returns the name of the extended operation, or "" when the request is
+// for another one or cannot be read.
+func (req *request) extendedOID() string {
 	if req.OperationType() != ldap.ApplicationExtendedRequest {
-		return false
+		return ""
 	}
 	extended, err := ParseExtendedRequest(req.Operation.Data)
-	return err == nil && extended.OID == oid
+	if err != nil {
+		return ""
+	}
+	return extended.OID
 }
 
 // abandon handles an abandon request, which has no response (RFC 4511, 4.11).

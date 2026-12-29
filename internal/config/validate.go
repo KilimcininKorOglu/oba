@@ -416,7 +416,7 @@ func validateACLConfig(config *ACLConfig) []error {
 // The names that the acl package accepts.
 var (
 	aclScopes = []string{"", "base", "one", "onelevel", "sub", "subtree"}
-	aclRights = []string{"read", "write", "add", "delete", "search", "compare", "all"}
+	aclRights = []string{"read", "write", "add", "delete", "search", "compare", "all", "proxy"}
 
 	aclSubjects = []string{"anonymous", "authenticated", "self"} // A subject can also be a DN.
 )

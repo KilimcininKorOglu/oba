@@ -66,7 +66,7 @@ func configToYAML(config *Config) string {
 		fmt.Fprintf(&sb, "    subject: %s\n", quote(rule.Subject))
 		fmt.Fprintf(&sb, "    scope: %s\n", rule.Scope)
 		sb.WriteString("    rights:\n")
-		for _, right := range rightsToStrings(rule.Rights) {
+		for _, right := range rule.Rights.Names() {
 			fmt.Fprintf(&sb, "      - %s\n", right)
 		}
 		if len(rule.Attributes) > 0 {

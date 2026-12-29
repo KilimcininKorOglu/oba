@@ -26,8 +26,8 @@ type Pages interface {
 // requestKey tells if two search requests are the same.
 type requestKey [sha256.Size]byte
 
-// keyOf returns the key of a request: its operation and its sort keys (RFC 2891,
-// 3), without the message ID and the control with the cookie.
+// keyOf returns the key of a request: its operation, its sort keys (RFC 2891, 3)
+// and its user, without the message ID and the control with the cookie.
 func keyOf(msg *request) requestKey {
 	data := slices.Clone(msg.Operation.Data)
 	for _, control := range msg.Controls {
@@ -35,7 +35,7 @@ func keyOf(msg *request) requestKey {
 			data = append(data, control.Value...)
 		}
 	}
-	return sha256.Sum256(data)
+	return sha256.Sum256(append(data, msg.options.User...))
 }
 
 // pagedSearch is a search whose client has not read all pages.

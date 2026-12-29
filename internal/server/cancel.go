@@ -47,6 +47,9 @@ func (c *Connection) cancelResult(req *request, value []byte) *ExtendedResponse 
 	if oid := (operation{}).unavailableControl(req.Controls); oid != "" {
 		return RefuseExtended(ldap.ResultUnavailableCriticalExtension, "critical control not available")
 	}
+	if err := checkProxyControls(req.Controls); err != nil {
+		return RefuseExtended(ldap.ResultProtocolError, err.Error())
+	}
 	id, err := parseCancelRequest(value)
 	if err != nil {
 		return RefuseExtended(ldap.ResultProtocolError, "invalid cancel request")

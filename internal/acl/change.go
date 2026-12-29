@@ -149,7 +149,7 @@ func (a *ACL) MarshalJSON() ([]byte, error) {
 		Target:     a.Target,
 		Subject:    a.Subject,
 		Scope:      a.Scope.String(),
-		Rights:     rightsToStrings(a.Rights),
+		Rights:     a.Rights.Names(),
 		Attributes: a.Attributes,
 		Deny:       a.Deny,
 	})
@@ -178,18 +178,4 @@ func (a *ACL) UnmarshalJSON(data []byte) error {
 		Deny:       stored.Deny,
 	}
 	return ValidateRule(a)
-}
-
-// rightsToStrings returns the names of the rights.
-func rightsToStrings(r Right) []string {
-	if r == All {
-		return []string{"all"}
-	}
-	var names []string
-	for _, right := range []Right{Read, Write, Add, Delete, Search, Compare} {
-		if r.Has(right) {
-			names = append(names, right.String())
-		}
-	}
-	return names
 }

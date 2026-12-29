@@ -105,6 +105,8 @@ type Handler struct {
 	compareHandler CompareHandler
 	// userCheck tells if a logged-in user may still work, nil for no check
 	userCheck UserCheck
+	// proxyCheck tells who may work in the name of whom, nil for nobody
+	proxyCheck ProxyCheck
 	// extended holds the extended operations
 	extended *ExtendedDispatcher
 }

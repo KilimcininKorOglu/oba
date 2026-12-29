@@ -59,6 +59,12 @@ func readOption(options *ldap.Options, control ldap.Control) (err error) {
 		options.PreRead, err = ldap.ParseAttributeSelection(control.Value)
 	case PostReadOID:
 		options.PostRead, err = ldap.ParseAttributeSelection(control.Value)
+	case ProxyOID:
+		identity := string(control.Value)
+		options.Proxy = &identity
+		if control.Value == nil { // RFC 4370, 3
+			err = errors.New("it must name the user")
+		}
 	case TransactionOID:
 		options.Transaction = append([]byte{}, control.Value...)
 		if !control.Criticality { // RFC 5805, 2.2

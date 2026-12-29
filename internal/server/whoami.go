@@ -10,12 +10,12 @@ import (
 const WhoAmIOID = "1.3.6.1.4.1.4203.1.11.3"
 
 // WhoAmIHandler implements the Who Am I extended operation.
-// This operation returns the authorization identity of the current connection,
-// which is useful for debugging and connection pooling scenarios.
+// It returns the user whose rights the operation has, which is useful for debugging
+// and connection pools.
 //
 // Per RFC 4532, the response format is:
-// - Empty string for anonymous connections
-// - "dn:<DN>" for connections bound with a distinguished name
+// - Empty string for an anonymous user
+// - "dn:<DN>" for every other user
 type WhoAmIHandler struct{}
 
 // NewWhoAmIHandler creates a new WhoAmIHandler.
@@ -28,20 +28,11 @@ func (h *WhoAmIHandler) OID() string {
 	return WhoAmIOID
 }
 
-// Handle processes the Who Am I extended request and returns the authorization identity.
-// The response value contains:
-// - Empty string for anonymous (unauthenticated) connections
-// - "dn:<bindDN>" for authenticated connections
-func (h *WhoAmIHandler) Handle(conn *Connection, req *ExtendedRequest) (*ExtendedResponse, error) {
-	var authzID string
-
-	bindDN := conn.BindDN()
-	if bindDN == "" {
-		// Anonymous connection - return empty authzID
-		authzID = ""
-	} else {
-		// Authenticated connection - return "dn:" prefix followed by the bind DN
-		authzID = "dn:" + bindDN
+// Handle returns the authorization identity of the request.
+func (h *WhoAmIHandler) Handle(_ *Connection, req *ExtendedRequest) (*ExtendedResponse, error) {
+	authzID := ""
+	if req.User != "" {
+		authzID = "dn:" + req.User
 	}
 
 	return &ExtendedResponse{

@@ -355,7 +355,7 @@ func aclRuleToJSON(rule *acl.ACL) *ACLRuleJSON {
 		Target:     rule.Target,
 		Subject:    rule.Subject,
 		Scope:      rule.Scope.String(),
-		Rights:     rightsToStrings(rule.Rights),
+		Rights:     rule.Rights.Names(),
 		Attributes: rule.Attributes,
 		Deny:       rule.Deny,
 	}
@@ -385,34 +385,6 @@ func jsonToACLRule(j *ACLRuleJSON) (*acl.ACL, error) {
 	rule.WithDeny(j.Deny)
 
 	return rule, acl.ValidateRule(rule)
-}
-
-// rightsToStrings converts Right flags to string slice.
-func rightsToStrings(r acl.Right) []string {
-	if r == acl.All {
-		return []string{"all"}
-	}
-
-	var rights []string
-	if r.Has(acl.Read) {
-		rights = append(rights, "read")
-	}
-	if r.Has(acl.Write) {
-		rights = append(rights, "write")
-	}
-	if r.Has(acl.Add) {
-		rights = append(rights, "add")
-	}
-	if r.Has(acl.Delete) {
-		rights = append(rights, "delete")
-	}
-	if r.Has(acl.Search) {
-		rights = append(rights, "search")
-	}
-	if r.Has(acl.Compare) {
-		rights = append(rights, "compare")
-	}
-	return rights
 }
 
 // extractPathParam extracts a path parameter after the given prefix.

@@ -18,7 +18,7 @@ const emptyRule = {
   deny: false
 };
 
-const allRights = ['read', 'write', 'add', 'delete', 'search', 'compare', 'all'];
+const allRights = ['read', 'write', 'add', 'delete', 'search', 'compare', 'all', 'proxy'];
 
 export default function ACL() {
   const { showToast } = useToast();

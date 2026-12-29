@@ -2,9 +2,17 @@ package ldap
 
 import "github.com/KilimcininKorOglu/oba/internal/ber"
 
-// Options change how the server performs an operation. They come from the controls
-// of the request and not from the operation.
+// Options change how the server performs an operation. They come from the login and
+// the controls of the request and not from the operation.
 type Options struct {
+	// User is the DN of the user whose rights the operation has, or "" for an
+	// anonymous one. It is the login or the user that Proxy names.
+	User string
+
+	// Proxy is the identity of the user in whose name the client works (RFC 4370).
+	// Nil when it works in its own.
+	Proxy *string
+
 	// ManageDSA treats referral entries as normal ones (RFC 3296, 3).
 	ManageDSA bool
 

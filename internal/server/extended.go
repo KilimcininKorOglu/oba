@@ -19,6 +19,11 @@ type ExtendedRequest struct {
 	OID string
 	// Value is the optional request value
 	Value []byte
+	// User is the DN of the user whose rights the operation has, or "" for an
+	// anonymous one. It can differ from the login of the connection (RFC 4370).
+	User string
+	// proxy is the identity in whose name the client works, or nil.
+	proxy *string
 	// busy tells that an earlier operation was not finished when the request came.
 	busy bool
 }

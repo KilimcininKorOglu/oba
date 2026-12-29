@@ -45,8 +45,8 @@ type TransactionResult struct {
 	Updates []*OperationResult
 }
 
-// TransactionHandler makes all updates of the connected user, or none.
-type TransactionHandler func(conn *Connection, updates []Update) *TransactionResult
+// TransactionHandler makes all updates with the rights of the user, or none.
+type TransactionHandler func(conn *Connection, user string, updates []Update) *TransactionResult
 
 // SetTransactionHandler sets the handler and registers the operations that start
 // and end a transaction.
@@ -63,6 +63,7 @@ func (h *Handler) SetTransactionHandler(handler TransactionHandler) error {
 // connection uses it.
 type transaction struct {
 	id      string
+	proxy   *string // In whose name the client works, or nil
 	updates []Update
 	bytes   int // Of all requests
 }
@@ -74,7 +75,7 @@ func startTransaction(conn *Connection, req *ExtendedRequest) (*ExtendedResponse
 	case conn.transaction != nil:
 		return RefuseExtended(ldap.ResultBusy, "the connection has an open transaction"), nil
 	}
-	conn.transaction = &transaction{id: rand.Text()}
+	conn.transaction = &transaction{id: rand.Text(), proxy: req.proxy}
 	return &ExtendedResponse{Value: []byte(conn.transaction.id)}, nil
 }
 
@@ -178,11 +179,15 @@ func (c *Connection) endTransaction(handler TransactionHandler, value []byte) (*
 		return &ExtendedResponse{}, nil
 	}
 
-	result := handler(c, t.updates)
+	user, refused := c.userFor(t.proxy) // The rules can have changed since the start.
+	if refused != nil {
+		return &ExtendedResponse{Result: *refused}, nil
+	}
+	result := handler(c, user, t.updates)
 	if result.ResultCode == ldap.ResultSuccess {
 		for _, update := range t.updates {
 			c.logger.Info("update of a transaction successful",
-				"request", fmt.Sprintf("%T", update.Request), "entry", update.target(), "message_id", update.MessageID)
+				"rights_of", user, "request", fmt.Sprintf("%T", update.Request), "entry", update.target(), "message_id", update.MessageID)
 		}
 	}
 	response := &ExtendedResponse{Result: result.OperationResult}

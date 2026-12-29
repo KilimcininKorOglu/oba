@@ -30,9 +30,27 @@ const (
 	// Compare allows comparing attribute values
 	Compare
 
-	// All combines all rights
+	// Proxy allows working in the name of the user that the target is (RFC 4370)
+	Proxy
+
+	// All combines all rights but Proxy, which a rule must name. It is worth all
+	// rights of the other users.
 	All = Read | Write | Add | Delete | Search | Compare
 )
+
+// Names returns the names of the rights, as ParseRights reads them.
+func (r Right) Names() []string {
+	var names []string
+	if r&All == All {
+		names, r = append(names, All.String()), r&^All
+	}
+	for _, right := range []Right{Read, Write, Add, Delete, Search, Compare, Proxy} {
+		if r.Has(right) {
+			names = append(names, right.String())
+		}
+	}
+	return names
+}
 
 // String returns a human-readable representation of the right.
 func (r Right) String() string {
@@ -49,6 +67,8 @@ func (r Right) String() string {
 		return "search"
 	case Compare:
 		return "compare"
+	case Proxy:
+		return "proxy"
 	case All:
 		return "all"
 	default:

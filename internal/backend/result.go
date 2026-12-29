@@ -18,6 +18,7 @@ var ldapResults = []struct {
 	message string
 }{
 	{ErrInsufficientAccess, ldap.ResultInsufficientAccessRights, "insufficient access rights"},
+	{ErrMayNotActAs, ldap.ResultAuthorizationDenied, "the user may not work in the name of the other one"},
 	{ErrInvalidCredentials, ldap.ResultInvalidCredentials, "invalid credentials"},
 	{ErrEntryExists, ldap.ResultEntryAlreadyExists, "entry already exists"},
 	{ErrNoParent, ldap.ResultNoSuchObject, "the parent entry does not exist"},
