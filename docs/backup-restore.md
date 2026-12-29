@@ -115,23 +115,7 @@ else
 fi
 ```
 
-### Continuous Backup with WAL Archiving
-
-For point-in-time recovery:
-
-```bash
-#!/bin/bash
-# archive-wal.sh
-
-WAL_DIR="/var/lib/oba/wal"
-ARCHIVE_DIR="/backup/oba/wal-archive"
-DATE=$(date +%Y%m%d-%H%M%S)
-
-mkdir -p "$ARCHIVE_DIR"
-
-# Copy WAL files to archive
-cp "$WAL_DIR"/*.oba "$ARCHIVE_DIR/wal-$DATE/"
-```
+A restore brings back the state of a backup. There is no recovery to a time between two backups, so make a backup as often as you can afford to lose changes.
 
 ## Restore Procedures
 
@@ -250,7 +234,7 @@ sudo chown oba:oba "$DATA_DIR"
 
 # Step 4: Restore from backup
 echo "Restoring from backup: $BACKUP_FILE"
-oba restore --input "$BACKUP_FILE" --verify
+oba restore --data-dir "$DATA_DIR" --input "$BACKUP_FILE" --verify
 
 if [ $? -ne 0 ]; then
     echo "ERROR: Restore failed!"
@@ -276,38 +260,9 @@ else
 fi
 ```
 
-### Point-in-Time Recovery
-
-Point-in-time recovery allows restoring the database to a specific moment using WAL archives.
-
-**Note:** This feature requires WAL archiving to be configured and running continuously.
-
-```bash
-# Restore to a specific point in time
-# 1. Restore the most recent full backup before the target time
-oba restore --input /backup/full/oba-full-20260215.bak
-
-# 2. Apply WAL records up to the target time
-oba restore --wal-dir /backup/wal-archive --target-time "2026-02-18T10:30:00Z"
-```
-
-**Limitations:**
-- WAL replay is only available for changes after the last full backup
-- Target time must be after the backup timestamp
-- WAL files must be continuous (no gaps)
-
 ## Backup Verification
 
-### Verify Backup Integrity
-
-```bash
-# Verify backup file integrity
-oba restore --input /backup/oba-full.bak --verify --dry-run
-```
-
-### Test Restore Procedure
-
-Periodically test your backup by restoring to a test environment:
+Restore the backup into an empty test directory. `--verify` checks the checksums of the file first:
 
 ```bash
 #!/bin/bash
@@ -320,7 +275,7 @@ BACKUP_FILE="$1"
 mkdir -p "$TEST_DIR"
 
 # Restore to test directory
-OBA_STORAGE_DATA_DIR="$TEST_DIR" oba restore --input "$BACKUP_FILE" --verify
+oba restore --data-dir "$TEST_DIR" --input "$BACKUP_FILE" --verify
 
 # Verify data
 if [ $? -eq 0 ]; then
