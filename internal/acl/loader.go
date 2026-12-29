@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/KilimcininKorOglu/oba/internal/yamltext"
 )
 
 // Loader errors.
@@ -54,8 +56,7 @@ func LoadFromFile(path string) (*Config, error) {
 
 // ParseACLYAML parses ACL configuration from YAML bytes.
 func ParseACLYAML(data []byte) (*Config, error) {
-	// Substitute environment variables
-	data = substituteEnvVars(data)
+	data = substituteEnvVars(yamltext.StripComments(data))
 
 	fileConfig, err := parseACLYAMLToFileConfig(data)
 	if err != nil {
