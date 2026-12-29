@@ -4,6 +4,8 @@ Oba is an LDAP v3 directory server in pure Go. It uses only the Go standard libr
 
 Current Version: 1.1.1
 
+[Changelog](CHANGELOG.md) | [Releases](https://github.com/KilimcininKorOglu/oba/releases) | [Documentation](#documentation)
+
 ## Features
 
 **LDAP**
@@ -12,12 +14,17 @@ Current Version: 1.1.1
 - Login with a password, with a client certificate (SASL EXTERNAL) or with SASL PLAIN over TLS
 - Paged and sorted results, transactions, assertions, and reads before and after a change
 - Change streams with Persistent Search and Content Synchronization (RFC 4533)
+
+**Directory data**
+
 - Every entry is checked against the schema of the LDAP RFCs. You can add your own attributes while the server runs
+- Group members, managers and similar links follow when an entry moves or is deleted
+- Each user ID (`uid`) belongs to one user only
 
 **Security**
 
-- Access control rules for entries and single attributes
-- Password policy with expiration and history
+- Access control rules for entries and single attributes, for LDAP and REST
+- Passwords are stored only as hashes. The password policy can set a maximum age and refuse old passwords
 - Account lockout after failed logins
 - Encryption at rest (AES-256-GCM)
 - A login with a password needs TLS, unless you turn this off
@@ -60,15 +67,9 @@ ldapsearch -x -H ldap://localhost:1389 -D "cn=admin,dc=example,dc=com" -w admin 
 
 These setups are for tests. They have a known password and accept logins without TLS. See the [Security Guide](docs/security.md) before you use Oba in production.
 
-### From Source
+### Release Binary
 
-You need Go 1.27.5 or later and `make`. On Windows, run `make` in WSL or Git Bash, because the targets need a Unix shell.
-
-```bash
-git clone https://github.com/KilimcininKorOglu/oba.git
-cd oba
-make build
-```
+The [releases](https://github.com/KilimcininKorOglu/oba/releases) have an archive for Linux, macOS and Windows, each for `amd64` and `arm64`. It holds the server `oba` and the example files, but not the web panel. `checksums.txt` has the SHA-256 sums.
 
 Save this as `config.yaml`:
 
@@ -96,12 +97,29 @@ rest:
 Then start the server:
 
 ```bash
-./bin/oba_$(go env GOOS)_$(go env GOARCH) serve --config config.yaml
+./oba serve -config config.yaml
 ```
+
+### From Source
+
+You need Go 1.27.5 or later and `make`. On Windows, run `make` in WSL or Git Bash, because the targets need a Unix shell.
+
+```bash
+git clone https://github.com/KilimcininKorOglu/oba.git
+cd oba
+make build
+./bin/oba_$(go env GOOS)_$(go env GOARCH) serve -config config.yaml
+```
+
+The server needs the `config.yaml` from [Release Binary](#release-binary).
 
 ### Example Data
 
 The [example company](examples/company/README.md) has users, groups, service accounts and access rules. Load it into a running server with `scripts/company.sh load`. The script needs the OpenLDAP client tools.
+
+### Update from 1.1.0
+
+This version does not open the data directory of 1.1.0. Move the entries with an LDIF file, as the [Security Guide](docs/security.md#upgrade-from-a-version-that-stored-plain-text) shows, and read the [Changelog](CHANGELOG.md) for the changed settings.
 
 ## Configuration
 
@@ -115,7 +133,7 @@ The [example company](examples/company/README.md) has users, groups, service acc
 oba serve       Start the LDAP server
 oba backup      Create a backup
 oba restore     Restore a backup
-oba user        Manage users (add, delete, passwd, list, lock, unlock)
+oba user        Manage users while the server is stopped (add, delete, passwd, list, lock, unlock)
 oba config      Manage the configuration (validate, init, show)
 oba cluster     Create the certificates of a cluster (init-ca, issue-cert)
 oba reload      Reload the access rules (acl)
@@ -151,12 +169,33 @@ oba version     Show the version
 
 ## Web Admin Panel
 
-- Dashboard with server, storage, security and cluster state
-- Users and groups: add, edit and move, and disable or unlock a user
-- Organization chart: everybody who has a manager (`manager`) or is one. A group with the box **This group is a department** (`businessCategory: department`) is in the list of departments, and a user who gets this department becomes a member of the group
-- Browse, search, compare and edit all entries, also many at once
-- Access rules, schema and settings
-- Logs of all servers, with filters and export
+The panel works on computers and phones.
+
+- **Dashboard**: state of the server, the storage, the security and the cluster
+- **Users**: add, edit, move and delete users, set a password, and disable or unlock an account. The form has contact, work, address, photo and Linux account (RFC 2307) fields. You choose the manager from the users and the department from the groups
+- **Groups**: add, edit, move and delete groups. The box **This group is a department** (`businessCategory: department`) puts a group into the list of departments. A user who gets this department becomes a member of the group
+- **Organization chart**: everybody who has a manager (`manager`) or is one, with photo, title and department
+- **Entries**: browse, search, compare and edit all entries, also many at once
+- **Administration**: access rules, schema and settings
+- **Logs**: logs of all servers, with filters and export
+
+## REST API
+
+The REST API serves the same directory under the same access rules. A login returns a token:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/bind \
+  -H "Content-Type: application/json" \
+  -d '{"dn": "cn=admin,dc=example,dc=com", "password": "admin"}' | jq -r .token)
+
+curl -s -G http://localhost:8080/api/v1/search \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "baseDN=dc=example,dc=com" \
+  --data-urlencode "scope=sub" \
+  --data-urlencode "filter=(objectClass=*)"
+```
+
+The [REST API Reference](docs/REST_API.md) describes every endpoint.
 
 ## Architecture
 
@@ -194,8 +233,8 @@ make verify-cluster   # Check a running cluster with killed servers and a cut ne
 make help             # Show every target
 ```
 
-The web panel is in `web/` and needs Node.js 20 or later: `npm install`, then `npm run dev`.
+The [web panel](web/README.md) is in `web/` and needs Node.js 20 or later: `npm install`, then `npm run dev`.
 
 ## License
 
-[MIT License](LICENSE)
+Oba has the [MIT License](LICENSE). `THIRD_PARTY_LICENSES.txt` in each release holds the license texts of the Go standard library and the Unicode data in the server. The fonts of the web panel have the SIL Open Font License, with its texts in `web/public/fonts/`.
