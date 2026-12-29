@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -227,25 +228,72 @@ func (c *Connection) dispatchMessage(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultUnwillingToPerform, "no handler configured")
 	}
 
-	handle, known := operations[msg.OperationType()]
+	op, known := operations[msg.OperationType()]
 	if !known {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
-	return handle(c, msg)
+	if oid := op.unavailableControl(msg.Controls); oid != "" {
+		return c.refuseControl(msg, op, oid)
+	}
+	return op.handle(c, msg)
 }
 
-// operations holds the function for each request that keeps the connection open.
-var operations = map[ldap.OperationType]func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage{
-	ldap.ApplicationBindRequest:     (*Connection).handleBind,
-	ldap.ApplicationSearchRequest:   (*Connection).handleSearch,
-	ldap.ApplicationAddRequest:      (*Connection).handleAdd,
-	ldap.ApplicationDelRequest:      (*Connection).handleDelete,
-	ldap.ApplicationModifyRequest:   (*Connection).handleModify,
-	ldap.ApplicationModifyDNRequest: (*Connection).handleModifyDN,
-	ldap.ApplicationCompareRequest:  (*Connection).handleCompare,
-	ldap.ApplicationExtendedRequest: (*Connection).handleExtended,
-	// An abandon request gets no response.
-	ldap.ApplicationAbandonRequest: func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage { return nil },
+// operation describes a request that keeps the connection open.
+type operation struct {
+	handle func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage
+	// response is the tag of the response that ends the operation, or 0 for a
+	// request without a response.
+	response int
+	// controls are the OIDs of the request controls that fit the operation.
+	controls []string
+}
+
+var operations = map[ldap.OperationType]operation{
+	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
+	ldap.ApplicationSearchRequest: {
+		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
+		controls: []string{PersistentSearchOID},
+	},
+	ldap.ApplicationAddRequest:      {handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse},
+	ldap.ApplicationDelRequest:      {handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse},
+	ldap.ApplicationModifyRequest:   {handle: (*Connection).handleModify, response: ldap.ApplicationModifyResponse},
+	ldap.ApplicationModifyDNRequest: {handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse},
+	ldap.ApplicationCompareRequest:  {handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse},
+	ldap.ApplicationExtendedRequest: {handle: (*Connection).handleExtended, response: ldap.ApplicationExtendedResponse},
+	ldap.ApplicationAbandonRequest: {
+		handle: func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage { return nil },
+	},
+}
+
+// unavailableControl returns the OID of the first critical control that does not
+// fit the operation, or "". The server ignores such a control when it is not
+// critical (RFC 4511, 4.1.11).
+func (op operation) unavailableControl(controls []ldap.Control) string {
+	for _, control := range controls {
+		if control.Criticality && !slices.Contains(op.controls, control.OID) {
+			return control.OID
+		}
+	}
+	return ""
+}
+
+// refuseControl answers a request that the server does not perform because of a
+// critical control.
+func (c *Connection) refuseControl(msg *ldap.LDAPMessage, op operation, oid string) *ldap.LDAPMessage {
+	if op.response == ldap.ApplicationBindResponse {
+		c.setUser("", false) // RFC 4513, 4: a bind that fails ends the old login.
+	}
+	c.Logger().Warn("critical control not available",
+		"operation", msg.OperationType().String(), "control", oid, "message_id", msg.MessageID)
+	if op.response == 0 {
+		return nil
+	}
+	// Each response begins with the fields of LDAPResult and needs no others.
+	answer := c.createErrorResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "critical control not available")
+	if answer != nil {
+		answer.Operation.Tag = op.response
+	}
+	return answer
 }
 
 // setUser sets the user whose rights the next operations have.
