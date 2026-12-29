@@ -56,14 +56,14 @@ func (db *ObaDB) SearchByFilter(txnIface any, baseDN string, scope storage.Scope
 
 // searchDNs returns the keys of the entries to read, in the order of the DN tree.
 func (db *ObaDB) searchDNs(view readView, base string, scope radix.Scope, f *filter.Filter) ([]string, error) {
-	var path []string
-	if base != "" || scope != radix.ScopeSubtree {
-		var err error
-		if path, err = radix.SplitKey(base); err != nil {
-			return nil, err
-		}
+	path, err := radix.SplitBase(base)
+	if err != nil {
+		return nil, err
 	}
 	if scope == radix.ScopeBase {
+		if len(path) == 0 {
+			return nil, nil // The root of the tree is no entry.
+		}
 		return []string{base}, nil
 	}
 

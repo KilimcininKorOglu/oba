@@ -68,6 +68,9 @@ type Backend interface {
 	// Select returns the selection for the attribute list of a search.
 	Select(requested ...string) *Selection
 
+	// Matches tells if a filter matches an entry that is not in the directory.
+	Matches(entry *Entry, f *filter.Filter) bool
+
 	// CheckAccount returns an error when a logged-in user may not work any more.
 	CheckAccount(dn string) error
 

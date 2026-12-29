@@ -78,12 +78,6 @@ func TestIteratorCreationInvalidDN(t *testing.T) {
 		t.Fatalf("failed to create radix tree: %v", err)
 	}
 
-	// Test creating iterator with invalid DN
-	_, err = tree.Iterator("", ScopeBase)
-	if err == nil {
-		t.Error("expected error for empty DN")
-	}
-
 	_, err = tree.Iterator("invalid", ScopeBase)
 	if err == nil {
 		t.Error("expected error for invalid DN")

@@ -80,6 +80,14 @@ The bind handler decides which user is logged in. The name in a SASL bind reques
 - An authorization identity must name the user who logs in, as `dn:` and the DN in any spelling. Every other one is refused. An empty identity is never an anonymous login.
 - A refused login gives `invalidCredentials`.
 
+### Root DSE
+
+A search with an empty base and the scope `base` reads the root DSE (RFC 4512, 5.1). Every client can read it, also before a login and without a rule.
+
+- The filter and the attribute list work as for each other entry. All attributes but `objectClass` are operational, so a client gets them only by name or with `+` (RFC 3673).
+- `supportedControl`, `supportedExtension` and `supportedFeatures` name only what the server does. A new control, operation or feature is added there together with its code.
+- A search below the root does not find the root DSE. The scope `one` holds only entries with a name of one part, such as `o=company`. A client finds the top entries of the server in `namingContexts`.
+
 ## Schema
 
 ### Definitions

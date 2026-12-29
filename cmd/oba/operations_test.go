@@ -201,7 +201,7 @@ func TestCancelWithoutAnOperation(t *testing.T) {
 	} {
 		testutil.Equal(t, name, c.extended(cancelOID, value).code, ldap.ResultProtocolError)
 	}
-	entries, code := c.search(searchOptions{rootDSE: true})
+	entries, code := c.search(searchOptions{rootDSE: true, attributes: []string{"+"}})
 	testutil.Equal(t, "root DSE", code, ldap.ResultSuccess)
 	if oids := entries[""].attributes["supportedExtension"]; !slices.Contains(oids, cancelOID) {
 		t.Errorf("supportedExtension = %v, want also %s", oids, cancelOID)

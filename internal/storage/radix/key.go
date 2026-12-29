@@ -23,6 +23,15 @@ func SplitKey(key string) ([]string, error) {
 	return components, nil
 }
 
+// SplitBase splits the key of a search base. The root of the tree, which is no
+// entry, has the empty key and no components.
+func SplitBase(key string) ([]string, error) {
+	if key == "" {
+		return nil, nil
+	}
+	return SplitKey(key)
+}
+
 // joinKey is the reverse of SplitKey.
 func joinKey(components []string) string {
 	names := slices.Clone(components)

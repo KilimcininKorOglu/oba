@@ -124,6 +124,19 @@ func (b *ObaBackend) Select(requested ...string) *Selection {
 	return s
 }
 
+// Matches tells if a filter matches an entry that is not in the directory, such as
+// the root DSE. It checks no rights. A nil filter matches every entry.
+func (b *ObaBackend) Matches(entry *Entry, f *filter.Filter) bool {
+	if f == nil {
+		return true
+	}
+	searchable := filter.NewEntry(entry.DN)
+	for name, values := range entry.Attributes {
+		searchable.SetStringAttribute(name, values...)
+	}
+	return filter.NewEvaluator(b.attributeTypes()).Evaluate(f, searchable)
+}
+
 // Of returns the selected attributes of an entry, ordered by name.
 func (s *Selection) Of(entry *Entry) []Attribute {
 	var selected []Attribute

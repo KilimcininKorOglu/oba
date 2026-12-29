@@ -151,6 +151,8 @@ type searchOptions struct {
 	base string
 	// baseOnly searches the base alone and not the entries below it.
 	baseOnly bool
+	// belowRoot searches the entries below the root of the tree with this scope.
+	belowRoot ldap.SearchScope
 }
 
 // Encode makes a search a request with one answer, which is right for a search
@@ -163,7 +165,10 @@ func (o searchOptions) encode() []byte {
 	if o.rootDSE || o.baseOnly {
 		scope = ldap.ScopeBaseObject
 	}
-	if o.rootDSE {
+	if o.belowRoot != 0 {
+		scope = o.belowRoot
+	}
+	if o.rootDSE || o.belowRoot != 0 {
 		base = ""
 	}
 	e.WriteOctetString([]byte(base))

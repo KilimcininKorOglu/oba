@@ -63,7 +63,7 @@ type iteratorFrame struct {
 // Iterator creates a new RadixIterator for the given base DN and scope.
 // Returns an error if the base DN is invalid.
 func (t *RadixTree) Iterator(baseDN string, scope Scope) (*RadixIterator, error) {
-	components, err := SplitKey(baseDN)
+	components, err := SplitBase(baseDN)
 	if err != nil {
 		return nil, err
 	}

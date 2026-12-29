@@ -309,25 +309,13 @@ func (t *RadixTree) IterateSubtree(baseDN string, iterator EntryIterator) error 
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	var startNode *Node
-	var pathComponents []string
-
-	if baseDN == "" {
-		startNode = t.root
-		pathComponents = nil
-	} else {
-		components, err := SplitKey(baseDN)
-		if err != nil {
-			return err
-		}
-		startNode = t.findNode(components)
-		if startNode == nil {
-			return nil
-		}
-		pathComponents = components
+	components, err := SplitBase(baseDN)
+	if err != nil {
+		return err
 	}
-
-	t.iterateNode(startNode, pathComponents, iterator)
+	if startNode := t.findNode(components); startNode != nil {
+		t.iterateNode(startNode, components, iterator)
+	}
 	return nil
 }
 

@@ -16,6 +16,10 @@ import (
 )
 
 const (
+	// allOperationalOID is the feature of RFC 3673: "+" asks for all operational
+	// attributes.
+	allOperationalOID = "1.3.6.1.4.1.4203.1.5.1"
+
 	// trueFalseFiltersOID is the feature of RFC 4526: AND and OR without a filter.
 	trueFalseFiltersOID = "1.3.6.1.4.1.4203.1.5.3"
 
@@ -43,14 +47,13 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID).
-		WithSupportedFeatures(trueFalseFiltersOID, languageTagsOID, languageRangesOID))
+		WithSupportedFeatures(allOperationalOID, trueFalseFiltersOID, languageTagsOID, languageRangesOID))
 
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
 	h.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		if server.IsRootDSESearch(req) {
-			entry := server.FilterRootDSEAttributes(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req.Attributes, req.TypesOnly)
-			return &server.SearchResult{OperationResult: *operationResult(nil), Entries: []*server.SearchEntry{entry}}
+			return handlers.searchRootDSE(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req)
 		}
 		return handlers.search(ctx, conn, req)
 	})
@@ -63,6 +66,21 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		h.Extended().Register(server.NewWhoAmIHandler()),
 		h.Extended().RegisterFunc(server.PasswordModifyOID, handlers.changePassword),
 	)
+}
+
+// searchRootDSE answers a search of the root DSE by the same filter and attribute
+// rules as for each other entry. No access rule applies to it, because clients
+// read it before a login (RFC 4512, 5.1).
+func (h *ldapHandlers) searchRootDSE(rootDSE *server.SearchEntry, req *ldap.SearchRequest) *server.SearchResult {
+	entry := backend.NewEntry(rootDSE.DN)
+	for _, attribute := range rootDSE.Attributes {
+		entry.SetAttribute(attribute.Type, toStrings(attribute.Values)...)
+	}
+	result := &server.SearchResult{OperationResult: *operationResult(nil)}
+	if h.backend.Matches(entry, convertSearchFilter(req.Filter)) {
+		result.Entries = []*server.SearchEntry{searchEntry(entry, h.backend.Select(req.Attributes...), req.TypesOnly)}
+	}
+	return result
 }
 
 // changePassword serves the Password Modify operation (RFC 3062). The operation

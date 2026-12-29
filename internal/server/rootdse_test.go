@@ -281,112 +281,6 @@ func TestIsRootDSESearch(t *testing.T) {
 	}
 }
 
-// TestFilterRootDSEAttributes tests attribute filtering.
-func TestFilterRootDSEAttributes(t *testing.T) {
-	// Create a sample entry
-	entry := &SearchEntry{
-		DN: "",
-		Attributes: []ldap.Attribute{
-			{Type: "objectClass", Values: [][]byte{[]byte("top")}},
-			{Type: "namingContexts", Values: [][]byte{[]byte("dc=example,dc=com")}},
-			{Type: "supportedLDAPVersion", Values: [][]byte{[]byte("3")}},
-			{Type: "vendorName", Values: [][]byte{[]byte("Oba")}},
-		},
-	}
-
-	tests := []struct {
-		name           string
-		requestedAttrs []string
-		typesOnly      bool
-		wantAttrs      []string
-	}{
-		{
-			name:           "No attributes requested - return all",
-			requestedAttrs: nil,
-			typesOnly:      false,
-			wantAttrs:      []string{"objectClass", "namingContexts", "supportedLDAPVersion", "vendorName"},
-		},
-		{
-			name:           "Specific attribute requested",
-			requestedAttrs: []string{"vendorName"},
-			typesOnly:      false,
-			wantAttrs:      []string{"vendorName"},
-		},
-		{
-			name:           "Multiple specific attributes",
-			requestedAttrs: []string{"vendorName", "namingContexts"},
-			typesOnly:      false,
-			wantAttrs:      []string{"namingContexts", "vendorName"},
-		},
-		{
-			name:           "Case insensitive attribute",
-			requestedAttrs: []string{"VENDORNAME"},
-			typesOnly:      false,
-			wantAttrs:      []string{"vendorName"},
-		},
-		{
-			name:           "All operational attributes (+)",
-			requestedAttrs: []string{"+"},
-			typesOnly:      false,
-			wantAttrs:      []string{"objectClass", "namingContexts", "supportedLDAPVersion", "vendorName"},
-		},
-		{
-			name:           "All user attributes (*) - only objectClass",
-			requestedAttrs: []string{"*"},
-			typesOnly:      false,
-			wantAttrs:      []string{"objectClass"},
-		},
-		{
-			name:           "Both * and +",
-			requestedAttrs: []string{"*", "+"},
-			typesOnly:      false,
-			wantAttrs:      []string{"objectClass", "namingContexts", "supportedLDAPVersion", "vendorName"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := FilterRootDSEAttributes(entry, tt.requestedAttrs, tt.typesOnly)
-
-			if len(result.Attributes) != len(tt.wantAttrs) {
-				t.Errorf("got %d attributes, want %d", len(result.Attributes), len(tt.wantAttrs))
-				return
-			}
-
-			// Check that all expected attributes are present
-			gotAttrs := make(map[string]bool)
-			for _, attr := range result.Attributes {
-				gotAttrs[attr.Type] = true
-			}
-
-			for _, want := range tt.wantAttrs {
-				if !gotAttrs[want] {
-					t.Errorf("missing attribute %q", want)
-				}
-			}
-		})
-	}
-}
-
-// TestFilterRootDSEAttributes_TypesOnly tests typesOnly filtering.
-func TestFilterRootDSEAttributes_TypesOnly(t *testing.T) {
-	entry := &SearchEntry{
-		DN: "",
-		Attributes: []ldap.Attribute{
-			{Type: "objectClass", Values: [][]byte{[]byte("top")}},
-			{Type: "vendorName", Values: [][]byte{[]byte("Oba")}},
-		},
-	}
-
-	result := FilterRootDSEAttributes(entry, nil, true)
-
-	for _, attr := range result.Attributes {
-		if attr.Values != nil {
-			t.Errorf("attribute %q has values when typesOnly=true", attr.Type)
-		}
-	}
-}
-
 // TestRootDSEProvider_MultipleNamingContexts tests multiple naming contexts.
 func TestRootDSEProvider_MultipleNamingContexts(t *testing.T) {
 	config := NewRootDSEConfig().
@@ -450,30 +344,6 @@ func TestRootDSEProvider_SortedControls(t *testing.T) {
 	}
 	if dse.SupportedControl[2] != "9.9.9.9" {
 		t.Errorf("SupportedControl[2] = %q, want %q", dse.SupportedControl[2], "9.9.9.9")
-	}
-}
-
-// TestNormalizeAttrName tests attribute name normalization.
-func TestNormalizeAttrName(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"objectClass", "objectclass"},
-		{"OBJECTCLASS", "objectclass"},
-		{"namingContexts", "namingcontexts"},
-		{"vendorName", "vendorname"},
-		{"already-lower", "already-lower"},
-		{"MixedCase123", "mixedcase123"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			got := normalizeAttrName(tt.input)
-			if got != tt.want {
-				t.Errorf("normalizeAttrName(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
 	}
 }
 
@@ -544,35 +414,5 @@ func TestRootDSE_ImmutableNamingContexts(t *testing.T) {
 	// The DSE should not be affected
 	if dse.NamingContexts[0] == "dc=modified,dc=com" {
 		t.Error("NamingContexts should be a copy, not a reference")
-	}
-}
-
-// TestFilterRootDSEAttributes_EmptyEntry tests filtering an empty entry.
-func TestFilterRootDSEAttributes_EmptyEntry(t *testing.T) {
-	entry := &SearchEntry{
-		DN:         "",
-		Attributes: []ldap.Attribute{},
-	}
-
-	result := FilterRootDSEAttributes(entry, []string{"vendorName"}, false)
-
-	if len(result.Attributes) != 0 {
-		t.Errorf("expected 0 attributes, got %d", len(result.Attributes))
-	}
-}
-
-// TestFilterRootDSEAttributes_NonExistentAttribute tests requesting non-existent attribute.
-func TestFilterRootDSEAttributes_NonExistentAttribute(t *testing.T) {
-	entry := &SearchEntry{
-		DN: "",
-		Attributes: []ldap.Attribute{
-			{Type: "objectClass", Values: [][]byte{[]byte("top")}},
-		},
-	}
-
-	result := FilterRootDSEAttributes(entry, []string{"nonExistent"}, false)
-
-	if len(result.Attributes) != 0 {
-		t.Errorf("expected 0 attributes, got %d", len(result.Attributes))
 	}
 }

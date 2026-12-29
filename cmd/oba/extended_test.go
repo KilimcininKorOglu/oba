@@ -247,7 +247,7 @@ func TestExtendedOperationsOfTheServer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := connect(t, newDirectoryServer(t, nil, tt.options...))
-			entries, code := c.search(searchOptions{rootDSE: true})
+			entries, code := c.search(searchOptions{rootDSE: true, attributes: []string{"supportedExtension"}})
 			testutil.Equal(t, "root DSE", code, ldap.ResultSuccess)
 			if got := entries[""].attributes["supportedExtension"]; !slices.Equal(got, tt.want) {
 				t.Errorf("supportedExtension = %v, want %v", got, tt.want)
