@@ -131,17 +131,25 @@ func (d *BERDecoder) ReadLength() (int, error) {
 		return 0, NewDecodeError(startOffset, "truncated length encoding", ErrUnexpectedEOF)
 	}
 
-	// Read the length value
-	length := 0
-	for range numBytes {
-		// Check for overflow
-		if length > (1 << 24) {
-			return 0, NewDecodeError(startOffset, "length value overflow", ErrInvalidLength)
-		}
-		length = (length << 8) | int(d.data[d.offset])
-		d.offset++
+	length, err := LongLength(d.data[d.offset : d.offset+numBytes])
+	if err != nil {
+		return 0, NewDecodeError(startOffset, "length value overflow", err)
 	}
+	d.offset += numBytes
+	return length, nil
+}
 
+// LongLength returns the value of the octets that follow the first octet of a
+// long form length. X.690, 8.1.3.5 allows leading zero octets, so the limit is on
+// the value and not on the number of octets.
+func LongLength(octets []byte) (int, error) {
+	length := 0
+	for _, octet := range octets {
+		if length > MaxLength>>8 {
+			return 0, ErrInvalidLength
+		}
+		length = length<<8 | int(octet)
+	}
 	return length, nil
 }
 

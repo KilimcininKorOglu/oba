@@ -2,6 +2,8 @@
 // as specified in ITU-T X.690.
 package ber
 
+import "math"
+
 // Tag class constants (bits 7-8 of the tag byte)
 const (
 	ClassUniversal       = 0x00 // 00xxxxxx
@@ -36,4 +38,7 @@ const (
 	LengthLongFormBit = 0x80
 	// MaxShortFormLength is the maximum length encodable in short form (0-127)
 	MaxShortFormLength = 127
+	// MaxLength is the largest length that a decoder accepts. It fits an int on
+	// every platform.
+	MaxLength = math.MaxInt32
 )

@@ -301,8 +301,30 @@ func TestBERDecoder_ReadLength(t *testing.T) {
 			data:       []byte{0x84, 0x01, 0x00, 0x00, 0x00},
 			wantLength: 16777216,
 		},
+		{
+			name:       "leading zero octets",
+			data:       []byte{0x89, 0, 0, 0, 0, 0, 0, 0, 0, 0x05},
+			wantLength: 5,
+		},
+		{
+			name:       "largest length",
+			data:       []byte{0x84, 0x7F, 0xFF, 0xFF, 0xFF},
+			wantLength: MaxLength,
+		},
 
 		// Error cases
+		{
+			name:    "above the largest length",
+			data:    []byte{0x84, 0x80, 0x00, 0x00, 0x00},
+			wantErr: true,
+			errType: ErrInvalidLength,
+		},
+		{
+			name:    "above int64",
+			data:    []byte{0x89, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+			wantErr: true,
+			errType: ErrInvalidLength,
+		},
 		{
 			name:    "empty data",
 			data:    []byte{},

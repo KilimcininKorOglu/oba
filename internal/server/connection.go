@@ -2,9 +2,11 @@
 package server
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -612,42 +614,21 @@ func (c *Connection) handleExtended(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 
 // ReadMessage reads the next LDAP message from the connection.
 func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
-	// Read the tag byte
-	tagBuf := make([]byte, 1)
-	if _, err := io.ReadFull(c.conn, tagBuf); err != nil {
-		return nil, err
-	}
-
-	// Verify it's a SEQUENCE tag (0x30)
-	if tagBuf[0] != byte(ber.ClassUniversal|ber.TypeConstructed|ber.TagSequence) {
-		return nil, ErrInvalidMessage
-	}
-
-	// Read the length
-	length, lengthBytes, err := c.readLength()
+	var message bytes.Buffer
+	length, err := c.readHeader(&message)
 	if err != nil {
 		return nil, err
 	}
-
-	// Check message size limit
 	if length > MaxMessageSize {
 		return nil, ErrMessageTooLarge
 	}
-
-	// Read the message content
-	content := make([]byte, length)
-	if _, err := io.ReadFull(c.conn, content); err != nil {
+	// The buffer grows with the data that arrives, so a length without data costs
+	// no memory.
+	if err := c.readInto(&message, length); err != nil {
 		return nil, err
 	}
 
-	// Reconstruct the full message with tag and length
-	fullMessage := make([]byte, 1+len(lengthBytes)+length)
-	fullMessage[0] = tagBuf[0]
-	copy(fullMessage[1:], lengthBytes)
-	copy(fullMessage[1+len(lengthBytes):], content)
-
-	// Parse the LDAP message
-	msg, err := ldap.ParseLDAPMessage(fullMessage)
+	msg, err := ldap.ParseLDAPMessage(message.Bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -660,46 +641,45 @@ func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
 	return msg, nil
 }
 
-// readLength reads a BER length from the connection.
-// Returns the length value and the raw length bytes.
-func (c *Connection) readLength() (int, []byte, error) {
-	// Read the first length byte
-	firstByte := make([]byte, 1)
-	if _, err := io.ReadFull(c.conn, firstByte); err != nil {
-		return 0, nil, err
+// readHeader reads the tag and the length of a message into the buffer and
+// returns the length.
+func (c *Connection) readHeader(message *bytes.Buffer) (int, error) {
+	if err := c.readInto(message, 1); err != nil {
+		return 0, err
+	}
+	if message.Bytes()[0] != byte(ber.ClassUniversal|ber.TypeConstructed|ber.TagSequence) {
+		return 0, ErrInvalidMessage
+	}
+	if err := c.readInto(message, 1); err != nil {
+		return 0, err
+	}
+	first := message.Bytes()[1]
+	if first&ber.LengthLongFormBit == 0 {
+		return int(first), nil
 	}
 
-	// Short form: bit 8 is 0, bits 1-7 contain the length
-	if firstByte[0]&ber.LengthLongFormBit == 0 {
-		return int(firstByte[0]), firstByte, nil
+	octets := int(first &^ ber.LengthLongFormBit)
+	if octets == 0 { // RFC 4511, 5.1 allows only the definite form.
+		return 0, ErrInvalidMessage
 	}
-
-	// Long form: bit 8 is 1, bits 1-7 contain the number of subsequent length bytes
-	numBytes := int(firstByte[0] & 0x7F)
-
-	// Check for indefinite length (0x80) - not supported
-	if numBytes == 0 {
-		return 0, nil, ErrInvalidMessage
+	if err := c.readInto(message, octets); err != nil {
+		return 0, err
 	}
-
-	// Read the length bytes
-	lengthBytes := make([]byte, numBytes)
-	if _, err := io.ReadFull(c.conn, lengthBytes); err != nil {
-		return 0, nil, err
+	length, err := ber.LongLength(message.Bytes()[2:])
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
 	}
+	return length, nil
+}
 
-	// Calculate the length value
-	length := 0
-	for _, b := range lengthBytes {
-		length = (length << 8) | int(b)
+// readInto appends the next n bytes of the connection to the message. An end of
+// the connection inside a message is io.ErrUnexpectedEOF.
+func (c *Connection) readInto(message *bytes.Buffer, n int) error {
+	_, err := io.CopyN(message, c.conn, int64(n))
+	if errors.Is(err, io.EOF) && message.Len() > 0 {
+		return io.ErrUnexpectedEOF
 	}
-
-	// Return all length bytes (first byte + subsequent bytes)
-	allLengthBytes := make([]byte, 1+numBytes)
-	allLengthBytes[0] = firstByte[0]
-	copy(allLengthBytes[1:], lengthBytes)
-
-	return length, allLengthBytes, nil
+	return err
 }
 
 // WriteMessage writes an LDAP message to the connection.
