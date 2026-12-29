@@ -48,14 +48,8 @@
 //
 // Connections can be established over TLS or upgraded via StartTLS:
 //
-//	// Check if connection is using TLS
-//	if conn.IsTLS() {
-//	    state := conn.GetTLSState()
-//	    // Access TLS connection details
-//	}
-//
 //	// Require TLS for sensitive operations
-//	if err := conn.RequireTLS(); err != nil {
+//	if !conn.IsTLS() {
 //	    return &server.OperationResult{
 //	        ResultCode:        ldap.ResultConfidentialityRequired,
 //	        DiagnosticMessage: "TLS required for this operation",
