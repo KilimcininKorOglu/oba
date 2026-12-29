@@ -124,10 +124,12 @@ func Param(r *http.Request, name string) string {
 	return params[name]
 }
 
-// matchPattern matches a URL pattern with path parameters.
+// matchPattern matches a URL pattern with path parameters. The path can end with
+// one slash more than the pattern. All other slashes count, because the access
+// checks of the middleware compare the start of the path.
 func matchPattern(pattern, path string) (map[string]string, bool) {
-	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
-	pathParts := strings.Split(strings.Trim(path, "/"), "/")
+	patternParts := strings.Split(pattern, "/")
+	pathParts := strings.Split(strings.TrimSuffix(path, "/"), "/")
 
 	if len(patternParts) != len(pathParts) {
 		return nil, false
