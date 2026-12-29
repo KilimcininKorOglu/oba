@@ -7,9 +7,13 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 )
@@ -375,11 +379,6 @@ func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 	entry["level"] = level.String()
 	entry["msg"] = msg
 
-	// Add request ID if present
-	if l.requestID != "" {
-		entry["request_id"] = l.requestID
-	}
-
 	// Add base fields
 	maps.Copy(entry, l.fields)
 
@@ -387,6 +386,13 @@ func (l *logger) log(level Level, msg string, keysAndValues ...any) {
 	for i := 0; i < len(keysAndValues)-1; i += 2 {
 		if key, ok := keysAndValues[i].(string); ok {
 			entry[key] = fieldValue(keysAndValues[i+1])
+		}
+	}
+
+	// These come last, so no field can take their place.
+	for key, value := range map[string]string{"request_id": l.requestID, "source": l.source, "user": l.user} {
+		if value != "" {
+			entry[key] = value
 		}
 	}
 
@@ -428,7 +434,7 @@ func (l *logger) emit(settings sinkSettings, entry map[string]any) {
 		}
 		line = string(data)
 	} else {
-		line = l.formatText(entry)
+		line = formatText(entry)
 	}
 
 	l.sink.lineMu.Lock()
@@ -445,30 +451,41 @@ func reportError(action string, err error) {
 	}
 }
 
-// formatText formats a log entry as text.
-func (l *logger) formatText(entry map[string]any) string {
-	ts := entry["ts"]
-	level := entry["level"]
-	msg := entry["msg"]
+// textOrder holds the keys that a text line starts with, in this order.
+var textOrder = []string{"request_id", "source", "user"}
 
+// formatText formats a log entry as one line of text. The other fields follow in
+// the order of their names.
+func formatText(entry map[string]any) string {
+	msg := fmt.Sprint(entry["msg"])
+	if strings.ContainsFunc(msg, isUnprintable) {
+		msg = strconv.Quote(msg)
+	}
 	var result strings.Builder
-	fmt.Fprintf(&result, "%s [%s] %s", ts, level, msg)
+	fmt.Fprintf(&result, "%s [%s] %s", entry["ts"], entry["level"], msg)
 
-	// Add request ID if present
-	if reqID, ok := entry["request_id"]; ok {
-		fmt.Fprintf(&result, " request_id=%v", reqID)
-	}
-
-	// Add other fields
-	for k, v := range entry {
-		if k == "ts" || k == "level" || k == "msg" || k == "request_id" {
-			continue
+	written := append([]string{"ts", "level", "msg"}, textOrder...)
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(entry)), func(name string) bool { return slices.Contains(written, name) })
+	for _, name := range slices.Concat(textOrder, names) {
+		if value, found := entry[name]; found {
+			fmt.Fprintf(&result, " %s=%s", name, textValue(value))
 		}
-		fmt.Fprintf(&result, " %s=%v", k, v)
 	}
-
 	return result.String()
 }
+
+// textValue returns a value for a text line. One with a space, a quote or a control
+// character is quoted, because clients choose some of the values, such as the name
+// of a login, and must not be able to write a field or a line of their own.
+func textValue(v any) string {
+	text := fmt.Sprint(v)
+	if text == "" || strings.ContainsFunc(text, func(r rune) bool { return r == ' ' || r == '"' || isUnprintable(r) }) {
+		return strconv.Quote(text)
+	}
+	return text
+}
+
+func isUnprintable(r rune) bool { return r == utf8.RuneError || !unicode.IsPrint(r) }
 
 // nopLogger is a no-op logger that discards all output.
 type nopLogger struct{}
