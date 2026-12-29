@@ -69,10 +69,10 @@ func (n *Node) apply(entries []Entry) func() {
 		return func() { n.fail(fmt.Errorf("apply the entries from %d on: %w", entries[0].Index, err)) }
 	}
 	return func() {
+		n.reached(changes[len(changes)-1].Index)
 		for i, change := range changes {
 			n.deliver(change.Position, results[i])
 		}
-		n.reached(changes[len(changes)-1].Index)
 	}
 }
 
@@ -90,9 +90,13 @@ func (n *Node) deliver(position Position, result any) {
 	w.result <- outcome{value: result}
 }
 
-// reached notes the last applied entry.
+// reached notes the last applied entry. The status shows it before any caller goes
+// on, because the caller can read the status at once.
 func (n *Node) reached(index uint64) {
 	n.applied = index
+	status := *n.status.Load()
+	status.Applied = index
+	n.status.Store(&status)
 	for reached, wanted := range n.reaching {
 		if wanted <= index {
 			close(reached)

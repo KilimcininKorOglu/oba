@@ -310,6 +310,20 @@ func TestSingleNodeKeepsConfirmedCommands(t *testing.T) {
 	testutil.Equal(t, "commands in their order", slices.Equal(c.machines[1].commands(), confirmed), true)
 }
 
+// A caller that has its result must find its command in the status. An answer to
+// another server carries that index.
+func TestStatusShowsAConfirmedCommand(t *testing.T) {
+	c := newCluster(t, 1)
+	leader := c.leader()
+	for range 1000 {
+		_, index, err := leader.Propose(t.Context(), leader.Status().Term, []byte("x"))
+		testutil.NoError(t, err)
+		if applied := leader.Status().Applied; applied < index {
+			t.Fatalf("Applied = %d after the result of entry %d", applied, index)
+		}
+	}
+}
+
 func TestConcurrentCommandsGetTheirOwnResult(t *testing.T) {
 	c := newCluster(t, 3)
 	leader := c.leader()
