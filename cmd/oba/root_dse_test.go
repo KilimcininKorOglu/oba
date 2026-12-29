@@ -24,8 +24,9 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 		"namingContexts":       {"dc=example,dc=com"},
 		"supportedLDAPVersion": {"3"},
 		"supportedControl":     {server.PersistentSearchOID},
-		// RFC 3866, 4: language tags and language ranges.
-		"supportedFeatures": {"1.3.6.1.4.1.4203.1.5.4", "1.3.6.1.4.1.4203.1.5.5"},
+		// RFC 4526, 2: true and false filters. RFC 3866, 4: language tags and
+		// language ranges.
+		"supportedFeatures": {"1.3.6.1.4.1.4203.1.5.3", "1.3.6.1.4.1.4203.1.5.4", "1.3.6.1.4.1.4203.1.5.5"},
 	} {
 		if !slices.Equal(dse.attributes[name], want) {
 			t.Errorf("%s = %v, want %s", name, dse.attributes[name], want)

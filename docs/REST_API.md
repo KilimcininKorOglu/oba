@@ -587,6 +587,8 @@ Each attribute has its own rule for the comparison (RFC 4517):
 - For names such as `cn`, `uid` and `mail` the case and the number of spaces do not count. For `labeledURI` and `homeDirectory` the case counts. A telephone number matches with and without spaces and hyphens.
 - `>=` and `<=` need an attribute with an order: numbers such as `uidNumber`, times such as `createTimestamp`, `entryUUID` and `dnQualifier`. Numbers compare by their value.
 - `~=` gives the same result as `=`.
+- `(&)` is always true and `(|)` is always false (RFC 4526).
+- A value must write `*`, `(`, `)` and `\` as `\2a`, `\28`, `\29` and `\5c`. A filter with one of them in another place gives `invalid_filter`.
 - A part of a filter is undefined when the server does not know the attribute or the object class, when the value has a wrong syntax, or when the attribute has no rule for the comparison. An undefined part finds nothing, and `!` of it finds nothing either.
 
 #### Search Scopes

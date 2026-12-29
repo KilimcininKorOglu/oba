@@ -19,6 +19,11 @@ func TestParseSimpleFilters(t *testing.T) {
 		"(cn~=alice)":  NewApproxMatchFilter("cn", []byte("alice")),
 		"(cn=a*b*c*d)": NewSubstringFilter(&SubstringFilter{Attribute: "cn", Initial: []byte("a"), Any: [][]byte{[]byte("b"), []byte("c")}, Final: []byte("d")}),
 		"(cn=*b*)":     NewSubstringFilter(&SubstringFilter{Attribute: "cn", Any: [][]byte{[]byte("b")}}),
+		// RFC 4526, 2.
+		"(&)":          NewAndFilter(),
+		"(|)":          NewOrFilter(),
+		"(!(|))":       NewNotFilter(NewOrFilter()),
+		"(&(&)(cn=a))": NewAndFilter(NewAndFilter(), NewEqualityFilter("cn", []byte("a"))),
 	}
 	for input, want := range tests {
 		if got := testutil.Must(Parse(input))(t); !reflect.DeepEqual(got, want) {
@@ -62,8 +67,12 @@ func TestParseRefusesInvalidFilters(t *testing.T) {
 		"(cn)":               ErrInvalidFilter,
 		"(=alice)":           ErrInvalidFilter,
 		"(>=5)":              ErrMissingAttribute,
-		"(&)":                ErrInvalidFilter,
-		"(|)":                ErrInvalidFilter,
+		"(!)":                ErrEmptyFilter,
+		"(!(cn=a)(cn=b))":    ErrInvalidFilter,
+		"(cn=a)(cn=b)":       ErrInvalidFilter,
+		"(cn=a(b)c)":         ErrInvalidFilter,
+		"(cn=a\x00b)":        ErrInvalidFilter,
+		"(cn=**)":            ErrInvalidFilter,
 		"(&(cn=a)cn=b)":      ErrInvalidFilter,
 		"(&(cn=a)(cn=b)":     ErrUnbalancedParens,
 		`(cn=a\)`:            ErrInvalidFilter,

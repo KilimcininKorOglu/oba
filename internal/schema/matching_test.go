@@ -186,7 +186,7 @@ func TestSubstringRules(t *testing.T) {
 		for _, part := range parts[1 : len(parts)-1] {
 			middle = append(middle, []byte(part))
 		}
-		pattern, ok := rule.Pattern([]byte(parts[0]), middle, []byte(parts[len(parts)-1]))
+		pattern, ok := rule.Pattern(textOrNil(parts[0]), middle, textOrNil(parts[len(parts)-1]))
 		testutil.Equal(t, tt.filter+" can be compared", ok, true)
 		value, ok := rule.Value([]byte(tt.value))
 		testutil.Equal(t, tt.value+" can be compared", ok, true)
@@ -194,13 +194,28 @@ func TestSubstringRules(t *testing.T) {
 	}
 }
 
+// textOrNil returns nil for a part of a filter that is absent.
+func textOrNil(text string) []byte {
+	if text == "" {
+		return nil
+	}
+	return []byte(text)
+}
+
+// RFC 4517, 3.3.30: a part has the characters of the syntax and is not empty.
 func TestSubstringsThatCannotBeCompared(t *testing.T) {
 	s := Default()
-	for attribute, text := range map[string]string{"cn": "a\ufffd", "mail": "ü", "telephoneNumber": "_", "postalAddress": "a$b", "x121Address": "a"} {
+	for attribute, text := range map[string]string{
+		"cn": "a\ufffd", "sn": "", "mail": "ü", "telephoneNumber": "_", "postalAddress": "a$b", "x121Address": "a",
+	} {
 		rule, found := s.Substrings(s.GetAttributeType(attribute))
 		testutil.Equal(t, attribute+" has a substring rule", found, true)
-		for name, parts := range map[string][3]string{"initial": {text, "", ""}, "any": {"", text, ""}, "final": {"", "", text}} {
-			_, ok := rule.Pattern([]byte(parts[0]), [][]byte{[]byte(parts[1])}, []byte(parts[2]))
+		for name, prepare := range map[string]func(wrong []byte) (Pattern, bool){
+			"initial": func(wrong []byte) (Pattern, bool) { return rule.Pattern(wrong, nil, nil) },
+			"any":     func(wrong []byte) (Pattern, bool) { return rule.Pattern(nil, [][]byte{wrong}, nil) },
+			"final":   func(wrong []byte) (Pattern, bool) { return rule.Pattern(nil, nil, wrong) },
+		} {
+			_, ok := prepare([]byte(text))
 			testutil.Equal(t, attribute+": "+name+" can be compared", ok, false)
 		}
 	}

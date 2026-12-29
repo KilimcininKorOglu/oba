@@ -61,9 +61,9 @@ type Filter struct {
 // SubstringFilter represents the components of a substring filter.
 type SubstringFilter struct {
 	Attribute string
-	Initial   []byte   // Initial substring (before first *)
+	Initial   []byte   // Initial substring (before first *), nil when absent
 	Any       [][]byte // Middle substrings (between *s)
-	Final     []byte   // Final substring (after last *)
+	Final     []byte   // Final substring (after last *), nil when absent
 }
 
 // NewAndFilter creates a new AND filter with the given children.

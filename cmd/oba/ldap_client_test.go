@@ -143,6 +143,8 @@ type searchOptions struct {
 	// equal is an attribute and its value. Without it the filter is
 	// (objectClass=*).
 	equal [2]string
+	// filter is an encoded filter that replaces both.
+	filter []byte
 	// rootDSE makes it a search for the root DSE instead.
 	rootDSE bool
 	// base replaces dc=example,dc=com.
@@ -165,9 +167,12 @@ func (o searchOptions) encode() []byte {
 	e.WriteInteger(o.sizeLimit)
 	e.WriteInteger(o.timeLimit)
 	e.WriteBoolean(o.typesOnly)
-	if o.equal[0] == "" {
+	switch {
+	case o.filter != nil:
+		e.WriteRaw(o.filter)
+	case o.equal[0] == "":
 		e.WriteTaggedValue(ldap.FilterTagPresent, false, []byte("objectClass"))
-	} else {
+	default:
 		pos := e.WriteContextTag(ldap.FilterTagEquality, true)
 		e.WriteOctetString([]byte(o.equal[0]))
 		e.WriteOctetString([]byte(o.equal[1]))

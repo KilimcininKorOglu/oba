@@ -26,6 +26,9 @@ var (
 //   - (&(f1)(f2)...)   - AND
 //   - (|(f1)(f2)...)   - OR
 //   - (!(filter))      - NOT
+//
+// It also supports (&), which is always true, and (|), which is always false (RFC
+// 4526).
 func Parse(filterStr string) (*Filter, error) {
 	filterStr = strings.TrimSpace(filterStr)
 	if filterStr == "" {
@@ -84,9 +87,6 @@ func parseListFilter(s string, depth int, newFilter func(...*Filter) *Filter) (*
 	children, err := parseFilterList(s, depth)
 	if err != nil {
 		return nil, err
-	}
-	if len(children) == 0 {
-		return nil, ErrInvalidFilter
 	}
 	return newFilter(children...), nil
 }
@@ -147,8 +147,8 @@ func parseSimpleFilter(s string) (*Filter, error) {
 	// The first equals sign ends the attribute, because a value can contain
 	// the text of an operator. The character before it can belong to the operator.
 	attr, text, found := strings.Cut(s, "=")
-	if !found || attr == "" {
-		return nil, ErrInvalidFilter
+	if !found || attr == "" || strings.ContainsAny(s, "()\x00") {
+		return nil, ErrInvalidFilter // A value must escape these characters.
 	}
 
 	newFilter := NewEqualityFilter
@@ -183,6 +183,9 @@ func parseWildcardFilter(attr, text string) (*Filter, error) {
 	}
 	if text == "*" {
 		return NewPresentFilter(attr), nil
+	}
+	if strings.Trim(text, "*") == "" {
+		return nil, ErrInvalidFilter // A substring filter has at least one text.
 	}
 
 	sf := &SubstringFilter{Attribute: attr}

@@ -168,24 +168,26 @@ type Pattern struct {
 	any            []string
 }
 
-// Pattern prepares the texts of a substring filter. An empty text is absent. It
-// returns false when a text cannot be compared.
+// Pattern prepares the texts of a substring filter. Initial and final are nil
+// when they are absent. It returns false when a text cannot be compared, and an
+// empty text never can (RFC 4517, 3.3.30).
 func (c Substrings) Pattern(initial []byte, middle [][]byte, final []byte) (Pattern, bool) {
 	var p Pattern
 	complete := true
 	prepare := func(text []byte, position textprep.Position) string {
-		if len(text) == 0 {
-			return ""
-		}
 		piece, ok := c.piece(text, position)
-		complete = complete && ok
+		complete = complete && ok && len(text) > 0
 		return piece
 	}
-	p.initial = prepare(initial, textprep.Initial)
+	if initial != nil {
+		p.initial = prepare(initial, textprep.Initial)
+	}
 	for _, text := range middle {
 		p.any = append(p.any, prepare(text, textprep.Any))
 	}
-	p.final = prepare(final, textprep.Final)
+	if final != nil {
+		p.final = prepare(final, textprep.Final)
+	}
 	return p, complete
 }
 

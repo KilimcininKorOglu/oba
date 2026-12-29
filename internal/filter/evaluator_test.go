@@ -206,11 +206,12 @@ func TestEvaluateSubstring(t *testing.T) {
 			for _, s := range tt.any {
 				anyBytes = append(anyBytes, []byte(s))
 			}
-			sf := &SubstringFilter{
-				Attribute: tt.attr,
-				Initial:   []byte(tt.initial),
-				Any:       anyBytes,
-				Final:     []byte(tt.final),
+			sf := &SubstringFilter{Attribute: tt.attr, Any: anyBytes}
+			if tt.initial != "" {
+				sf.Initial = []byte(tt.initial)
+			}
+			if tt.final != "" {
+				sf.Final = []byte(tt.final)
 			}
 			filter := NewSubstringFilter(sf)
 			result := e.Evaluate(filter, entry)

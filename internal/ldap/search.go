@@ -288,7 +288,7 @@ func parseSearchFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error
 	case FilterTagAnd, FilterTagOr:
 		filter.Children, err = parseFilterSet(contents, depth+1)
 	case FilterTagNot:
-		filter.Child, err = parseSearchFilter(contents, depth+1)
+		filter.Child, err = parseOnlyFilter(contents, depth+1)
 	case FilterTagEquality, FilterTagGreaterOrEqual, FilterTagLessOrEqual, FilterTagApproxMatch:
 		filter.Attribute, filter.Value, err = parseAssertion(contents)
 	case FilterTagSubstrings:
@@ -304,6 +304,15 @@ func parseSearchFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error
 		return nil, err
 	}
 	return filter, nil
+}
+
+// parseOnlyFilter parses the filter of a NOT filter, which holds exactly one.
+func parseOnlyFilter(decoder *ber.BERDecoder, depth int) (*SearchFilter, error) {
+	filter, err := parseSearchFilter(decoder, depth)
+	if err == nil && decoder.Remaining() > 0 {
+		return nil, NewParseError(decoder.Offset(), "a NOT filter has one filter", ErrInvalidFilter)
+	}
+	return filter, err
 }
 
 // readFilterTag reads the type and the contents of a filter. The contents are
@@ -374,20 +383,37 @@ func parseSubstringFilter(decoder *ber.BERDecoder) (*SubstringComponents, string
 		if err != nil {
 			return nil, "", NewParseError(decoder.Offset(), "failed to read substring component", err)
 		}
-
-		switch tagNum {
-		case SubstringInitial:
-			components.Initial = value
-		case SubstringAny:
-			components.Any = append(components.Any, value)
-		case SubstringFinal:
-			components.Final = value
-		default:
-			return nil, "", NewParseError(decoder.Offset(), "unknown substring component tag", ErrInvalidSubstringFilter)
+		if !components.add(tagNum, value) {
+			return nil, "", NewParseError(decoder.Offset(), "unexpected substring component", ErrInvalidSubstringFilter)
 		}
+	}
+	if components.isEmpty() {
+		return nil, "", NewParseError(decoder.Offset(), "substring filter without a component", ErrInvalidSubstringFilter)
 	}
 
 	return components, attr, nil
+}
+
+func (c *SubstringComponents) isEmpty() bool {
+	return c.Initial == nil && c.Any == nil && c.Final == nil
+}
+
+// add takes the next component. It returns false for one that cannot come here:
+// initial is only the first and final only the last (RFC 4511, 4.5.1.7.2).
+func (c *SubstringComponents) add(tag int, value []byte) bool {
+	switch {
+	case c.Final != nil:
+		return false
+	case tag == SubstringInitial && c.isEmpty():
+		c.Initial = value
+	case tag == SubstringAny:
+		c.Any = append(c.Any, value)
+	case tag == SubstringFinal:
+		c.Final = value
+	default:
+		return false
+	}
+	return true
 }
 
 // Extensible match component tags

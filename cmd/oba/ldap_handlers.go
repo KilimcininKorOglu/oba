@@ -15,9 +15,12 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/storage/stream"
 )
 
-// The features of RFC 3866, 4: attributes with language tags, and searches for a
-// range of tags.
 const (
+	// trueFalseFiltersOID is the feature of RFC 4526: AND and OR without a filter.
+	trueFalseFiltersOID = "1.3.6.1.4.1.4203.1.5.3"
+
+	// The features of RFC 3866, 4: attributes with language tags, and searches for
+	// a range of tags.
 	languageTagsOID   = "1.3.6.1.4.1.4203.1.5.4"
 	languageRangesOID = "1.3.6.1.4.1.4203.1.5.5"
 )
@@ -39,7 +42,7 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 		WithExtendedDispatcher(h.Extended()).
 		WithVendorVersion(version).
 		WithSupportedControls(server.PersistentSearchOID).
-		WithSupportedFeatures(languageTagsOID, languageRangesOID))
+		WithSupportedFeatures(trueFalseFiltersOID, languageTagsOID, languageRangesOID))
 
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
