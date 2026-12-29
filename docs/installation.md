@@ -42,11 +42,10 @@ The easiest way to build Oba:
 git clone https://github.com/KilimcininKorOglu/oba.git
 cd oba
 
-# Build the binary
+# Build bin/oba_<system>_<architecture>, such as bin/oba_linux_amd64
 make build
 
-# The binary will be at bin/oba
-./bin/oba version
+./bin/oba_$(go env GOOS)_$(go env GOARCH) version
 ```
 
 Available Makefile targets:
@@ -90,10 +89,10 @@ go build -ldflags "-X main.version=1.0.0 -X main.commit=$(git rev-parse HEAD) -X
 
 #### Linux (systemd)
 
-1. Copy the binary to a system location:
+1. Copy the binary to a system location. A manual build has the name `bin/oba`:
 
 ```bash
-sudo cp oba /usr/local/bin/
+sudo cp bin/oba_$(go env GOOS)_$(go env GOARCH) /usr/local/bin/oba
 sudo chmod +x /usr/local/bin/oba
 ```
 
@@ -324,9 +323,11 @@ sudo systemctl start oba
 
 ### From Docker
 
+Docker Compose builds the images from the source:
+
 ```bash
-docker-compose pull
-docker-compose up -d
+git pull
+make up
 ```
 
 ## Uninstallation

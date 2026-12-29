@@ -42,24 +42,13 @@ Default credentials:
 git clone https://github.com/KilimcininKorOglu/oba.git
 cd oba
 
-# Build using Makefile
+# Build bin/oba_<system>_<architecture>, such as bin/oba_linux_amd64
 make build
-
-# Or build directly with Go
-go build -o bin/oba ./cmd/oba
 ```
 
-### 2. Create Configuration File
+#### Create the Configuration File
 
-```bash
-# Copy the example configuration
-cp config.example.yaml config.yaml
-
-# Edit the configuration
-# Set your directory configuration (baseDN, rootDN, rootPassword)
-```
-
-Example `config.yaml`:
+Save this as `config.yaml`. `config.example.yaml` shows every setting.
 
 ```yaml
 server:
@@ -71,8 +60,7 @@ directory:
   rootPassword: "your-secure-password"
 
 storage:
-  dataDir: "/var/lib/oba"  # Absolute or relative path
-  pageSize: 4096
+  dataDir: "./data"  # Absolute or relative path
 
 security:
   # Only for this first test: accept passwords without TLS. In production set
@@ -85,15 +73,15 @@ logging:
   output: "stdout"
 ```
 
-### 3. Start the Server
+#### Start the Server
 
 ```bash
-./bin/oba serve --config config.yaml
+./bin/oba_$(go env GOOS)_$(go env GOARCH) serve --config config.yaml
 ```
 
 **Note:** Port 389 requires root privileges. Use a higher port like 1389 for non-root users, or run with sudo.
 
-### 4. Test the Connection
+#### Test the Connection
 
 ```bash
 # Search as the administrator. Other users and anonymous clients find entries only
