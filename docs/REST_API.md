@@ -2466,6 +2466,55 @@ Removes a server from the cluster. The others refuse it from then on. Stop it af
 | 409    | `member_refused`                | The change is not possible, for example on a server without `cluster.enabled`           |
 | 503    | `unavailable`, `result_unknown` | No leader made the change within 10 seconds, or its result is not known. Send it again. |
 
+#### Repair User IDs
+
+```
+POST /api/v1/cluster/repair/uid?dryRun=true
+```
+
+Makes every `uid` unique again, for example after a restore of old data. It also works on a single server. Only the administrator can use it.
+
+**This request can delete entries.** Send it with `dryRun=true` first: the answer lists every step and nothing changes. Without `dryRun`, or with `dryRun=false`, the server makes the changes.
+
+| Action         | When                                                                                           |
+|----------------|------------------------------------------------------------------------------------------------|
+| `remove_uid`   | An entry outside `ou=users` has a `uid`                                                        |
+| `replace_uid`  | The `uid` of a user does not hold the `uid` in the DN. It gets the value of the DN             |
+| `delete_entry` | Another user has the same `uid`, or already has the `uid` that this user would get from its DN |
+
+Of several users with the same `uid`, one stays: a person entry before other entries, and the entry with this `uid` in its DN before the others. The `reason` names the entry that stays.
+
+```json
+{
+  "dryRun": true,
+  "scannedEntries": 90,
+  "uidEntries": 31,
+  "duplicateUIDs": 0,
+  "fixed": 0,
+  "failed": 0,
+  "actions": [
+    {
+      "dn": "cn=printer,ou=devices,dc=example,dc=com",
+      "uid": "printer",
+      "action": "remove_uid",
+      "reason": "uid attribute outside ou=users",
+      "applied": false
+    }
+  ]
+}
+```
+
+| Field            | Type  | Description                                                                 |
+|------------------|-------|-----------------------------------------------------------------------------|
+| `scannedEntries` | int   | Entries of the directory                                                    |
+| `uidEntries`     | int   | Entries that have a `uid`                                                   |
+| `duplicateUIDs`  | int   | Values that more than one user has                                          |
+| `fixed`          | int   | Steps that changed an entry. 0 with `dryRun=true`                           |
+| `failed`         | int   | Steps that the server refused. The step has the reason in its `error` field |
+| `actions`        | array | The steps. `applied` tells if the step changed the entry                    |
+
+A `dryRun` that is not `true` or `false` gets `400` with the error code `invalid_dry_run`.
+
 ---
 
 ## Error Handling
