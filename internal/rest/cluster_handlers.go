@@ -2,7 +2,6 @@ package rest
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -44,8 +43,7 @@ func (h *Handlers) HandlePutMember(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Address string `json:"address"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &body) {
 		return
 	}
 	if err := config.ValidateMemberAddress(body.Address); err != nil {

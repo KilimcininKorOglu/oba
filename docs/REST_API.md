@@ -72,6 +72,14 @@ Exception: Streaming search uses NDJSON (Newline Delimited JSON):
 Content-Type: application/x-ndjson
 ```
 
+### Request Body
+
+A body is one JSON value in UTF-8. The server refuses a body with `invalid_request` when it has other bytes, half of a surrogate pair such as `\ud800`, two members with the same name or data after the value. It never stores a changed form of such a body.
+
+### Request Size
+
+A body can have 96 MB, which is enough for the largest entry (64 MB) in Base64 form. A login can have 64 KB. A larger body gives `413` with `request_too_large`. Split a larger bulk request into parts.
+
 ### Methods
 
 - HEAD works on every GET endpoint. It gives the same status and headers without the content.
@@ -2379,6 +2387,7 @@ All errors are returned as JSON with consistent structure.
 | `entry_exists`                 | 409         | Entry already exists                                                 |
 | `not_allowed_on_non_leaf`      | 409         | Cannot delete entry with children                                    |
 | `entry_too_large`              | 413         | DN over 1024 bytes or entry over 64 MB                               |
+| `request_too_large`            | 413         | Body over 96 MB, or over 64 KB for a login                           |
 | `time_limit_exceeded`          | 408         | Search time limit exceeded                                           |
 | `rate_limited`                 | 429         | Too many requests                                                    |
 | `internal_error`               | 500         | Internal server error                                                |

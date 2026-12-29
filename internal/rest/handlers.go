@@ -186,8 +186,7 @@ func (h *Handlers) HandleBind(w http.ResponseWriter, r *http.Request) {
 	h.bindCount.Add(1)
 
 	var req BindRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxLoginSize, &req) {
 		return
 	}
 
@@ -381,8 +380,7 @@ func (h *Handlers) HandleAddEntry(w http.ResponseWriter, r *http.Request) {
 	h.addCount.Add(1)
 
 	var req AddRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -437,8 +435,7 @@ func (h *Handlers) HandleModifyEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ModifyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -571,8 +568,7 @@ func (h *Handlers) HandleModifyDN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ModifyDNRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -609,8 +605,7 @@ func (h *Handlers) HandleCompare(w http.ResponseWriter, r *http.Request) {
 	h.compareCount.Add(1)
 
 	var req CompareRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -723,8 +718,7 @@ func (h *Handlers) HandleBulk(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
 	var req BulkRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 

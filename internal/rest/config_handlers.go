@@ -1,7 +1,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -79,8 +78,7 @@ func (h *Handlers) HandleUpdateConfigSection(w http.ResponseWriter, r *http.Requ
 	}
 
 	var data map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &data) {
 		return
 	}
 
@@ -181,8 +179,7 @@ func (h *Handlers) HandleValidateConfig(w http.ResponseWriter, r *http.Request) 
 
 	// A value that the request leaves out keeps its present value.
 	req := h.configManager.ToJSON()
-	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, req) {
 		return
 	}
 

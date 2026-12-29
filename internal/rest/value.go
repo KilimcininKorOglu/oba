@@ -30,12 +30,8 @@ func (v Value) MarshalJSON() ([]byte, error) {
 	return json.Marshal(binaryValue{Base64: &encoded})
 }
 
-// UnmarshalJSON implements json.Unmarshaler. It refuses bytes that are not UTF-8,
-// because the decoder would replace them without an error.
+// UnmarshalJSON implements json.Unmarshaler.
 func (v *Value) UnmarshalJSON(data []byte) error {
-	if !utf8.Valid(data) {
-		return errInvalidValue
-	}
 	if data[0] == '"' {
 		return json.Unmarshal(data, (*string)(v))
 	}

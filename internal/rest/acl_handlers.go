@@ -1,7 +1,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -118,8 +117,7 @@ func (h *Handlers) HandleAddACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Index = -1
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -182,8 +180,7 @@ func (h *Handlers) HandleUpdateACLRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ACLRuleJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -229,8 +226,7 @@ func (h *Handlers) HandleSetDefaultPolicy(w http.ResponseWriter, r *http.Request
 	var req struct {
 		Policy string `json:"policy"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
@@ -307,8 +303,7 @@ func (h *Handlers) HandleValidateACL(w http.ResponseWriter, r *http.Request) {
 	h.requestCount.Add(1)
 
 	var req ACLConfigJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+	if !readBody(w, r, maxBodySize, &req) {
 		return
 	}
 
