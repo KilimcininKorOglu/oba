@@ -1189,7 +1189,7 @@ func TestCreateSearchHandler(t *testing.T) {
 		Scope:      ldap.ScopeBaseObject,
 	}
 
-	result := handler(nil, req)
+	result := handler(t.Context(), nil, req)
 	if result.ResultCode != ldap.ResultSuccess {
 		t.Errorf("Expected ResultSuccess, got %v", result.ResultCode)
 	}

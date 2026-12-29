@@ -19,14 +19,17 @@ The queue holds at most 64 requests, and together they are not larger than one m
 
 The connection keeps each operation from its arrival to its last response, under its message ID. An operation is waiting, running or finished, and it has a context that ends when the operation is stopped.
 
-| Event                               | Waiting request            | Running search          | Persistent search       | Running write |
-|-------------------------------------|----------------------------|-------------------------|-------------------------|---------------|
-| `Abandon` of this operation         | dropped, no response       | stops, no more messages | stops, no more messages | continues     |
-| `Cancel` of this operation          | `canceled`                 | stops, `canceled`       | stops, `canceled`       | `tooLate`     |
-| `Bind` arrives                      | runs before the bind       | stops, no more messages | stops, no more messages | completes     |
-| `Unbind`, or the connection is lost | writes run, others dropped | stops                   | stops                   | completes     |
-| The server stops                    | dropped                    | stops                   | stops                   | completes     |
+| Event                               | Waiting request           | Running search          | Persistent search       | Running write |
+|-------------------------------------|---------------------------|-------------------------|-------------------------|---------------|
+| `Abandon` of this operation         | dropped, no response      | stops, no more messages | stops, no more messages | continues     |
+| `Cancel` of this operation          | `canceled`                | stops, `canceled`       | stops, `canceled`       | `tooLate`     |
+| `Bind` arrives                      | runs before the bind      | stops, no more messages | stops, no more messages | completes     |
+| `Unbind`, or the connection is lost | runs, a search is dropped | stops                   | stops                   | completes     |
+| The server stops                    | dropped                   | stops                   | stops                   | completes     |
 
+- Every running operation that is not a search counts as a running write in this table. A compare or an extended operation is short, so stopping it gains nothing.
+- After `Unbind` or a lost connection, the waiting binds and changes run in their order, each with the rights of its own user. They send no response.
+- `Bind` waits until every search has ended before it changes the user, so no search goes on with the rights of the new user.
 - `Abandon`, `Bind`, `Unbind`, `StartTLS` and `Cancel` cannot be abandoned or canceled (RFC 4511, 4.11; RFC 3909, 3). `Cancel` answers `cannotCancel` for them and `noSuchOperation` for an unknown ID.
 - A request with the message ID 0, or with the ID of an operation that is not finished, is a protocol error (RFC 4511, 4.1.1.1).
 - `StartTLS` gets `operationsError` when another operation is not finished (RFC 4513, 3.1.1). The reader reads nothing after `StartTLS` until the handshake is over, so no plain text enters the protected session.

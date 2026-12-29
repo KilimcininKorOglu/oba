@@ -20,22 +20,44 @@ type mockConn struct {
 	writeBuf *bytes.Buffer
 	closed   bool
 	mu       sync.Mutex
+
+	// The client sends last when it has all the answers.
+	last     []byte
+	answers  int
+	answered chan struct{}
 }
 
 func newMockConn() *mockConn {
 	return &mockConn{
 		readBuf:  new(bytes.Buffer),
 		writeBuf: new(bytes.Buffer),
+		answered: make(chan struct{}),
 	}
 }
 
 func (m *mockConn) Read(b []byte) (n int, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.readBuf.Len() == 0 && m.last != nil {
+		m.mu.Unlock()
+		<-m.answered
+		m.mu.Lock()
+		m.readBuf.Write(m.last)
+		m.last = nil
+	}
 	if m.closed {
 		return 0, net.ErrClosed
 	}
 	return m.readBuf.Read(b)
+}
+
+// converse sends a request and, when the server has sent its answers, the last
+// message. A client that leaves before that gets no answer.
+func (m *mockConn) converse(request []byte, answers int, last []byte) {
+	m.setReadData(request)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.last, m.answers = last, answers
 }
 
 func (m *mockConn) Write(b []byte) (n int, err error) {
@@ -43,6 +65,9 @@ func (m *mockConn) Write(b []byte) (n int, err error) {
 	defer m.mu.Unlock()
 	if m.closed {
 		return 0, net.ErrClosed
+	}
+	if m.answers--; m.answers == 0 {
+		close(m.answered)
 	}
 	return m.writeBuf.Write(b)
 }
@@ -437,7 +462,7 @@ func TestConnectionHandleBindRequest(t *testing.T) {
 	// Create an anonymous bind request followed by unbind
 	bindMsg := createBindRequestMessage(1, 3, "", "")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(bindMsg, unbindMsg...))
+	mockConn.converse(bindMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -466,7 +491,7 @@ func TestConnectionHandleSearchRequest(t *testing.T) {
 	// Create a search request followed by unbind
 	searchMsg := createSearchRequestMessage(1, "dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(searchMsg, unbindMsg...))
+	mockConn.converse(searchMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -495,7 +520,7 @@ func TestConnectionHandleAddRequest(t *testing.T) {
 	// Create an add request followed by unbind
 	addMsg := createAddRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(addMsg, unbindMsg...))
+	mockConn.converse(addMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -523,7 +548,7 @@ func TestConnectionHandleDeleteRequest(t *testing.T) {
 	// Create a delete request followed by unbind
 	deleteMsg := createDeleteRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(deleteMsg, unbindMsg...))
+	mockConn.converse(deleteMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -551,7 +576,7 @@ func TestConnectionHandleModifyRequest(t *testing.T) {
 	// Create a modify request followed by unbind
 	modifyMsg := createModifyRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(modifyMsg, unbindMsg...))
+	mockConn.converse(modifyMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -587,7 +612,7 @@ func TestConnectionStateTracking(t *testing.T) {
 	// Create a bind request with DN followed by unbind
 	bindMsg := createBindRequestMessage(1, 3, "cn=admin,dc=example,dc=com", "secret")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(bindMsg, unbindMsg...))
+	mockConn.converse(bindMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {

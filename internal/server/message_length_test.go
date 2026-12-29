@@ -75,10 +75,12 @@ func TestWrongLengthEndsOnlyItsConnection(t *testing.T) {
 				if answer := exchange(t, dial, message); len(answer) != 0 {
 					t.Errorf("answer = %x, want a closed connection", answer)
 				}
-				unbind := createUnbindRequestMessage(2)
-				bind := createBindRequestMessage(1, 3, "", "")
-				if answer := exchange(t, dial, append(bind, unbind...)); len(answer) == 0 {
-					t.Error("the next connection gets no answer")
+				conn := testutil.Must(dial())(t)
+				defer testutil.Close(t, conn)
+				testutil.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+				testutil.Must(conn.Write(createBindRequestMessage(1, 3, "", "")))(t)
+				if _, err := conn.Read(make([]byte, 1)); err != nil {
+					t.Errorf("the next connection gets no answer: %v", err)
 				}
 			})
 		}

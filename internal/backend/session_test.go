@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -36,7 +37,7 @@ func subtree(dn string, f *filter.Filter) SearchRequest {
 
 func foundDNs(t *testing.T, s *Session, req SearchRequest) []string {
 	t.Helper()
-	entries := testutil.Must(s.Search(req))(t)
+	entries := testutil.Must(s.Search(t.Context(), req))(t)
 	dns := make([]string, len(entries))
 	for i, entry := range entries {
 		dns[i] = entry.DN
@@ -138,7 +139,7 @@ func TestPasswordsAreNeverReturned(t *testing.T) {
 	}
 	for _, user := range []string{testRootDN, testAliceDN, ""} {
 		s := b.As(user)
-		for _, entry := range testutil.Must(s.Search(subtree("", nil)))(t) {
+		for _, entry := range testutil.Must(s.Search(t.Context(), subtree("", nil)))(t) {
 			for _, name := range append([]string{"userPassword"}, otherPasswordNames...) {
 				if entry.HasAttribute(name) {
 					t.Errorf("%q reads %s of %s", user, name, entry.DN)
@@ -166,7 +167,7 @@ func TestSearchShowsOnlyAllowedAttributes(t *testing.T) {
 
 	// Search without read finds the entry and shows no attribute.
 	anonymous := b.As("")
-	bob := testutil.Must(anonymous.Search(subtree("", filter.NewEqualityFilter("uid", []byte("bob")))))(t)
+	bob := testutil.Must(anonymous.Search(t.Context(), subtree("", filter.NewEqualityFilter("uid", []byte("bob")))))(t)
 	testutil.Equal(t, "entries", len(bob), 1)
 	testutil.Equal(t, "attributes", len(bob[0].Attributes), 0)
 
@@ -322,6 +323,18 @@ func TestComparePasswordCountsForLockout(t *testing.T) {
 	}
 }
 
+// A search that nobody waits for any more must not read the rest of the directory.
+func TestSearchStopsWithItsContext(t *testing.T) {
+	b := newDirectory(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	entries, err := b.As(testRootDN).Search(ctx, subtree("", nil))
+	testutil.Equal(t, "entries", len(entries), 0)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want %v", err, context.Canceled)
+	}
+}
+
 // RFC 4511, 4.5.1.4 and 4.5.1.5: a search over a limit returns the entries found
 // so far and tells that a limit ended it.
 func TestSearchLimits(t *testing.T) {
@@ -330,7 +343,7 @@ func TestSearchLimits(t *testing.T) {
 	for limit, want := range map[int]int{1: 1, 4: 4, 5: 5, 0: 5} {
 		req := subtree("", nil)
 		req.SizeLimit = limit
-		entries, err := root.Search(req)
+		entries, err := root.Search(t.Context(), req)
 		testutil.Equal(t, "entries", len(entries), want)
 		if limited := limit != 0 && limit < 5; errors.Is(err, ErrSizeLimitExceeded) != limited || (err != nil) != limited {
 			t.Errorf("limit %d: error %v", limit, err)
@@ -339,7 +352,7 @@ func TestSearchLimits(t *testing.T) {
 
 	req := subtree("", nil)
 	req.TimeLimit = time.Nanosecond
-	if _, err := root.Search(req); !errors.Is(err, ErrTimeLimitExceeded) {
+	if _, err := root.Search(t.Context(), req); !errors.Is(err, ErrTimeLimitExceeded) {
 		t.Errorf("search over the time limit = %v, want %v", err, ErrTimeLimitExceeded)
 	}
 }

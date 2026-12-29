@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,7 +273,7 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := search(h.session(r), target, time.Duration(timeLimit)*time.Second)
+	entries, err := search(r.Context(), h.session(r), target, time.Duration(timeLimit)*time.Second)
 	if err != nil {
 		status, code, msg := mapBackendError(err)
 		writeError(w, status, code, msg)
@@ -303,19 +304,19 @@ func (h *Handlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 
 // search runs the search with the rights of the session. A time limit of zero
 // means no limit.
-func search(session *backend.Session, target searchTarget, timeLimit time.Duration) ([]*backend.Entry, error) {
+func search(ctx context.Context, session *backend.Session, target searchTarget, timeLimit time.Duration) ([]*backend.Entry, error) {
 	req := backend.SearchRequest{
 		BaseDN:    target.baseDN,
 		Scope:     storage.Scope(target.scope),
 		Filter:    target.filter,
 		TimeLimit: timeLimit,
 	}
-	entries, err := session.Search(req)
+	entries, err := session.Search(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	if len(entries) == 0 && target.scope == ldap.ScopeSingleLevel && target.filter == nil {
-		return childrenFromSubtree(session, req)
+		return childrenFromSubtree(ctx, session, req)
 	}
 	return entries, nil
 }
@@ -323,10 +324,10 @@ func search(session *backend.Session, target searchTarget, timeLimit time.Durati
 // childrenFromSubtree finds the children of a base entry that is not stored, so
 // that a listing shows them. When the children are not stored either, it
 // returns a container for each one that has stored descendants.
-func childrenFromSubtree(session *backend.Session, req backend.SearchRequest) ([]*backend.Entry, error) {
+func childrenFromSubtree(ctx context.Context, session *backend.Session, req backend.SearchRequest) ([]*backend.Entry, error) {
 	baseDN := req.BaseDN
 	req.Scope = storage.ScopeSubtree
-	subtree, err := session.Search(req)
+	subtree, err := session.Search(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -814,7 +815,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 
-	count, err := streamEntries(w, h.session(r), target)
+	count, err := streamEntries(r.Context(), w, h.session(r), target)
 	if err != nil {
 		h.auditLog(r, "stream search failed", "baseDN", target.baseDN, "error", err.Error())
 		return
@@ -826,7 +827,7 @@ func (h *Handlers) HandleStreamSearch(w http.ResponseWriter, r *http.Request) {
 // streamEntries writes each search result as one JSON line and then a line with
 // the count. The status is already sent, so a search error is a line too. A
 // stream without a last line is cut off.
-func streamEntries(w http.ResponseWriter, session *backend.Session, target searchTarget) (int, error) {
+func streamEntries(ctx context.Context, w http.ResponseWriter, session *backend.Session, target searchTarget) (int, error) {
 	encoder := json.NewEncoder(w)
 	controller := http.NewResponseController(w)
 	send := func(line any) error {
@@ -836,7 +837,7 @@ func streamEntries(w http.ResponseWriter, session *backend.Session, target searc
 		return controller.Flush()
 	}
 
-	entries, err := session.Search(backend.SearchRequest{
+	entries, err := session.Search(ctx, backend.SearchRequest{
 		BaseDN: target.baseDN, Scope: storage.Scope(target.scope), Filter: target.filter,
 	})
 	if err != nil {

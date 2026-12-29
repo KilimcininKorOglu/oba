@@ -2,6 +2,8 @@
 package server
 
 import (
+	"context"
+
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 )
 
@@ -34,8 +36,9 @@ type SearchResult struct {
 // BindHandler handles bind requests.
 type BindHandler func(conn *Connection, req *ldap.BindRequest) *OperationResult
 
-// SearchHandler handles search requests.
-type SearchHandler func(conn *Connection, req *ldap.SearchRequest) *SearchResult
+// SearchHandler handles search requests. The context ends when nobody waits for
+// the result any more.
+type SearchHandler func(ctx context.Context, conn *Connection, req *ldap.SearchRequest) *SearchResult
 
 // AddHandler handles add requests.
 type AddHandler func(conn *Connection, req *ldap.AddRequest) *OperationResult
@@ -149,14 +152,14 @@ func (h *Handler) HandleBind(conn *Connection, req *ldap.BindRequest) *Operation
 }
 
 // HandleSearch handles a search request.
-func (h *Handler) HandleSearch(conn *Connection, req *ldap.SearchRequest) *SearchResult {
+func (h *Handler) HandleSearch(ctx context.Context, conn *Connection, req *ldap.SearchRequest) *SearchResult {
 	if h.searchHandler == nil {
 		return &SearchResult{
 			ResultCode:        ldap.ResultUnwillingToPerform,
 			DiagnosticMessage: "search handler not configured",
 		}
 	}
-	return h.searchHandler(conn, req)
+	return h.searchHandler(ctx, conn, req)
 }
 
 // HandleAdd handles an add request.
@@ -229,7 +232,7 @@ func defaultBindHandler(_ *Connection, req *ldap.BindRequest) *OperationResult {
 	}
 }
 
-func defaultSearchHandler(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
+func defaultSearchHandler(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
 	return &SearchResult{
 		ResultCode:        ldap.ResultUnwillingToPerform,
 		DiagnosticMessage: "search not implemented",

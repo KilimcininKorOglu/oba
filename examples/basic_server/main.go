@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -71,7 +72,7 @@ func main() {
 		return &server.OperationResult{ResultCode: ldap.ResultSuccess}
 	})
 
-	handler.SetSearchHandler(func(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		// Convert LDAP filter to internal filter
 		f := convertFilter(req.Filter)
 

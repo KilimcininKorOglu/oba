@@ -3,10 +3,12 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 // testLogger is a logger that captures output for testing.
 type testLogger struct {
+	mu        *sync.Mutex // guards buf, because the reader and the worker log
 	buf       *bytes.Buffer
 	requestID string
 	fields    map[string]any
@@ -23,6 +26,7 @@ type testLogger struct {
 
 func newTestLogger() *testLogger {
 	return &testLogger{
+		mu:     new(sync.Mutex),
 		buf:    new(bytes.Buffer),
 		fields: make(map[string]any),
 	}
@@ -46,6 +50,7 @@ func (l *testLogger) Error(msg string, keysAndValues ...any) {
 
 func (l *testLogger) WithRequestID(requestID string) logging.Logger {
 	newLogger := &testLogger{
+		mu:        l.mu,
 		buf:       l.buf,
 		requestID: requestID,
 		fields:    make(map[string]any),
@@ -56,6 +61,7 @@ func (l *testLogger) WithRequestID(requestID string) logging.Logger {
 
 func (l *testLogger) WithFields(keysAndValues ...any) logging.Logger {
 	newLogger := &testLogger{
+		mu:        l.mu,
 		buf:       l.buf,
 		requestID: l.requestID,
 		fields:    make(map[string]any),
@@ -84,6 +90,8 @@ func (l *testLogger) log(level, msg string, keysAndValues ...any) {
 		}
 	}
 	data, _ := json.Marshal(entry)
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.buf.Write(data)
 	l.buf.WriteByte('\n')
 }
@@ -155,7 +163,7 @@ func TestConnectionLoggingBindSuccess(t *testing.T) {
 	// Create a bind request followed by unbind
 	bindMsg := createBindRequestMessage(1, 3, "cn=admin,dc=example,dc=com", "secret")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(bindMsg, unbindMsg...))
+	mockConn.converse(bindMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -202,7 +210,7 @@ func TestConnectionLoggingBindFailure(t *testing.T) {
 	// Create a bind request followed by unbind
 	bindMsg := createBindRequestMessage(1, 3, "cn=admin,dc=example,dc=com", "wrong")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(bindMsg, unbindMsg...))
+	mockConn.converse(bindMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -228,7 +236,7 @@ func TestConnectionLoggingSearch(t *testing.T) {
 	mockConn := newMockConn()
 	logger := newTestLogger()
 	handler := NewHandler()
-	handler.SetSearchHandler(func(conn *Connection, req *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, req *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
@@ -245,7 +253,7 @@ func TestConnectionLoggingSearch(t *testing.T) {
 	// Create a search request followed by unbind
 	searchMsg := createSearchRequestMessage(1, "dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(searchMsg, unbindMsg...))
+	mockConn.converse(searchMsg, 2, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -289,7 +297,7 @@ func TestConnectionLoggingAdd(t *testing.T) {
 	// Create an add request followed by unbind
 	addMsg := createAddRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(addMsg, unbindMsg...))
+	mockConn.converse(addMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -330,7 +338,7 @@ func TestConnectionLoggingDelete(t *testing.T) {
 	// Create a delete request followed by unbind
 	deleteMsg := createDeleteRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(deleteMsg, unbindMsg...))
+	mockConn.converse(deleteMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {
@@ -371,7 +379,7 @@ func TestConnectionLoggingModify(t *testing.T) {
 	// Create a modify request followed by unbind
 	modifyMsg := createModifyRequestMessage(1, "cn=test,dc=example,dc=com")
 	unbindMsg := createUnbindRequestMessage(2)
-	mockConn.setReadData(append(modifyMsg, unbindMsg...))
+	mockConn.converse(modifyMsg, 1, unbindMsg)
 
 	done := make(chan struct{})
 	go func() {

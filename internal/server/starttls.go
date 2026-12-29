@@ -36,8 +36,8 @@ func (h *StartTLSHandler) Handle(conn *Connection, req *ExtendedRequest) (*Exten
 		return RefuseExtended(ldap.ResultOperationsError, "the connection uses TLS already"), nil
 	}
 	// RFC 4513, 3.1.1: no TLS while the server still owes responses.
-	if conn.searches.Load() > 0 {
-		return RefuseExtended(ldap.ResultOperationsError, "a persistent search still runs"), nil
+	if req.busy {
+		return RefuseExtended(ldap.ResultOperationsError, "another operation is not finished"), nil
 	}
 	return &ExtendedResponse{
 		Result:    OperationResult{ResultCode: ldap.ResultSuccess},
@@ -46,16 +46,19 @@ func (h *StartTLSHandler) Handle(conn *Connection, req *ExtendedRequest) (*Exten
 	}, nil
 }
 
-// startTLS does the handshake. The message loop reads no byte more than a whole
-// message, so nothing that came before the handshake counts as protected.
+// startTLS does the handshake. The reader reads no byte more than the request and
+// waits for the end of the handshake, so nothing that came before it counts as
+// protected.
 func (c *Connection) startTLS(config *tls.Config) error {
 	tlsConn := tls.Server(c.conn, config)
 	if err := c.handshake(tlsConn); err != nil {
 		return err
 	}
+	c.writeMu.Lock()
 	c.mu.Lock()
 	c.conn = tlsConn
 	c.mu.Unlock()
+	c.writeMu.Unlock()
 	c.SetTLS(true)
 	return nil
 }

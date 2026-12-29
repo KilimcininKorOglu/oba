@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"time"
 
@@ -32,12 +33,12 @@ func setupHandlers(h *server.Handler, be backend.Backend, baseDN string) error {
 
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
-	h.SetSearchHandler(func(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+	h.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 		if server.IsRootDSESearch(req) {
 			entry := server.FilterRootDSEAttributes(rootDSE.GetSearchEntry(), req.Attributes, req.TypesOnly)
 			return &server.SearchResult{OperationResult: *operationResult(nil), Entries: []*server.SearchEntry{entry}}
 		}
-		return handlers.search(conn, req)
+		return handlers.search(ctx, conn, req)
 	})
 	h.SetAddHandler(handlers.add)
 	h.SetDeleteHandler(handlers.delete)
@@ -149,9 +150,9 @@ func (h *ldapHandlers) bind(_ *server.Connection, req *ldap.BindRequest) *server
 	return operationResult(nil)
 }
 
-func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 	session := h.backend.As(conn.BindDN())
-	entries, err := session.Search(backend.SearchRequest{
+	entries, err := session.Search(ctx, backend.SearchRequest{
 		BaseDN:    req.BaseObject,
 		Scope:     storage.Scope(req.Scope),
 		Filter:    convertSearchFilter(req.Filter),
@@ -159,7 +160,7 @@ func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) 
 		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
 	})
 	if err == nil && len(entries) == 0 && req.BaseObject != "" {
-		err = checkBase(session, req.BaseObject)
+		err = checkBase(ctx, session, req.BaseObject)
 	}
 
 	// A search that ends at a limit has entries and an error.
@@ -174,12 +175,12 @@ func (h *ldapHandlers) search(conn *server.Connection, req *ldap.SearchRequest) 
 // checkBase returns ErrEntryNotFound for a search base that is missing. A base
 // that the user may not find gives the same answer, unless the user may find an
 // entry below it, because the name of that entry tells of the base.
-func checkBase(session *backend.Session, dn string) error {
+func checkBase(ctx context.Context, session *backend.Session, dn string) error {
 	exists, err := session.Exists(dn)
 	if err != nil || exists {
 		return err
 	}
-	below, err := session.Search(backend.SearchRequest{BaseDN: dn, Scope: storage.ScopeSubtree, SizeLimit: 1})
+	below, err := session.Search(ctx, backend.SearchRequest{BaseDN: dn, Scope: storage.ScopeSubtree, SizeLimit: 1})
 	if len(below) > 0 {
 		return nil
 	}
@@ -254,8 +255,8 @@ func (v persistentSearchView) Watch(filter stream.WatchFilter) *stream.Subscribe
 
 func (v persistentSearchView) Unwatch(id stream.SubscriberID) { v.backend.Unwatch(id) }
 
-func (v persistentSearchView) Search(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
-	return (&ldapHandlers{backend: v.backend}).search(conn, req)
+func (v persistentSearchView) Search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+	return (&ldapHandlers{backend: v.backend}).search(ctx, conn, req)
 }
 
 func (v persistentSearchView) Show(conn *server.Connection, req *ldap.SearchRequest, stored *storage.Entry) *server.SearchEntry {

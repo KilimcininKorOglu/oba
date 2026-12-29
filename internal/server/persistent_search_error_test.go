@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
@@ -21,7 +22,7 @@ func (b *failingSearchBackend) Watch(stream.WatchFilter) *stream.Subscriber {
 
 func (b *failingSearchBackend) Unwatch(stream.SubscriberID) { b.unwatched = true }
 
-func (b *failingSearchBackend) Search(*Connection, *ldap.SearchRequest) *SearchResult {
+func (b *failingSearchBackend) Search(context.Context, *Connection, *ldap.SearchRequest) *SearchResult {
 	return &SearchResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: "page is damaged"}
 }
 
@@ -39,8 +40,9 @@ func TestPersistentSearchReportsStorageError(t *testing.T) {
 	backend := &failingSearchBackend{}
 
 	NewPersistentSearchHandler(backend).Handle(conn,
+		newRequest(createSearchRequest(7, "dc=example,dc=com", ldap.ScopeWholeSubtree)),
 		&ldap.SearchRequest{BaseObject: "dc=example,dc=com", Scope: ldap.ScopeWholeSubtree},
-		&PersistentSearchControl{ChangeTypes: ChangeTypeAdd}, 7)
+		&PersistentSearchControl{ChangeTypes: ChangeTypeAdd})
 
 	msg, err := ldap.ParseLDAPMessage(netConn.writeBuf.Bytes())
 	if err != nil {

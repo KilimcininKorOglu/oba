@@ -11,7 +11,6 @@ import (
 	"net"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
@@ -48,8 +47,6 @@ type Connection struct {
 	bindDN string
 	// authenticated indicates whether the connection is authenticated
 	authenticated bool
-	// messageID tracks the last processed message ID
-	messageID int
 	// mu protects concurrent access to connection state
 	mu sync.Mutex
 	// writeMu lets one message out at a time, with its own deadline
@@ -72,10 +69,10 @@ type Connection struct {
 	clientCert *x509.Certificate
 	// persistentSearchHandler handles persistent search requests
 	persistentSearchHandler *PersistentSearchHandler
-	// searches counts the persistent searches that run beside the message loop
-	searches atomic.Int32
-	// done is closed when the connection is closed
-	done chan struct{}
+	// requests holds the unfinished operations
+	requests *requests
+	// persistent waits for the persistent searches, which run beside the worker
+	persistent sync.WaitGroup
 }
 
 // Server represents the LDAP server (placeholder for now).
@@ -106,13 +103,12 @@ func NewConnection(conn net.Conn, server *Server) *Connection {
 		server:        server,
 		bindDN:        "",
 		authenticated: false,
-		messageID:     0,
 		closed:        false,
 		logger:        logger,
 		requestID:     requestID,
 		startTime:     time.Now(),
 		isTLS:         false,
-		done:          make(chan struct{}),
+		requests:      newRequests(),
 	}
 
 	// Create a handler for this connection
@@ -125,52 +121,21 @@ func NewConnection(conn net.Conn, server *Server) *Connection {
 	return c
 }
 
-// Handle is the main message loop for the connection.
-// It reads LDAP messages, dispatches them to handlers, and sends responses.
-// This method blocks until the connection is closed or an error occurs.
+// Handle serves the connection until it ends. One goroutine reads the messages and
+// this one runs the operations, so a client can stop a search that still runs. No
+// work for the connection is left when Handle returns.
 func (c *Connection) Handle() {
 	// Log connection established (debug level - not audit relevant)
 	c.logger.Debug("connection established",
 		"client", c.conn.RemoteAddr().String(),
 		"tls", c.isTLS)
 
-	defer c.finish()
-
-	for !c.isClosed() {
-		// Read the next message
-		msg, err := c.ReadMessage()
-		if err != nil {
-			c.logReadError(err)
-			return
-		}
-
-		// Handle unbind request specially - it closes the connection
-		if msg.OperationType() == ldap.OperationType(ldap.ApplicationUnbindRequest) {
-			c.logger.Debug("unbind request received",
-				"message_id", msg.MessageID)
-			return
-		}
-
-		// A bind request gives the connection a new user, so the old one does
-		// not matter.
-		if msg.OperationType() != ldap.OperationType(ldap.ApplicationBindRequest) && c.endClosedAccount() {
-			return
-		}
-
-		// Dispatch the message to the appropriate handler
-		response := c.dispatchMessage(msg)
-
-		// Send response(s) if any
-		if response != nil {
-			if err := c.WriteMessage(response); err != nil {
-				// Write error - close connection
-				c.logger.Warn("write error",
-					"error", err.Error(),
-					"client", c.conn.RemoteAddr().String())
-				return
-			}
-		}
-	}
+	var reader sync.WaitGroup
+	reader.Go(c.read)
+	c.work()
+	c.persistent.Wait()
+	c.finish()
+	reader.Wait()
 }
 
 // noticeOfDisconnectionOID names the message with which the server ends a
@@ -190,24 +155,29 @@ func (c *Connection) endClosedAccount() bool {
 		return false
 	}
 	c.Logger().Warn("connection ended", "dn", bindDN, "error", reason.DiagnosticMessage)
+	c.requests.end(true)
 	c.Disconnect(reason.ResultCode, reason.DiagnosticMessage)
 	return true
 }
 
-// finish closes the connection at the end of the message loop.
+// finish closes the connection when all its work is done.
 func (c *Connection) finish() {
 	// Debug level - not audit relevant
-	c.logger.Debug("connection closed",
-		"client", c.conn.RemoteAddr().String(),
+	c.Logger().Debug("connection closed",
+		"client", c.RemoteAddr().String(),
 		"duration_ms", time.Since(c.startTime).Milliseconds())
+	c.closeAndLog()
+}
+
+func (c *Connection) closeAndLog() {
 	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		c.logger.Debug("connection close error",
+		c.Logger().Debug("connection close error",
 			"error", err.Error(),
-			"client", c.conn.RemoteAddr().String())
+			"client", c.RemoteAddr().String())
 	}
 }
 
-// logReadError logs why the message loop ends, unless the connection was
+// logReadError logs why the reader ends, unless the connection was
 // closed in the expected way.
 func (c *Connection) logReadError(err error) {
 	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || c.isClosed() {
@@ -217,20 +187,20 @@ func (c *Connection) logReadError(err error) {
 	if errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidMessage) {
 		reason = "protocol error"
 	}
-	c.logger.Warn(reason,
+	c.Logger().Warn(reason,
 		"error", err.Error(),
-		"client", c.conn.RemoteAddr().String())
+		"client", c.RemoteAddr().String())
 }
 
-// dispatchMessage dispatches a message to the appropriate handler.
-// It returns the response message(s) to send back to the client.
-func (c *Connection) dispatchMessage(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+// dispatchMessage runs the handler of a request and returns the last response. A
+// request without one gets nil.
+func (c *Connection) dispatchMessage(msg *request) *ldap.LDAPMessage {
 	if c.handler == nil {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultUnwillingToPerform, "no handler configured")
 	}
 
-	op, known := operations[msg.OperationType()]
-	if !known {
+	op := msg.operation
+	if op.handle == nil {
 		return c.createErrorResponse(msg.MessageID, ldap.ResultProtocolError, "unsupported operation")
 	}
 	if oid := op.unavailableControl(msg.Controls); oid != "" {
@@ -239,21 +209,23 @@ func (c *Connection) dispatchMessage(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	return op.handle(c, msg)
 }
 
-// operation describes a request that keeps the connection open.
+// operation describes a request with a response.
 type operation struct {
-	handle func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage
-	// response is the tag of the response that ends the operation, or 0 for a
-	// request without a response.
+	handle func(*Connection, *request) *ldap.LDAPMessage
+	// response is the tag of the response that ends the operation.
 	response int
 	// controls are the OIDs of the request controls that fit the operation.
 	controls []string
+	// interruptible tells that the operation changes nothing and can take long, so
+	// it stops when nobody waits for its result.
+	interruptible bool
 }
 
 var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls: []string{PersistentSearchOID},
+		controls: []string{PersistentSearchOID}, interruptible: true,
 	},
 	ldap.ApplicationAddRequest:      {handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse},
 	ldap.ApplicationDelRequest:      {handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse},
@@ -261,9 +233,6 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationModifyDNRequest: {handle: (*Connection).handleModifyDN, response: ldap.ApplicationModifyDNResponse},
 	ldap.ApplicationCompareRequest:  {handle: (*Connection).handleCompare, response: ldap.ApplicationCompareResponse},
 	ldap.ApplicationExtendedRequest: {handle: (*Connection).handleExtended, response: ldap.ApplicationExtendedResponse},
-	ldap.ApplicationAbandonRequest: {
-		handle: func(*Connection, *ldap.LDAPMessage) *ldap.LDAPMessage { return nil },
-	},
 }
 
 // unavailableControl returns the OID of the first critical control that does not
@@ -280,15 +249,12 @@ func (op operation) unavailableControl(controls []ldap.Control) string {
 
 // refuseControl answers a request that the server does not perform because of a
 // critical control.
-func (c *Connection) refuseControl(msg *ldap.LDAPMessage, op operation, oid string) *ldap.LDAPMessage {
+func (c *Connection) refuseControl(msg *request, op operation, oid string) *ldap.LDAPMessage {
 	if op.response == ldap.ApplicationBindResponse {
 		c.setUser("", false) // RFC 4513, 4: a bind that fails ends the old login.
 	}
 	c.Logger().Warn("critical control not available",
 		"operation", msg.OperationType().String(), "control", oid, "message_id", msg.MessageID)
-	if op.response == 0 {
-		return nil
-	}
 	// Each response begins with the fields of LDAPResult and needs no others.
 	answer := c.createErrorResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "critical control not available")
 	if answer != nil {
@@ -308,7 +274,7 @@ func (c *Connection) setUser(bindDN string, authenticated bool) {
 
 // handleBind handles a bind request. RFC 4511, 4.2.1: the connection is
 // anonymous from the request on until a bind succeeds.
-func (c *Connection) handleBind(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleBind(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 	c.setUser("", false)
 
@@ -348,7 +314,7 @@ func (c *Connection) handleBind(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 }
 
 // handleSearch handles a search request.
-func (c *Connection) handleSearch(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseSearchRequest(msg.Operation.Data)
@@ -366,50 +332,30 @@ func (c *Connection) handleSearch(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 		"time_limit", req.TimeLimit,
 		"message_id", msg.MessageID)
 
-	// Check for Persistent Search Control
-	if len(msg.Controls) > 0 {
-		psCtrl, err := FindPersistentSearchControl(msg.Controls)
-		if err != nil {
-			c.logger.Warn("persistent search control parse error",
-				"error", err.Error(),
-				"message_id", msg.MessageID)
-			return c.createSearchDoneResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid persistent search control")
-		}
-		if psCtrl != nil {
-			// Handle persistent search (blocks until connection closes)
-			if c.persistentSearchHandler != nil {
-				c.logger.Info("starting persistent search",
-					"base_dn", req.BaseObject,
-					"scope", req.Scope.String(),
-					"changes_only", psCtrl.ChangesOnly,
-					"message_id", msg.MessageID)
-				c.searches.Add(1)
-				go func() {
-					defer c.searches.Add(-1)
-					c.persistentSearchHandler.Handle(c, req, psCtrl, msg.MessageID)
-				}()
-				return nil // Response will be sent by the handler
-			}
-			// Persistent search not configured
-			if psCtrl.Criticality {
-				return c.createSearchDoneResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "", "persistent search not supported")
-			}
-			// Non-critical, fall through to normal search
-		}
+	psCtrl, err := FindPersistentSearchControl(msg.Controls)
+	if err != nil {
+		c.logger.Warn("persistent search control parse error",
+			"error", err.Error(),
+			"message_id", msg.MessageID)
+		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultProtocolError, "", "invalid persistent search control")
+	}
+	if psCtrl != nil && c.persistentSearchHandler != nil {
+		c.startPersistentSearch(msg, req, psCtrl)
+		return nil // The search sends its own responses.
+	}
+	if psCtrl != nil && psCtrl.Criticality {
+		return c.createSearchDoneResponse(msg.MessageID, ldap.ResultUnavailableCriticalExtension, "", "persistent search not supported")
 	}
 
 	// Call the handler
-	result := c.handler.HandleSearch(c, req)
+	result := c.handler.HandleSearch(msg.ctx, c, req)
 
-	// Send search result entries first
-	for _, entry := range result.Entries {
-		entryMsg := c.createSearchEntryResponse(msg.MessageID, entry)
-		if err := c.WriteMessage(entryMsg); err != nil {
-			c.logger.Warn("search entry write error",
-				"error", err.Error(),
-				"base_dn", req.BaseObject)
-			return nil // Connection error, will be handled by caller
-		}
+	if err := c.sendEntries(msg, result.Entries); err != nil {
+		c.logger.Info("search ended early",
+			"base_dn", req.BaseObject,
+			"reason", err.Error(),
+			"duration_ms", time.Since(start).Milliseconds())
+		return nil
 	}
 
 	// Log search completion
@@ -432,8 +378,33 @@ func (c *Connection) handleSearch(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 	return c.createSearchDoneResponse(msg.MessageID, result.ResultCode, result.MatchedDN, result.DiagnosticMessage)
 }
 
+// startPersistentSearch lets a persistent search run beside the worker.
+func (c *Connection) startPersistentSearch(msg *request, req *ldap.SearchRequest, ctrl *PersistentSearchControl) {
+	c.logger.Info("starting persistent search",
+		"base_dn", req.BaseObject,
+		"scope", req.Scope.String(),
+		"changes_only", ctrl.ChangesOnly,
+		"message_id", msg.MessageID)
+	msg.detached = true
+	c.persistent.Go(func() {
+		defer c.requests.finish(msg)
+		c.persistentSearchHandler.Handle(c, msg, req, ctrl)
+	})
+}
+
+// sendEntries sends the results of a search. It returns an error when the search
+// was stopped or the connection has ended.
+func (c *Connection) sendEntries(msg *request, entries []*SearchEntry) error {
+	for _, entry := range entries {
+		if err := c.send(msg, c.createSearchEntryResponse(msg.MessageID, entry)); err != nil {
+			return err
+		}
+	}
+	return msg.ctx.Err()
+}
+
 // handleAdd handles an add request.
-func (c *Connection) handleAdd(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleAdd(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseAddRequest(msg.Operation.Data)
@@ -469,7 +440,7 @@ func (c *Connection) handleAdd(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 }
 
 // handleDelete handles a delete request.
-func (c *Connection) handleDelete(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleDelete(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseDeleteRequest(msg.Operation.Data)
@@ -504,7 +475,7 @@ func (c *Connection) handleDelete(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 }
 
 // handleModify handles a modify request.
-func (c *Connection) handleModify(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleModify(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseModifyRequest(msg.Operation.Data)
@@ -541,7 +512,7 @@ func (c *Connection) handleModify(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 }
 
 // handleModifyDN handles a modifydn request.
-func (c *Connection) handleModifyDN(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleModifyDN(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseModifyDNRequest(msg.Operation.Data)
@@ -580,7 +551,7 @@ func (c *Connection) handleModifyDN(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 }
 
 // handleCompare handles a compare request.
-func (c *Connection) handleCompare(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleCompare(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 
 	req, err := ldap.ParseCompareRequest(msg.Operation.Data)
@@ -625,13 +596,15 @@ func (c *Connection) handleCompare(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 
 // handleExtended handles an extended request. The log gets no value of a request,
 // because it can hold a password.
-func (c *Connection) handleExtended(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
+func (c *Connection) handleExtended(msg *request) *ldap.LDAPMessage {
 	start := time.Now()
 	req, err := ParseExtendedRequest(msg.Operation.Data)
 	if err != nil {
 		c.logger.Warn("extended request parse error", "error", err.Error(), "message_id", msg.MessageID)
 		return createExtendedResponse(msg.MessageID, RefuseExtended(ldap.ResultProtocolError, "invalid extended request"))
 	}
+
+	req.busy = msg.busy
 
 	resp, err := c.handler.extended.Handle(c, req)
 	if resp == nil {
@@ -648,17 +621,8 @@ func (c *Connection) handleExtended(msg *ldap.LDAPMessage) *ldap.LDAPMessage {
 			"duration_ms", time.Since(start).Milliseconds())
 	}
 
-	answer := createExtendedResponse(msg.MessageID, resp)
-	if resp.afterSend == nil {
-		return answer
-	}
-	if err = c.WriteMessage(answer); err == nil {
-		err = resp.afterSend()
-	}
-	if err != nil {
-		c.logger.Warn("connection ended", "oid", req.OID, "error", errors.Join(err, c.Close()).Error())
-	}
-	return nil
+	msg.afterSend = resp.afterSend
+	return createExtendedResponse(msg.MessageID, resp)
 }
 
 // ReadMessage reads the next LDAP message from the connection.
@@ -680,17 +644,7 @@ func (c *Connection) ReadMessage() (*ldap.LDAPMessage, error) {
 		return nil, err
 	}
 
-	msg, err := ldap.ParseLDAPMessage(message.Bytes())
-	if err != nil {
-		return nil, err
-	}
-
-	// Update message ID tracking
-	c.mu.Lock()
-	c.messageID = msg.MessageID
-	c.mu.Unlock()
-
-	return msg, nil
+	return ldap.ParseLDAPMessage(message.Bytes())
 }
 
 // readHeader reads the tag and the length of a message into the buffer and
@@ -742,6 +696,12 @@ func (c *Connection) readInto(message *bytes.Buffer, n int) error {
 // go out as a whole closes the connection, because the client could not read what
 // comes after it.
 func (c *Connection) WriteMessage(msg *ldap.LDAPMessage) error {
+	return c.write(msg, func() bool { return true })
+}
+
+// write writes a message if it may still go out. The check runs under the lock of
+// the output, so nothing of a stopped operation comes after its end.
+func (c *Connection) write(msg *ldap.LDAPMessage, allowed func() bool) error {
 	if msg == nil {
 		return errEncodeResponse
 	}
@@ -752,6 +712,9 @@ func (c *Connection) WriteMessage(msg *ldap.LDAPMessage) error {
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if !allowed() {
+		return errStopped
+	}
 	if c.isClosed() {
 		return ErrConnectionClosed
 	}
@@ -764,33 +727,17 @@ func (c *Connection) WriteMessage(msg *ldap.LDAPMessage) error {
 	return nil
 }
 
-// Close closes the connection.
+// Close closes the connection and stops its searches.
 func (c *Connection) Close() error {
+	c.requests.end(false)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	if c.closed {
 		return nil
 	}
-
 	c.closed = true
-
-	// Signal done channel
-	if c.done != nil {
-		close(c.done)
-	}
-
-	// Cancel any persistent search sessions
-	if c.persistentSearchHandler != nil {
-		c.persistentSearchHandler.CancelSession(c)
-	}
-
 	return c.conn.Close()
-}
-
-// Done returns a channel that is closed when the connection is closed.
-func (c *Connection) Done() <-chan struct{} {
-	return c.done
 }
 
 // isClosed returns whether the connection is closed.
@@ -816,6 +763,8 @@ func (c *Connection) IsAuthenticated() bool {
 
 // RemoteAddr returns the remote address of the connection.
 func (c *Connection) RemoteAddr() net.Addr {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.conn.RemoteAddr()
 }
 
@@ -1096,6 +1045,8 @@ func (c *Connection) createCompareResponse(messageID int, resultCode ldap.Result
 
 // Logger returns the logger for this connection.
 func (c *Connection) Logger() logging.Logger {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.logger
 }
 

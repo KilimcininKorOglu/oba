@@ -2,6 +2,8 @@
 package server
 
 import (
+	"context"
+
 	"github.com/KilimcininKorOglu/oba/internal/acl"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -136,7 +138,7 @@ func (h *SearchHandlerImpl) validateRequest(req *ldap.SearchRequest) error {
 // CreateSearchHandler creates a SearchHandler function from a SearchHandlerImpl.
 // This allows the SearchHandlerImpl to be used with the Handler's SetSearchHandler method.
 func CreateSearchHandler(impl *SearchHandlerImpl) SearchHandler {
-	return func(conn *Connection, req *ldap.SearchRequest) *SearchResult {
+	return func(_ context.Context, conn *Connection, req *ldap.SearchRequest) *SearchResult {
 		return impl.Handle(conn, req)
 	}
 }

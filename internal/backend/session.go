@@ -102,8 +102,9 @@ type SearchRequest struct {
 
 // Search returns the entries that match the request and that the user may find,
 // with the attributes that the user may read. At a limit it returns the entries
-// found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded.
-func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
+// found so far and ErrSizeLimitExceeded or ErrTimeLimitExceeded. The search stops
+// with the error of ctx when ctx ends.
+func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, error) {
 	base := req.BaseDN
 	if base != "" {
 		var err error
@@ -118,6 +119,9 @@ func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
 
 	var results []*Entry
 	err := s.backend.scan(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return ErrTimeLimitExceeded
 		}
@@ -137,7 +141,7 @@ func (s *Session) Search(req SearchRequest) ([]*Entry, error) {
 // Get returns the entry dn as the user may see it. An entry that the user may
 // not find gives ErrEntryNotFound.
 func (s *Session) Get(dn string) (*Entry, error) {
-	entries, err := s.Search(SearchRequest{BaseDN: dn, Scope: storage.ScopeBase})
+	entries, err := s.Search(context.Background(), SearchRequest{BaseDN: dn, Scope: storage.ScopeBase})
 	if err != nil {
 		return nil, err
 	}

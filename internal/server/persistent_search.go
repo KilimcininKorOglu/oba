@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
-	"sync"
+	"sync/atomic"
 
 	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -168,7 +168,7 @@ type PersistentSearchBackend interface {
 	// Unwatch removes a subscription.
 	Unwatch(id stream.SubscriberID)
 	// Search returns the entries that match the request.
-	Search(conn *Connection, req *ldap.SearchRequest) *SearchResult
+	Search(ctx context.Context, conn *Connection, req *ldap.SearchRequest) *SearchResult
 	// Show returns the search result for a changed entry, or nil when the user
 	// may not find the entry or the request does not match it.
 	Show(conn *Connection, req *ldap.SearchRequest, entry *storage.Entry) *SearchEntry
@@ -178,34 +178,25 @@ type PersistentSearchBackend interface {
 
 // PersistentSearchHandler handles persistent search requests.
 type PersistentSearchHandler struct {
-	backend  PersistentSearchBackend
-	mu       sync.Mutex
-	sessions map[*Connection]*persistentSearchSession
-}
-
-type persistentSearchSession struct {
-	subscriber *stream.Subscriber
-	cancel     context.CancelFunc
+	backend PersistentSearchBackend
+	active  atomic.Int32
 }
 
 // NewPersistentSearchHandler creates a new persistent search handler.
 func NewPersistentSearchHandler(backend PersistentSearchBackend) *PersistentSearchHandler {
-	return &PersistentSearchHandler{
-		backend:  backend,
-		sessions: make(map[*Connection]*persistentSearchSession),
-	}
+	return &PersistentSearchHandler{backend: backend}
 }
 
-// Handle processes a persistent search request.
-// This method blocks until the connection is closed or an error occurs.
+// Handle runs a persistent search until the operation is stopped or an error
+// occurs.
 func (h *PersistentSearchHandler) Handle(
 	conn *Connection,
+	msg *request,
 	req *ldap.SearchRequest,
 	ctrl *PersistentSearchControl,
-	messageID int,
 ) {
 	if h.backend == nil {
-		h.sendSearchDone(conn, messageID, ldap.ResultUnwillingToPerform, "persistent search not configured")
+		h.sendSearchDone(conn, msg, ldap.ResultUnwillingToPerform, "persistent search not configured")
 		return
 	}
 
@@ -216,52 +207,36 @@ func (h *PersistentSearchHandler) Handle(
 		Operations: watchedOperations(ctrl.ChangeTypes),
 	})
 	if sub == nil {
-		h.sendSearchDone(conn, messageID, ldap.ResultUnwillingToPerform, "failed to subscribe")
+		h.sendSearchDone(conn, msg, ldap.ResultUnwillingToPerform, "failed to subscribe")
 		return
 	}
-
-	// Create cancellation context
-	ctx, cancel := context.WithCancel(context.Background())
-
-	// Store session
-	h.mu.Lock()
-	h.sessions[conn] = &persistentSearchSession{
-		subscriber: sub,
-		cancel:     cancel,
-	}
-	h.mu.Unlock()
-
-	// Cleanup on exit
+	h.active.Add(1)
 	defer func() {
-		h.mu.Lock()
-		delete(h.sessions, conn)
-		h.mu.Unlock()
 		h.backend.Unwatch(sub.ID)
-		cancel()
+		h.active.Add(-1)
 	}()
 
 	// Send initial results if not changesOnly
 	if !ctrl.ChangesOnly {
-		if result := h.sendInitialResults(conn, req, messageID); result.ResultCode != ldap.ResultSuccess {
-			h.sendSearchDone(conn, messageID, result.ResultCode, result.DiagnosticMessage)
+		if result := h.sendInitialResults(conn, msg, req); result.ResultCode != ldap.ResultSuccess {
+			h.sendSearchDone(conn, msg, result.ResultCode, result.DiagnosticMessage)
 			return
 		}
 	}
 
-	if err := h.streamChanges(ctx, conn, req, sub, messageID, ctrl.ReturnECs); err != nil {
-		h.sendSearchDone(conn, messageID, ldap.ResultOperationsError, err.Error())
+	if err := h.streamChanges(conn, msg, req, sub, ctrl.ReturnECs); err != nil {
+		h.sendSearchDone(conn, msg, ldap.ResultOperationsError, err.Error())
 		return
 	}
-	h.sendSearchDone(conn, messageID, ldap.ResultSuccess, "")
+	h.sendSearchDone(conn, msg, ldap.ResultSuccess, "")
 }
 
-// streamChanges sends change events until the subscription or ctx ends.
+// streamChanges sends change events until the subscription or the operation ends.
 func (h *PersistentSearchHandler) streamChanges(
-	ctx context.Context,
 	conn *Connection,
+	msg *request,
 	req *ldap.SearchRequest,
 	sub *stream.Subscriber,
-	messageID int,
 	returnECs bool,
 ) error {
 	for {
@@ -270,11 +245,11 @@ func (h *PersistentSearchHandler) streamChanges(
 			if !ok || conn.endClosedAccount() {
 				return nil
 			}
-			if err := h.sendChangeEvent(conn, req, messageID, &event, returnECs); err != nil {
+			if err := h.sendChangeEvent(conn, msg, req, &event, returnECs); err != nil {
 				return err
 			}
 
-		case <-ctx.Done():
+		case <-msg.ctx.Done():
 			return nil
 		}
 	}
@@ -301,10 +276,10 @@ func watchedOperations(changeTypes int) []stream.OperationType {
 
 // sendInitialResults sends the initial search results before streaming changes.
 // Any result other than success ends the search.
-func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, req *ldap.SearchRequest, messageID int) OperationResult {
-	result := h.backend.Search(conn, req)
+func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, msg *request, req *ldap.SearchRequest) OperationResult {
+	result := h.backend.Search(msg.ctx, conn, req)
 	for _, entry := range result.Entries {
-		if err := h.sendSearchEntry(conn, messageID, entry, nil); err != nil {
+		if err := h.sendSearchEntry(conn, msg, entry, nil); err != nil {
 			return OperationResult{ResultCode: ldap.ResultOperationsError, DiagnosticMessage: err.Error()}
 		}
 	}
@@ -315,8 +290,8 @@ func (h *PersistentSearchHandler) sendInitialResults(conn *Connection, req *ldap
 // the connection may see it.
 func (h *PersistentSearchHandler) sendChangeEvent(
 	conn *Connection,
+	msg *request,
 	req *ldap.SearchRequest,
-	messageID int,
 	event *stream.ChangeEvent,
 	returnECs bool,
 ) error {
@@ -334,7 +309,7 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 				ChangeNumber: event.Token,
 			}
 		}
-		return h.sendSearchEntry(conn, messageID, searchEntry, ecn)
+		return h.sendSearchEntry(conn, msg, searchEntry, ecn)
 	}
 
 	// For other operations, send the entry
@@ -351,7 +326,7 @@ func (h *PersistentSearchHandler) sendChangeEvent(
 	if returnECs {
 		ecn = h.changeNotification(conn, event)
 	}
-	return h.sendSearchEntry(conn, messageID, searchEntry, ecn)
+	return h.sendSearchEntry(conn, msg, searchEntry, ecn)
 }
 
 // changeNotification describes the change of an entry that still exists. It names
@@ -375,12 +350,12 @@ func (h *PersistentSearchHandler) changeNotification(conn *Connection, event *st
 // sendSearchEntry sends a SearchResultEntry message with optional ECN control.
 func (h *PersistentSearchHandler) sendSearchEntry(
 	conn *Connection,
-	messageID int,
+	msg *request,
 	entry *SearchEntry,
 	ecn *EntryChangeNotification,
 ) error {
-	msg := conn.createSearchEntryResponse(messageID, entry)
-	if msg == nil {
+	response := conn.createSearchEntryResponse(msg.MessageID, entry)
+	if response == nil {
 		return errEncodeResponse
 	}
 	if ecn != nil {
@@ -388,37 +363,24 @@ func (h *PersistentSearchHandler) sendSearchEntry(
 		if err != nil {
 			return err
 		}
-		msg.Controls = append(msg.Controls, ctrl)
+		response.Controls = append(response.Controls, ctrl)
 	}
-	return conn.WriteMessage(msg)
+	return conn.send(msg, response)
 }
 
 // sendSearchDone sends a SearchResultDone message. The search is over in any
-// case, so a failed write is only logged. A client that closed the connection
-// expects no message.
-func (h *PersistentSearchHandler) sendSearchDone(conn *Connection, messageID int, resultCode ldap.ResultCode, message string) {
-	err := conn.WriteMessage(conn.createSearchDoneResponse(messageID, resultCode, "", message))
-	if err != nil && !errors.Is(err, ErrConnectionClosed) && !errors.Is(err, net.ErrClosed) {
+// case, so a failed write is only logged. A client that stopped the search or
+// closed the connection expects no message.
+func (h *PersistentSearchHandler) sendSearchDone(conn *Connection, msg *request, resultCode ldap.ResultCode, message string) {
+	err := conn.reply(msg, conn.createSearchDoneResponse(msg.MessageID, resultCode, "", message))
+	if err != nil && !errors.Is(err, errStopped) && !errors.Is(err, ErrConnectionClosed) && !errors.Is(err, net.ErrClosed) {
 		conn.Logger().Warn("persistent search done write error",
 			"error", err.Error(),
-			"message_id", messageID)
-	}
-}
-
-// CancelSession cancels a persistent search session for a connection.
-func (h *PersistentSearchHandler) CancelSession(conn *Connection) {
-	h.mu.Lock()
-	session, ok := h.sessions[conn]
-	h.mu.Unlock()
-
-	if ok && session != nil {
-		session.cancel()
+			"message_id", msg.MessageID)
 	}
 }
 
 // ActiveSessions returns the number of active persistent search sessions.
 func (h *PersistentSearchHandler) ActiveSessions() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.sessions)
+	return int(h.active.Load())
 }

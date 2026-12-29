@@ -19,6 +19,8 @@ type ExtendedRequest struct {
 	OID string
 	// Value is the optional request value
 	Value []byte
+	// busy tells that an earlier operation was not finished when the request came.
+	busy bool
 }
 
 // ExtendedResponse represents an LDAP Extended Response.

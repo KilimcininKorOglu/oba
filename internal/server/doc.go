@@ -35,7 +35,7 @@
 //	    return &server.OperationResult{ResultCode: ldap.ResultInvalidCredentials}
 //	})
 //
-//	handler.SetSearchHandler(func(conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+//	handler.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
 //	    // Perform search and return results
 //	    entries := performSearch(req)
 //	    return &server.SearchResult{

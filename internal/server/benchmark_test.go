@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"net"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 // PRD target: 50,000+ search operations/sec (simple).
 func BenchmarkSearchBase(b *testing.B) {
 	handler := NewHandler()
-	handler.SetSearchHandler(func(_ *Connection, req *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, req *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
@@ -40,14 +41,14 @@ func BenchmarkSearchBase(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleSearch(searchReq)
+		_ = conn.handleSearch(newRequest(searchReq))
 	}
 }
 
 // BenchmarkSearchOneLevel benchmarks one-level scope search operations.
 func BenchmarkSearchOneLevel(b *testing.B) {
 	handler := NewHandler()
-	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
@@ -64,14 +65,14 @@ func BenchmarkSearchOneLevel(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleSearch(searchReq)
+		_ = conn.handleSearch(newRequest(searchReq))
 	}
 }
 
 // BenchmarkSearchSubtree benchmarks subtree scope search operations.
 func BenchmarkSearchSubtree(b *testing.B) {
 	handler := NewHandler()
-	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		entries := make([]*SearchEntry, 10)
 		for i := range 10 {
 			entries[i] = &SearchEntry{
@@ -95,7 +96,7 @@ func BenchmarkSearchSubtree(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleSearch(searchReq)
+		_ = conn.handleSearch(newRequest(searchReq))
 	}
 }
 
@@ -115,7 +116,7 @@ func BenchmarkBind(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleBind(bindReq)
+		_ = conn.handleBind(newRequest(bindReq))
 	}
 }
 
@@ -130,7 +131,7 @@ func BenchmarkAnonymousBind(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleBind(bindReq)
+		_ = conn.handleBind(newRequest(bindReq))
 	}
 }
 
@@ -151,7 +152,7 @@ func BenchmarkAdd(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleAdd(addReq)
+		_ = conn.handleAdd(newRequest(addReq))
 	}
 }
 
@@ -171,7 +172,7 @@ func BenchmarkDelete(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleDelete(deleteReq)
+		_ = conn.handleDelete(newRequest(deleteReq))
 	}
 }
 
@@ -191,7 +192,7 @@ func BenchmarkModify(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleModify(modifyReq)
+		_ = conn.handleModify(newRequest(modifyReq))
 	}
 }
 
@@ -211,7 +212,7 @@ func BenchmarkCompare(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleCompare(compareReq)
+		_ = conn.handleCompare(newRequest(compareReq))
 	}
 }
 
@@ -231,7 +232,7 @@ func BenchmarkModifyDN(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = conn.handleModifyDN(modifyDNReq)
+		_ = conn.handleModifyDN(newRequest(modifyDNReq))
 	}
 }
 
@@ -341,14 +342,14 @@ func BenchmarkConnectionCreate(b *testing.B) {
 // BenchmarkDispatchMessage benchmarks message dispatching.
 func BenchmarkDispatchMessage(b *testing.B) {
 	handler := NewHandler()
-	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
 		}
 	})
 
 	conn := createBenchmarkConnection(handler)
-	msg := createSearchRequest(1, "dc=test,dc=com", ldap.ScopeBaseObject)
+	msg := newRequest(createSearchRequest(1, "dc=test,dc=com", ldap.ScopeBaseObject))
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -640,7 +641,7 @@ func BenchmarkWriteMessage(b *testing.B) {
 // BenchmarkConcurrentSearches benchmarks concurrent search handling.
 func BenchmarkConcurrentSearches(b *testing.B) {
 	handler := NewHandler()
-	handler.SetSearchHandler(func(_ *Connection, _ *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, _ *ldap.SearchRequest) *SearchResult {
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
 			Entries: []*SearchEntry{
@@ -657,7 +658,7 @@ func BenchmarkConcurrentSearches(b *testing.B) {
 		searchReq := createSearchRequest(1, "dc=test,dc=com", ldap.ScopeBaseObject)
 
 		for pb.Next() {
-			_ = conn.handleSearch(searchReq)
+			_ = conn.handleSearch(newRequest(searchReq))
 		}
 	})
 }

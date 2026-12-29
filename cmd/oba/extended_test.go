@@ -83,19 +83,24 @@ func (c *ldapClient) receiveExtended() extendedResult {
 	for message.Operation.Tag == ldap.ApplicationSearchResultEntry {
 		message = c.receive()
 	}
-	testutil.Equal(c.t, "operation", message.Operation.Tag, ldap.ApplicationExtendedResponse)
 	testutil.Equal(c.t, "message ID", message.MessageID, c.nextID)
+	return parseExtended(c.t, message)
+}
+
+func parseExtended(t *testing.T, message *ldap.LDAPMessage) extendedResult {
+	t.Helper()
+	testutil.Equal(t, "operation", message.Operation.Tag, ldap.ApplicationExtendedResponse)
 	d := ber.NewBERDecoder(message.Operation.Data)
-	result := extendedResult{code: ldap.ResultCode(testutil.Must(d.ReadEnumerated())(c.t))}
-	testutil.Must(d.ReadOctetString())(c.t)
-	testutil.Must(d.ReadOctetString())(c.t)
+	result := extendedResult{code: ldap.ResultCode(testutil.Must(d.ReadEnumerated())(t))}
+	testutil.Must(d.ReadOctetString())(t)
+	testutil.Must(d.ReadOctetString())(t)
 	for d.Remaining() > 0 {
 		tag, _, content, err := d.ReadTaggedValue()
-		testutil.NoError(c.t, err)
+		testutil.NoError(t, err)
 		if tag == 10 {
 			result.name = string(content)
 		} else {
-			testutil.Equal(c.t, "tag", tag, 11)
+			testutil.Equal(t, "tag", tag, 11)
 			result.value = content
 		}
 	}

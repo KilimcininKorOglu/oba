@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
@@ -51,7 +52,7 @@ func TestHandlerSetSearchHandler(t *testing.T) {
 	handler := NewHandler()
 	called := false
 
-	handler.SetSearchHandler(func(conn *Connection, req *ldap.SearchRequest) *SearchResult {
+	handler.SetSearchHandler(func(_ context.Context, _ *Connection, req *ldap.SearchRequest) *SearchResult {
 		called = true
 		return &SearchResult{
 			ResultCode: ldap.ResultSuccess,
@@ -61,7 +62,7 @@ func TestHandlerSetSearchHandler(t *testing.T) {
 		}
 	})
 
-	result := handler.HandleSearch(nil, &ldap.SearchRequest{})
+	result := handler.HandleSearch(t.Context(), nil, &ldap.SearchRequest{})
 	if !called {
 		t.Error("Custom search handler was not called")
 	}
@@ -163,7 +164,7 @@ func TestDefaultBindHandlerAuthenticated(t *testing.T) {
 func TestDefaultSearchHandler(t *testing.T) {
 	handler := NewHandler()
 
-	result := handler.HandleSearch(nil, &ldap.SearchRequest{})
+	result := handler.HandleSearch(t.Context(), nil, &ldap.SearchRequest{})
 	if result.ResultCode != ldap.ResultUnwillingToPerform {
 		t.Errorf("Default search should return UnwillingToPerform, got %v", result.ResultCode)
 	}
@@ -205,7 +206,7 @@ func TestHandlerNilHandler(t *testing.T) {
 		t.Errorf("Nil bind handler should return UnwillingToPerform, got %v", bindResult.ResultCode)
 	}
 
-	searchResult := handler.HandleSearch(nil, &ldap.SearchRequest{})
+	searchResult := handler.HandleSearch(t.Context(), nil, &ldap.SearchRequest{})
 	if searchResult.ResultCode != ldap.ResultUnwillingToPerform {
 		t.Errorf("Nil search handler should return UnwillingToPerform, got %v", searchResult.ResultCode)
 	}
