@@ -33,6 +33,8 @@ The backup includes all storage files:
 - `index.oba` - B+ tree indexes
 - `wal.oba` - Write-ahead log
 
+The server can run during a backup. The backup has every change that the server confirmed before. After a power failure, start the server once before you back up its data, because only then does it bring in the last changes from its log.
+
 ### Incremental Backup
 
 ```bash
@@ -43,12 +45,23 @@ oba backup --data-dir /var/lib/oba --incremental --output /backup/oba-incr.bak
 ### LDIF Export
 
 ```bash
-# Export to LDIF format
-oba backup --data-dir /var/lib/oba --format ldif --output /backup/data.ldif
+# All entries, for a later restore
+oba backup --config /etc/oba/config.yaml --format ldif --output /backup/data.ldif
 
-# Compressed LDIF export
-oba backup --data-dir /var/lib/oba --format ldif --output /backup/data.ldif --compress
+# Only a part of the directory
+oba backup --config /etc/oba/config.yaml --format ldif --base-dn "ou=users,dc=example,dc=com" --output /backup/users.ldif
+
+# Entries for another LDAP server
+oba backup --config /etc/oba/config.yaml --format ldif --user-attributes --output /backup/export.ldif
+ldapadd -H ldap://other.example.com -D "cn=admin,dc=example,dc=com" -W -f /backup/export-20260220-131025.ldif
 ```
+
+The server can run during the export. The configuration names the data directory and the encryption key. `--data-dir` takes the place of the directory in the configuration, and is enough for a database without encryption.
+
+- The file is not encrypted and holds the password hashes. Only its owner can read it. Keep it like a password.
+- The file does not hold the settings and the access rules that were changed at run time, the own schema and the failed logins. A native backup holds all of them.
+- With `--user-attributes` the file has only what a client can write to every server. The new server gives new `entryUUID` values and times. A closed account (`obaDisabled`, `pwdAccountLockedTime`) is open there, so close it again.
+- `--compress` uses a format that only `oba restore` reads.
 
 ## Backup Strategies
 
@@ -153,15 +166,22 @@ oba restore --data-dir /var/lib/oba --input /backup/oba-full.bak --verify
 # Stop the server
 sudo systemctl stop oba
 
-# Clear existing data (if needed)
-rm -rf /var/lib/oba/*
+# Move the present data away
+sudo mv /var/lib/oba /var/lib/oba.old
 
 # Restore from LDIF
-oba restore --data-dir /var/lib/oba --format ldif --input /backup/data.ldif
+oba restore --config /etc/oba/config.yaml --format ldif --input /backup/data.ldif
 
 # Start the server
 sudo systemctl start oba
 ```
+
+- The restore refuses a data directory that already holds a database.
+- A file with an error restores nothing. The message names the line or the entry.
+- The entries keep their passwords, their `entryUUID` and their times. The schema of the server holds for them, so `directory.schemaFile` must have all own attributes. Entries of another LDAP server get the missing values.
+- The first entry is the top of the tree. Each other entry comes after its parent.
+- Changes (`changetype`) are refused. Send such a file to a running server with `ldapmodify`.
+- A value in another file, such as `jpegPhoto:< file:///photos/ayse.jpg`, needs `--file-urls`. Use it only for a file that you trust, because it can name every file that you can read.
 
 ### Restore Incremental Backups
 

@@ -1,108 +1,45 @@
-// Package backup provides backup and restore functionality for ObaDB.
+// Package backup writes and reads the backups of ObaDB.
 //
-// # Overview
+// # Native Backups
 //
-// The backup package implements database backup and restore operations for
-// the ObaDB storage engine. It supports:
+// A native backup holds the storage files of a data directory. It is the full copy of a
+// database, with its settings and its schema:
 //
-//   - Full database backups with consistent snapshots
-//   - Incremental backups (changes since last backup)
-//   - Compression for reduced storage
-//   - LDIF export/import for interoperability
-//   - Checksum verification for data integrity
-//
-// # Backup Formats
-//
-// Two backup formats are supported:
-//
-//   - Native: Binary format optimized for fast backup/restore
-//   - LDIF: Text format for interoperability with other LDAP servers
-//
-// # Creating Backups
-//
-// Create a full backup:
-//
-//	opts := &backup.BackupOptions{
+//	stats, err := backup.NewBackupManager(nil).Backup(&backup.BackupOptions{
 //	    OutputPath: "/backup/oba-20260218.bak",
+//	    DataDir:    "/var/lib/oba",
 //	    Compress:   true,
-//	    Format:     backup.FormatNative,
-//	}
+//	})
 //
-//	stats, err := backup.Full(engine, opts)
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
+// RestoreManager writes the files back and checks them with the checksum of the backup:
 //
-//	fmt.Printf("Backed up %d entries in %v\n", stats.EntryCount, stats.Duration)
-//
-// # LDIF Export
-//
-// Export to LDIF format:
-//
-//	opts := &backup.BackupOptions{
-//	    OutputPath: "/backup/data.ldif",
-//	    Format:     backup.FormatLDIF,
-//	    BaseDN:     "dc=example,dc=com",
-//	}
-//
-//	stats, err := backup.Full(engine, opts)
-//
-// # Restoring Backups
-//
-// Restore from a backup:
-//
-//	opts := &backup.RestoreOptions{
+//	stats, err := backup.NewRestoreManager("/var/lib/oba").Restore(&backup.RestoreOptions{
 //	    InputPath: "/backup/oba-20260218.bak",
-//	    Verify:    true, // Verify checksums before restore
-//	    Format:    backup.FormatNative,
-//	}
+//	    Verify:    true,
+//	})
 //
-//	err := backup.Restore(engine, opts)
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
+// The server must be stopped for both. The next start makes the restored database the
+// data of a single server.
 //
-// # LDIF Import
+// # LDIF
 //
-// Import from LDIF:
+// LDIF is the text form of entries (RFC 2849). WriteLDIFFile and ReadLDIFFile work with
+// names and values only and know no schema:
 //
-//	opts := &backup.RestoreOptions{
-//	    InputPath: "/backup/data.ldif",
-//	    Format:    backup.FormatLDIF,
-//	}
+//	err := backup.ReadLDIFFile("/backup/data.ldif", backup.LDIFOptions{}, func(record backup.LDIFRecord) error {
+//	    fmt.Println(record.DN)
+//	    return nil
+//	})
 //
-//	err := backup.Restore(engine, opts)
+// The commands of cmd/oba connect them to a database. They build a restored database in
+// a directory of its own, and InstallDatabase moves it to its place. See "LDIF Files" in
+// docs/ldap-design.md for the rules.
 //
-// # Backup Header
+// # Errors
 //
-// Native backups include a header with metadata:
-//
-//	header := backup.NewBackupHeader()
-//	header.PageSize = 4096
-//	header.TotalPages = 1000
-//	header.EntryCount = 5000
-//	header.SetCompressed(true)
-//
-// # Backup Statistics
-//
-// BackupStats provides information about the backup:
-//
-//	stats := &backup.BackupStats{
-//	    TotalPages:      1000,
-//	    TotalBytes:      4096000,
-//	    CompressedBytes: 1024000,
-//	    Duration:        5 * time.Second,
-//	    EntryCount:      5000,
-//	}
-//
-//	ratio := stats.CompressionRatio() // 0.75 (75% reduction)
-//
-// # Error Handling
-//
-// Common backup errors:
-//
-//   - ErrInvalidBackup: Backup file is malformed
-//   - ErrInvalidMagic: Not a valid ObaDB backup
-//   - ErrChecksumMismatch: Data corruption detected
-//   - ErrUnsupportedFormat: Unknown backup version
+//   - ErrInvalidBackup: the backup file is malformed
+//   - ErrInvalidMagic: the file is no backup of ObaDB
+//   - ErrChecksumMismatch: the content does not fit its checksum
+//   - ErrInvalidLDIF: a line of an LDIF file is wrong
+//   - ErrDatabaseExists: the data directory already holds a database
 package backup

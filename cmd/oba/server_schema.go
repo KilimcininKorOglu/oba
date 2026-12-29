@@ -20,15 +20,21 @@ func (s *LDAPServer) readSchemaFile() error {
 	if path == "" {
 		return nil
 	}
+	var err error
+	s.definitions, err = readDefinitionsFile(path)
+	return err
+}
+
+// readDefinitionsFile returns the content of a schema file that has the right form.
+func readDefinitionsFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
 	if err != nil {
-		return fmt.Errorf("failed to read the schema file: %w", err)
+		return nil, fmt.Errorf("failed to read the schema file: %w", err)
 	}
 	if err := schema.CheckForm(data); err != nil {
-		return fmt.Errorf("schema file %s: %w", path, err)
+		return nil, fmt.Errorf("schema file %s: %w", path, err)
 	}
-	s.definitions = data
-	return nil
+	return data, nil
 }
 
 // addDefinitions sends the own definitions to the leader until one answers. When

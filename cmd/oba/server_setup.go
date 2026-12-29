@@ -15,7 +15,6 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/rest"
 	"github.com/KilimcininKorOglu/oba/internal/server"
-	"github.com/KilimcininKorOglu/oba/internal/storage"
 	"github.com/KilimcininKorOglu/oba/internal/storage/engine"
 )
 
@@ -89,14 +88,9 @@ func newServerLogger(cfg *config.Config) logging.Logger {
 
 // setupStorage opens the database and its replicated log.
 func (s *LDAPServer) setupStorage() error {
-	opts := storage.DefaultEngineOptions().
-		WithPageSize(s.config.Storage.PageSize).
-		WithCheckpointInterval(s.config.Storage.CheckpointInterval).
-		WithCreateIfNotExists(true)
-
-	if encryption := s.config.Security.Encryption; encryption.Enabled && encryption.KeyFile != "" {
-		opts = opts.WithEncryptionKeyFile(encryption.KeyFile)
-		s.logger.WithSource("system").Info("encryption enabled", "keyFile", encryption.KeyFile)
+	opts := storageOptions(s.config)
+	if opts.EncryptionKeyFile != "" {
+		s.logger.WithSource("system").Info("encryption enabled", "keyFile", opts.EncryptionKeyFile)
 	}
 
 	db, err := engine.Open(s.config.Storage.DataDir, opts)

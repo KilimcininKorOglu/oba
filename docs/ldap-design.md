@@ -190,6 +190,19 @@ A program can keep a copy of a part of the directory and ask only for what chang
 - The size limit and the time limit hold until the first answer is complete. The open search after it has no limit.
 - The content cannot come in pages, sorted, or together with a persistent search. The server ignores such a control, and refuses it when it is critical. The schema and the root DSE have no `entryUUID` and cannot be the base.
 
+### LDIF Files
+
+`oba backup --format ldif` writes the entries as text, and `oba restore --format ldif` makes a database from such a file (RFC 2849).
+
+- **Two forms**: the export has all stored attributes, also those that only a server sets, so the restore gives the same entries. `obaChangeIndex` is left out, because it means nothing in other data. With `--user-attributes` the file has no operational attribute, so a client can add its entries to another server.
+- **Export**: it opens the database only for reading. The first line is `version: 1`, each entry comes after its parent, and the names have the spelling of the schema. A value that is no `SAFE-STRING` is in base64.
+- **Reading**: a line that the reader does not understand stops it with the number of the line. A file without a version line is accepted, and so is a value in UTF-8 without base64, because many programs write such files.
+- **Changes**: a record with `changetype` or `control` is refused. A change needs a running server, so `ldapmodify` is the program for such a file, also for the `increment` of RFC 4525.
+- **Values in other files**: a value such as `jpegPhoto:< file:///photo.jpg` is refused. A file from somebody else could name a file with secrets, which would then be readable in the directory. The operator can allow it with `--file-urls`, for file URLs with a full path.
+- **Restore**: the entries go through the schema check and the replicated log of a single server, like new ones. They keep `entryUUID`, the times and the names of their authors. What is missing gets a new value, and what the server finds itself, such as `structuralObjectClass`, is not taken from the file. Two entries with one `entryUUID` are refused. A password in plain text is stored as a hash.
+- **All or nothing**: the restore builds the database in a directory of its own and moves it to its place at the end. It refuses a data directory that already holds a database.
+- The file does not hold the settings, the access rules, the own schema and the failed logins. The own schema comes from `directory.schemaFile`.
+
 ## Schema
 
 ### Definitions

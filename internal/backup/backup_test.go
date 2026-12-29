@@ -28,12 +28,12 @@ func TestBackupOptions(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "valid ldif backup",
+			name: "LDIF needs WriteLDIFFile",
 			opts: BackupOptions{
 				OutputPath: "/tmp/backup.ldif",
 				Format:     FormatLDIF,
 			},
-			wantErr: false,
+			wantErr: true,
 		},
 		{
 			name: "empty output path",

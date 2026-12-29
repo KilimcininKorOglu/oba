@@ -101,7 +101,10 @@ Options:
   -output string
         Output file path (timestamp added automatically)
   -data-dir string
-        Data directory path (required)
+        Data directory path (required without -config)
+  -config string
+        Configuration file of the server, with the data directory and the
+        encryption key that an LDIF export needs
   -compress
         Compress backup file
   -incremental
@@ -109,7 +112,9 @@ Options:
   -format string
         Backup format: native, ldif (default "native")
   -base-dn string
-        Base DN for LDIF export (optional)
+        Top entry of an LDIF export (default all entries)
+  -user-attributes
+        LDIF without the attributes that only a server sets, for ldapadd
   -no-timestamp
         Don't add timestamp to filename
   -h, -help
@@ -136,11 +141,18 @@ Options:
   -input string
         Input backup file path (required)
   -data-dir string
-        Target data directory path (required)
+        Target data directory path (required without -config)
+  -config string
+        Configuration file of the server, with the data directory, the base DN,
+        the schema file and the encryption key that an LDIF restore needs
   -verify
-        Verify checksums before restore
+        Verify checksums before restore (native)
   -format string
-        Backup format: native, ldif (default "native")
+        Backup format: native, ldif (default "native"). An LDIF restore needs a
+        data directory without a database
+  -file-urls
+        Read the files that values of the LDIF file name. Use it only for a file
+        that you trust
   -h, -help
         Show this help message
 `)

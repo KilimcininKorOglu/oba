@@ -2,7 +2,6 @@
 package backup
 
 import (
-	"bufio"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,22 +17,12 @@ import (
 // BackupManager manages backup and restore operations for ObaDB.
 type BackupManager struct {
 	pageManager *storage.PageManager
-	engine      storage.StorageEngine
 }
 
 // NewBackupManager creates a new BackupManager with the given page manager.
 func NewBackupManager(pageManager *storage.PageManager) *BackupManager {
 	return &BackupManager{
 		pageManager: pageManager,
-	}
-}
-
-// NewBackupManagerWithEngine creates a new BackupManager with a storage engine.
-// This is useful for LDIF exports that need access to entries.
-func NewBackupManagerWithEngine(pageManager *storage.PageManager, engine storage.StorageEngine) *BackupManager {
-	return &BackupManager{
-		pageManager: pageManager,
-		engine:      engine,
 	}
 }
 
@@ -48,15 +37,7 @@ func (bm *BackupManager) Backup(opts *BackupOptions) (*BackupStats, error) {
 	if opts.DataDir != "" {
 		return bm.directoryBackup(opts)
 	}
-
-	switch opts.Format {
-	case FormatNative:
-		return bm.fullBackup(opts)
-	case FormatLDIF:
-		return bm.ldifBackup(opts)
-	default:
-		return nil, ErrUnsupportedFormat
-	}
+	return bm.fullBackup(opts)
 }
 
 // fullBackup creates a full native backup of the database.
@@ -119,45 +100,12 @@ func writePage(w io.Writer, pm *storage.PageManager, id storage.PageID) error {
 	return nil
 }
 
-// ldifBackup creates an LDIF format backup.
-func (bm *BackupManager) ldifBackup(opts *BackupOptions) (*BackupStats, error) {
-	if bm.engine == nil {
-		return nil, ErrNilEngine
-	}
-
-	startTime := time.Now()
-	written, err := backupWriter{
-		compress: opts.Compress,
-		body: func(w io.Writer) error {
-			// An empty BaseDN exports all entries
-			return NewLDIFExporter(bm.engine).Export(w, opts.BaseDN)
-		},
-	}.write(opts.OutputPath)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBackupFailed, err)
-	}
-
-	return &BackupStats{
-		TotalBytes:      written.fileSize,
-		CompressedBytes: written.compressedSize,
-		Duration:        time.Since(startTime),
-	}, nil
-}
-
-// Restore restores a database from a backup file.
+// Restore restores a database from a native backup file.
 func (bm *BackupManager) Restore(opts *RestoreOptions) (*BackupStats, error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
-
-	switch opts.Format {
-	case FormatNative:
-		return bm.fullRestore(opts)
-	case FormatLDIF:
-		return bm.ldifRestore(opts)
-	default:
-		return nil, ErrUnsupportedFormat
-	}
+	return bm.fullRestore(opts)
 }
 
 // fullRestore restores from a native backup file.
@@ -218,47 +166,6 @@ func restorePage(pm *storage.PageManager, data []byte, id *storage.PageID) error
 		return fmt.Errorf("write page %d: %w", page.Header.PageID, err)
 	}
 	return nil
-}
-
-// ldifRestore restores from an LDIF backup file.
-func (bm *BackupManager) ldifRestore(opts *RestoreOptions) (stats *BackupStats, err error) {
-	if bm.engine == nil {
-		return nil, ErrNilEngine
-	}
-
-	startTime := time.Now()
-	in, err := os.Open(opts.InputPath)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
-	}
-	defer fsutil.CloseInto(&err, in)
-
-	reader, err := ldifReader(in)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
-	}
-	if err := NewLDIFImporter(bm.engine).ImportBatch(reader); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRestoreFailed, err)
-	}
-	return &BackupStats{Duration: time.Since(startTime)}, nil
-}
-
-// ldifReader returns a reader of the LDIF text in r. Compressed data starts
-// with the size of its first block, at most CompressBlockSize. Four characters
-// of text always form a larger number.
-func ldifReader(r io.Reader) (io.Reader, error) {
-	buffered := bufio.NewReader(r)
-	start, err := buffered.Peek(4)
-	if errors.Is(err, io.EOF) {
-		return buffered, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if binary.LittleEndian.Uint32(start) > CompressBlockSize {
-		return buffered, nil
-	}
-	return NewDecompressReader(buffered), nil
 }
 
 // VerifyBackup verifies the integrity of a backup file.

@@ -31,9 +31,15 @@ const (
 
 func companyEntries(t *testing.T) []*storage.Entry {
 	t.Helper()
-	file := testutil.Must(os.Open(companyDir + "company.ldif"))(t)
-	defer testutil.Close(t, file)
-	entries := testutil.Must(backup.ParseLDIF(file))(t)
+	var entries []*storage.Entry
+	testutil.NoError(t, backup.ReadLDIFFile(companyDir+"company.ldif", backup.LDIFOptions{}, func(record backup.LDIFRecord) error {
+		entry := storage.NewEntry(record.DN)
+		for _, attribute := range record.Attributes {
+			entry.AddAttributeValue(strings.ToLower(attribute.Name), attribute.Value)
+		}
+		entries = append(entries, entry)
+		return nil
+	}))
 	if len(entries) == 0 {
 		t.Fatal("the LDIF file has no entries")
 	}

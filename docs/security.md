@@ -170,22 +170,26 @@ The key file must contain exactly:
 To rotate the encryption key:
 
 1. Stop the server
-2. Export data to LDIF (unencrypted)
+2. Export the entries to an LDIF file, which is not encrypted
 3. Replace the key file
-4. Re-import data
-5. Start the server
+4. Move the old data away and restore the entries
+5. Start the server and check it
+6. Delete the LDIF file, the old data and the old key
 
 ```bash
-# Export current data
-oba backup --format ldif --output /backup/data.ldif
+# Export the entries. The configuration names the data directory and the key.
+oba backup --config /etc/oba/config.yaml --format ldif --output /backup/data.ldif --no-timestamp
 
-# Replace key
-openssl rand -hex 32 > /etc/oba/encryption.key
+# Replace the key and keep the old one until the end
+mv /etc/oba/encryption.key /etc/oba/encryption.key.old
+(umask 077 && openssl rand -hex 32 > /etc/oba/encryption.key)
 
-# Clear and re-import
-rm -rf /var/lib/oba/*
-oba restore --format ldif --input /backup/data.ldif
+# Move the old data away and restore
+mv /var/lib/oba /var/lib/oba.old
+oba restore --config /etc/oba/config.yaml --format ldif --input /backup/data.ldif
 ```
+
+Run the commands as the user of the server, so that it can read the new files. The LDIF file does not hold the settings and the access rules that were changed at run time, see [Restore from LDIF](backup-restore.md#restore-from-ldif). Each server of a cluster has its own key. There, remove the server from the cluster, delete its data, and add it again with the new key.
 
 ### Security Considerations
 

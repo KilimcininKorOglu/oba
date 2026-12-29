@@ -29,7 +29,6 @@ var BackupMagic = [4]byte{BackupMagicByte0, BackupMagicByte1, BackupMagicByte2, 
 
 // Backup errors.
 var (
-	ErrNilEngine         = errors.New("storage engine is nil")
 	ErrNilPageManager    = errors.New("page manager is nil")
 	ErrBackupFailed      = errors.New("backup failed")
 	ErrRestoreFailed     = errors.New("restore failed")
@@ -40,8 +39,6 @@ var (
 	ErrOutputPathEmpty   = errors.New("output path is empty")
 	ErrInputPathEmpty    = errors.New("input path is empty")
 	ErrBackupCorrupted   = errors.New("backup file is corrupted")
-	ErrImportFailed      = errors.New("import failed")
-	ErrExportFailed      = errors.New("export failed")
 )
 
 // BackupFormat represents the backup file format.
@@ -69,11 +66,8 @@ type BackupOptions struct {
 	// Incremental enables incremental backup (only changes since last backup).
 	Incremental bool
 
-	// Format specifies the backup format ("native" or "ldif").
+	// Format is FormatNative, which is also the default.
 	Format BackupFormat
-
-	// BaseDN is the base DN for LDIF export (optional, defaults to root).
-	BaseDN string
 }
 
 // Validate validates the backup options.
@@ -81,15 +75,18 @@ func (o *BackupOptions) Validate() error {
 	if o.OutputPath == "" {
 		return ErrOutputPathEmpty
 	}
+	return checkNative(&o.Format)
+}
 
-	if o.Format == "" {
-		o.Format = FormatNative
+// checkNative accepts only the native format, which is also the default. An LDIF file
+// has functions of its own, see WriteLDIFFile and ReadLDIFFile.
+func checkNative(format *BackupFormat) error {
+	if *format == "" {
+		*format = FormatNative
 	}
-
-	if o.Format != FormatNative && o.Format != FormatLDIF {
+	if *format != FormatNative {
 		return ErrUnsupportedFormat
 	}
-
 	return nil
 }
 
@@ -101,7 +98,7 @@ type RestoreOptions struct {
 	// Verify enables checksum verification before restore.
 	Verify bool
 
-	// Format specifies the backup format ("native" or "ldif").
+	// Format is FormatNative, which is also the default.
 	Format BackupFormat
 
 	// DataDir is the target directory for restored data.
@@ -114,16 +111,7 @@ func (o *RestoreOptions) Validate() error {
 	if o.InputPath == "" {
 		return ErrInputPathEmpty
 	}
-
-	if o.Format == "" {
-		o.Format = FormatNative
-	}
-
-	if o.Format != FormatNative && o.Format != FormatLDIF {
-		return ErrUnsupportedFormat
-	}
-
-	return nil
+	return checkNative(&o.Format)
 }
 
 // BackupHeader represents the header of a native backup file. The file holds
