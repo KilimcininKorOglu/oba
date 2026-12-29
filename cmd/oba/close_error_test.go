@@ -36,8 +36,8 @@ func TestUserCommandReportsFailedClose(t *testing.T) {
 	impl := &userCmdImpl{
 		stdout: &stdout,
 		stderr: &stderr,
-		openDB: func(path string) (openedDB, error) {
-			db, err := openEngine(path)
+		openDB: func(cfg *config.Config) (openedDB, error) {
+			db, err := openEngine(cfg)
 			return openedDB{db.ObaDB, func() error { return errors.Join(errClose, db.close()) }}, err
 		},
 	}

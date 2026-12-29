@@ -51,6 +51,8 @@ The LDAP commands in this guide use StartTLS (`-ZZ`), because the server refuses
 
 `oba user` works on the data directory of a stopped server. The rules of the server hold for it too: the parent entry must exist, and a user must be below `ou=users`. The first start of the server creates the base entries. The command refuses to change the data of a cluster member. Use LDAP or the REST API there.
 
+Give each `oba user` command the configuration of the server with `--config /etc/oba/config.yaml`. The command then finds the data directory and the key of an encrypted database, and holds to the password policy. Without `--config` it uses `/var/lib/oba` or the directory of `--data-dir`, and cannot open an encrypted database.
+
 ### Adding Users
 
 ```bash

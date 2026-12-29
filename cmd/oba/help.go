@@ -174,6 +174,8 @@ Subcommands:
   lock        Lock a user account
   unlock      Unlock a user account
 
+The server must be stopped. An encrypted database needs -config.
+
 Use "oba user <subcommand> -h" for more information.
 `)
 	return err

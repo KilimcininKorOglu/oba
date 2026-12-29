@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
+	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/fsutil"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
@@ -59,7 +61,7 @@ type userCmdImpl struct {
 	stderr         io.Writer
 	stdin          io.Reader
 	passwordReader passwordReader
-	openDB         func(path string) (openedDB, error)
+	openDB         func(cfg *config.Config) (openedDB, error)
 }
 
 // openedDB is the database of a stopped server.
@@ -68,9 +70,10 @@ type openedDB struct {
 	close func() error
 }
 
-// openEngine opens the existing database in the directory path.
-func openEngine(path string) (openedDB, error) {
-	db, err := engine.Open(path, storage.DefaultEngineOptions().WithDataDir(path).WithCreateIfNotExists(false))
+// openEngine opens the existing database of the configuration.
+func openEngine(cfg *config.Config) (openedDB, error) {
+	dir := cfg.Storage.DataDir
+	db, err := engine.Open(dir, storageOptions(cfg).WithDataDir(dir).WithCreateIfNotExists(false))
 	if err != nil {
 		return openedDB{}, err
 	}
@@ -96,7 +99,8 @@ type userOption struct {
 
 var (
 	dnOption      = userOption{"-dn string", "User DN (required)"}
-	dataDirOption = userOption{"-data-dir string", fmt.Sprintf("Data directory (default %q)", defaultDataDir)}
+	dataDirOption = userOption{"-data-dir string", fmt.Sprintf("Data directory (default the one of -config, else %q)", defaultDataDir)}
+	configOption  = userOption{"-config string", "Configuration file of the server, needed for an encrypted database"}
 )
 
 // userCommand is a user subcommand.
@@ -105,19 +109,30 @@ type userCommand struct {
 	summary string
 	options []userOption
 
-	// define adds the flags of this subcommand besides -data-dir. It is nil
-	// when there are none.
+	// define adds the flags of this subcommand besides -data-dir and -config. It
+	// is nil when there are none.
 	define func(fs *flag.FlagSet)
 
 	// run does the work and returns the message for a success.
-	run func(dataDir string) (string, error)
+	run func(cfg *config.Config) (string, error)
+}
+
+// userConfig returns the configuration of the server whose data the command uses.
+func userConfig(file, dataDir string) (*config.Config, error) {
+	cfg, err := effectiveConfig(file)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Storage.DataDir = cmp.Or(dataDir, cfg.Storage.DataDir, defaultDataDir)
+	return cfg, nil
 }
 
 // execute parses args, runs the subcommand and returns the exit code.
 func (u *userCmdImpl) execute(cmd userCommand, args []string) int {
 	fs := flag.NewFlagSet("user "+cmd.name, flag.ContinueOnError)
 	fs.SetOutput(u.stderr)
-	dataDir := fs.String("data-dir", defaultDataDir, "Data directory")
+	dataDir := fs.String("data-dir", "", "Data directory")
+	configFile := fs.String("config", "", "Configuration file of the server")
 	help := fs.Bool("h", false, "Show help message")
 	helpLong := fs.Bool("help", false, "Show help message")
 	if cmd.define != nil {
@@ -131,7 +146,11 @@ func (u *userCmdImpl) execute(cmd userCommand, args []string) int {
 		return u.print(cmd.usage())
 	}
 
-	message, err := cmd.run(*dataDir)
+	cfg, err := userConfig(*configFile, *dataDir)
+	if err != nil {
+		return u.fail(err)
+	}
+	message, err := cmd.run(cfg)
 	if err != nil {
 		return u.fail(err)
 	}
@@ -166,7 +185,7 @@ func (u *userCmdImpl) fail(err error) int {
 }
 
 // executeForDN runs a subcommand that works on the user of the -dn flag.
-func (u *userCmdImpl) executeForDN(cmd userCommand, args []string, run func(dataDir, dn string) (string, error)) int {
+func (u *userCmdImpl) executeForDN(cmd userCommand, args []string, run func(cfg *config.Config, dn string) (string, error)) int {
 	var dn string
 	define := cmd.define
 	cmd.define = func(fs *flag.FlagSet) {
@@ -176,12 +195,12 @@ func (u *userCmdImpl) executeForDN(cmd userCommand, args []string, run func(data
 		}
 	}
 	cmd.options = append([]userOption{dnOption}, cmd.options...)
-	cmd.options = append(cmd.options, dataDirOption)
-	cmd.run = func(dataDir string) (string, error) {
+	cmd.options = append(cmd.options, dataDirOption, configOption)
+	cmd.run = func(cfg *config.Config) (string, error) {
 		if dn == "" {
 			return "", errors.New("-dn is required")
 		}
-		return run(dataDir, dn)
+		return run(cfg, dn)
 	}
 	return u.execute(cmd, args)
 }
@@ -216,8 +235,8 @@ func (u *userCmdImpl) promptNewPassword(prompt, confirmPrompt string) (string, e
 
 // withDB opens the database, calls fn and closes the database. Closing writes
 // data to disk, so its error is an error of the command.
-func (u *userCmdImpl) withDB(dataDir string, fn func(db *engine.ObaDB) error) error {
-	db, err := u.openDB(dataDir)
+func (u *userCmdImpl) withDB(cfg *config.Config, fn func(db *engine.ObaDB) error) error {
+	db, err := u.openDB(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
@@ -233,10 +252,10 @@ type directory struct {
 
 // withDirectory opens the directory for a change and calls fn. It refuses the data
 // of a cluster, because a change on one server would make the servers different.
-func (u *userCmdImpl) withDirectory(dataDir string, fn func(directory) error) error {
-	return u.withDB(dataDir, func(db *engine.ObaDB) (err error) {
+func (u *userCmdImpl) withDirectory(cfg *config.Config, fn func(directory) error) error {
+	return u.withDB(cfg, func(db *engine.ObaDB) (err error) {
 		feed := backend.NewChangeFeed()
-		store, err := replica.OpenSingle(db, feed, dataDir, logging.NewNop())
+		store, err := replica.OpenSingle(db, feed, cfg.Storage.DataDir, logging.NewNop())
 		if errors.Is(err, replica.ErrHasMembers) {
 			return fmt.Errorf("%w: use LDAP or the REST API of a running server", err)
 		}
@@ -244,15 +263,15 @@ func (u *userCmdImpl) withDirectory(dataDir string, fn func(directory) error) er
 			return fmt.Errorf("failed to open the replicated log: %w", err)
 		}
 		defer fsutil.CloseInto(&err, store)
-		be := backend.NewBackend(store, feed, nil)
+		be := backend.NewBackend(store, feed, cfg)
 		defer be.Close()
 		return fn(directory{be, store})
 	})
 }
 
 // updateUser calls change with the present entry of a user.
-func (u *userCmdImpl) updateUser(dataDir, dn string, change func(d directory, entry *storage.Entry) error) error {
-	return u.withDirectory(dataDir, func(d directory) error {
+func (u *userCmdImpl) updateUser(cfg *config.Config, dn string, change func(d directory, entry *storage.Entry) error) error {
+	return u.withDirectory(cfg, func(d directory) error {
 		entry, err := d.GetEntry(dn)
 		if err != nil {
 			return fmt.Errorf("failed to get user: %w", err)
@@ -278,7 +297,7 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 			fs.BoolVar(&askPassword, "password", false, "Prompt for password")
 		},
 	}
-	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+	return u.executeForDN(cmd, args, func(cfg *config.Config, dn string) (string, error) {
 		entry := backend.NewEntry(dn)
 		if askPassword {
 			password, err := u.promptNewPassword("Enter password: ", "Confirm password: ")
@@ -289,7 +308,7 @@ func (u *userCmdImpl) userAddCmdImpl(args []string) int {
 				entry.SetAttribute(backend.PasswordAttribute, password)
 			}
 		}
-		return "User added: " + dn, u.addUser(dataDir, entry)
+		return "User added: " + dn, u.addUser(cfg, entry)
 	})
 }
 
@@ -311,8 +330,8 @@ func (d directory) makePerson(entry *backend.Entry) error {
 }
 
 // addUser stores the entry of a new user.
-func (u *userCmdImpl) addUser(dataDir string, entry *backend.Entry) error {
-	return u.withDirectory(dataDir, func(d directory) error {
+func (u *userCmdImpl) addUser(cfg *config.Config, entry *backend.Entry) error {
+	return u.withDirectory(cfg, func(d directory) error {
 		if err := d.makePerson(entry); err != nil {
 			return err
 		}
@@ -330,14 +349,14 @@ func (u *userCmdImpl) addUser(dataDir string, entry *backend.Entry) error {
 // userDeleteCmdImpl handles the user delete subcommand.
 func (u *userCmdImpl) userDeleteCmdImpl(args []string) int {
 	cmd := userCommand{name: "delete", summary: "Delete a user"}
-	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		return "User deleted: " + dn, u.deleteUser(dataDir, dn)
+	return u.executeForDN(cmd, args, func(cfg *config.Config, dn string) (string, error) {
+		return "User deleted: " + dn, u.deleteUser(cfg, dn)
 	})
 }
 
 // deleteUser removes the entry of a user.
-func (u *userCmdImpl) deleteUser(dataDir, dn string) error {
-	return u.withDirectory(dataDir, func(d directory) error {
+func (u *userCmdImpl) deleteUser(cfg *config.Config, dn string) error {
+	return u.withDirectory(cfg, func(d directory) error {
 		err := d.Delete(dn)
 		if errors.Is(err, backend.ErrEntryNotFound) {
 			return fmt.Errorf("user not found: %s", dn)
@@ -355,13 +374,13 @@ func (u *userCmdImpl) userListCmdImpl(args []string) int {
 	return u.execute(userCommand{
 		name:    "list",
 		summary: "List users",
-		options: []userOption{{"-base string", "Base DN for search"}, dataDirOption},
+		options: []userOption{{"-base string", "Base DN for search"}, dataDirOption, configOption},
 		define: func(fs *flag.FlagSet) {
 			fs.StringVar(&base, "base", "", "Base DN for search")
 		},
-		run: func(dataDir string) (string, error) {
+		run: func(cfg *config.Config) (string, error) {
 			var count int
-			err := u.withDB(dataDir, func(db *engine.ObaDB) error {
+			err := u.withDB(cfg, func(db *engine.ObaDB) error {
 				var err error
 				count, err = u.listUsers(db, base)
 				return err
@@ -418,7 +437,7 @@ func isAccountLocked(entry *storage.Entry) bool {
 // userPasswdCmdImpl handles the user passwd subcommand.
 func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 	cmd := userCommand{name: "passwd", summary: "Change user password"}
-	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
+	return u.executeForDN(cmd, args, func(cfg *config.Config, dn string) (string, error) {
 		password, err := u.promptNewPassword("Enter new password: ", "Confirm new password: ")
 		if err != nil {
 			return "", err
@@ -426,7 +445,7 @@ func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 		if password == "" {
 			return "", errors.New("the password is empty")
 		}
-		return "Password changed for: " + dn, u.updateUser(dataDir, dn, func(d directory, _ *storage.Entry) error {
+		return "Password changed for: " + dn, u.updateUser(cfg, dn, func(d directory, _ *storage.Entry) error {
 			return d.Modify(dn, []backend.Modification{*backend.NewModification(backend.ModReplace, backend.PasswordAttribute, password)})
 		})
 	})
@@ -435,8 +454,8 @@ func (u *userCmdImpl) userPasswdCmdImpl(args []string) int {
 // userLockCmdImpl handles the user lock subcommand.
 func (u *userCmdImpl) userLockCmdImpl(args []string) int {
 	cmd := userCommand{name: "lock", summary: "Lock a user account"}
-	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		return "User locked: " + dn, u.updateUser(dataDir, dn, func(d directory, entry *storage.Entry) error {
+	return u.executeForDN(cmd, args, func(cfg *config.Config, dn string) (string, error) {
+		return "User locked: " + dn, u.updateUser(cfg, dn, func(d directory, entry *storage.Entry) error {
 			if isAccountLocked(entry) {
 				return fmt.Errorf("user is already locked: %s", dn)
 			}
@@ -449,8 +468,8 @@ func (u *userCmdImpl) userLockCmdImpl(args []string) int {
 // userUnlockCmdImpl handles the user unlock subcommand.
 func (u *userCmdImpl) userUnlockCmdImpl(args []string) int {
 	cmd := userCommand{name: "unlock", summary: "Unlock a user account"}
-	return u.executeForDN(cmd, args, func(dataDir, dn string) (string, error) {
-		return "User unlocked: " + dn, u.updateUser(dataDir, dn, func(d directory, entry *storage.Entry) error {
+	return u.executeForDN(cmd, args, func(cfg *config.Config, dn string) (string, error) {
+		return "User unlocked: " + dn, u.updateUser(cfg, dn, func(d directory, entry *storage.Entry) error {
 			failures, err := d.store.Login(entry.Key)
 			if err != nil {
 				return err
