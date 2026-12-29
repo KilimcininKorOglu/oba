@@ -663,7 +663,6 @@ logging:
     enabled: true
     dbPath: "./data/log"
     maxEntries: 100000      # Max entries in active database
-    maxAge: 7d              # Archive logs older than this
     archiveDir: "./data/log/archive"
     compress: true          # Gzip compress archives
     retainDays: 90          # Delete archives older than this (0 = keep forever)
