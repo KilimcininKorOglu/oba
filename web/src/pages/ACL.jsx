@@ -119,14 +119,16 @@ export default function ACL() {
     const newIndex = direction === 'up' ? index - 1 : index + 1;
     if (newIndex < 0 || newIndex >= acl.rules.length) return;
 
-    const rule = acl.rules[index];
+    // The rule is in the list at every moment, because without a deny rule everybody
+    // could read what it protects. A failure leaves it there twice.
+    const [copyIndex, oldIndex] = direction === 'up' ? [index - 1, index + 1] : [index + 2, index];
     try {
-      await api.deleteACLRule(index);
-      showChange('Rule moved', await api.addACLRule(rule, newIndex));
-      fetchACL();
+      await api.addACLRule(acl.rules[index], copyIndex);
+      showChange('Rule moved', await api.deleteACLRule(oldIndex));
     } catch (err) {
       showToast(err.message, 'error');
     }
+    fetchACL();
   };
 
   const toggleRight = (right) => {
