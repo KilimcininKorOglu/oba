@@ -2,7 +2,7 @@
 
 Oba is an LDAP v3 directory server in pure Go. It uses only the Go standard library and stores its data in ObaDB, an embedded database engine made for LDAP. It runs as a single server or as a cluster, and comes with a REST API and a web admin panel.
 
-Current Version: 1.1.0
+Current Version: 1.1.1
 
 ## Features
 
