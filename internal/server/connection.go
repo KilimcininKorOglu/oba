@@ -236,7 +236,7 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls: []string{PersistentSearchOID, PagedResultsOID}, interruptible: true,
+		controls: []string{PersistentSearchOID, PagedResultsOID, SortRequestOID}, interruptible: true,
 	},
 	ldap.ApplicationAddRequest:      {handle: (*Connection).handleAdd, response: ldap.ApplicationAddResponse},
 	ldap.ApplicationDelRequest:      {handle: (*Connection).handleDelete, response: ldap.ApplicationDelResponse},

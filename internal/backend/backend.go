@@ -13,6 +13,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/filter"
+	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/password"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/server"
@@ -67,6 +68,9 @@ type Backend interface {
 
 	// Select returns the selection for the attribute list of a search.
 	Select(requested ...string) *Selection
+
+	// OrderBy returns the order for the sort keys of a search.
+	OrderBy(keys []ldap.SortKey) (*Order, *SortError)
 
 	// Matches tells if a filter matches an entry that is not in the directory.
 	Matches(entry *Entry, f *filter.Filter) bool

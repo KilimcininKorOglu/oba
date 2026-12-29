@@ -26,11 +26,24 @@ type Pages interface {
 // requestKey tells if two search requests are the same.
 type requestKey [sha256.Size]byte
 
+// keyOf returns the key of a request: its operation and its sort keys (RFC 2891,
+// 3), without the message ID and the control with the cookie.
+func keyOf(msg *request) requestKey {
+	data := slices.Clone(msg.Operation.Data)
+	for _, control := range msg.Controls {
+		if control.OID == SortRequestOID {
+			data = append(data, control.Value...)
+		}
+	}
+	return sha256.Sum256(data)
+}
+
 // pagedSearch is a search whose client has not read all pages.
 type pagedSearch struct {
 	cookie  string
 	request requestKey
 	pages   Pages
+	sorted  *SortResult
 }
 
 // pagedSearches holds the open paged searches of a connection, the oldest first.
@@ -40,47 +53,34 @@ type pagedSearches struct {
 }
 
 // add keeps a search and returns the cookie for its next page.
-func (p *pagedSearches) add(request requestKey, pages Pages) []byte {
+func (p *pagedSearches) add(search pagedSearch) []byte {
 	if len(p.open) == maxPagedSearches {
 		p.open = slices.Delete(p.open, 0, 1)
 	}
-	cookie := rand.Text()
-	p.open = append(p.open, pagedSearch{cookie: cookie, request: request, pages: pages})
-	return []byte(cookie)
+	search.cookie = rand.Text()
+	p.open = append(p.open, search)
+	return []byte(search.cookie)
 }
 
 // take removes the search with this cookie and returns it. Each cookie is good
 // for one request. It returns false when there is none, and when the request is
 // not the one that began the search.
-func (p *pagedSearches) take(cookie []byte, request requestKey) (Pages, bool) {
+func (p *pagedSearches) take(cookie []byte, request requestKey) (pagedSearch, bool) {
 	i := slices.IndexFunc(p.open, func(s pagedSearch) bool { return s.cookie == string(cookie) })
 	if i < 0 {
-		return nil, false
+		return pagedSearch{}, false
 	}
 	found := p.open[i]
 	p.open = slices.Delete(p.open, i, i+1)
-	return found.pages, found.request == request
+	return found, found.request == request
 }
 
 // searchPage answers a search with one page of its result.
 func (c *Connection) searchPage(msg *request, req *ldap.SearchRequest, page *PagedResultsControl) *SearchResult {
-	key := requestKey(sha256.Sum256(msg.Operation.Data))
 	if len(page.Cookie) == 0 {
-		if req.SizeLimit > 0 && int64(page.Size) >= int64(req.SizeLimit) {
-			return c.handler.HandleSearch(msg.ctx, c, req) // One page holds it all (RFC 2696, 3).
-		}
-		req.Paged = true
-		result := c.handler.HandleSearch(msg.ctx, c, req)
-		if result.Pages != nil {
-			return c.nextPage(msg, key, result.Pages, page.Size)
-		}
-		if result.ResultCode == ldap.ResultSuccess { // It has no more than one page.
-			result.addControl(PagedResultsOID, &PagedResultsControl{Size: estimate(len(result.Entries))})
-		}
-		return result
+		return c.firstPage(msg, req, page.Size)
 	}
-
-	pages, open := c.paged.take(page.Cookie, key)
+	search, open := c.paged.take(page.Cookie, keyOf(msg))
 	switch {
 	case !open:
 		return refuseSearch(ldap.ResultUnwillingToPerform, "the paged search is not open")
@@ -89,19 +89,35 @@ func (c *Connection) searchPage(msg *request, req *ldap.SearchRequest, page *Pag
 		result.addControl(PagedResultsOID, &PagedResultsControl{})
 		return result
 	}
-	return c.nextPage(msg, key, pages, page.Size)
+	return c.nextPage(msg, search, page.Size)
+}
+
+func (c *Connection) firstPage(msg *request, req *ldap.SearchRequest, size int32) *SearchResult {
+	if req.SizeLimit > 0 && int64(size) >= int64(req.SizeLimit) {
+		return c.handler.HandleSearch(msg.ctx, c, req) // One page holds it all (RFC 2696, 3).
+	}
+	req.Paged = true
+	result := c.handler.HandleSearch(msg.ctx, c, req)
+	if result.Pages != nil {
+		return c.nextPage(msg, pagedSearch{request: keyOf(msg), pages: result.Pages, sorted: result.Sorted}, size)
+	}
+	if result.ResultCode == ldap.ResultSuccess { // It has no more than one page.
+		result.addControl(PagedResultsOID, &PagedResultsControl{Size: estimate(len(result.Entries))})
+	}
+	return result
 }
 
 // nextPage reads a page. A first request with the size 0 names no size, so it
 // gets everything.
-func (c *Connection) nextPage(msg *request, key requestKey, pages Pages, size int32) *SearchResult {
+func (c *Connection) nextPage(msg *request, search pagedSearch, size int32) *SearchResult {
 	if size == 0 {
 		size = math.MaxInt32
 	}
-	result, more := pages.Next(msg.ctx, int(size))
-	response := &PagedResultsControl{Size: estimate(pages.Size())}
+	result, more := search.pages.Next(msg.ctx, int(size))
+	result.Sorted = search.sorted
+	response := &PagedResultsControl{Size: estimate(search.pages.Size())}
 	if more && msg.ctx.Err() == nil {
-		response.Cookie = c.paged.add(key, pages)
+		response.Cookie = c.paged.add(search)
 	}
 	result.addControl(PagedResultsOID, response)
 	return result

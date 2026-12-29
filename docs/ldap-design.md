@@ -101,6 +101,20 @@ A client can read the result of a search in pages (RFC 2696). The first page fix
 - The page size 0 with a cookie ends the search. The page size 0 without a cookie asks for all entries at once.
 - A persistent search has no pages. It ignores the control, and refuses it when it is critical.
 
+### Sorted Results
+
+A client can ask for a sorted result (RFC 2891).
+
+- An attribute is sorted by its own ordering rule. Most attributes of the RFCs have none, such as `cn`, `sn`, `uid` and `mail`. The server then answers `inappropriateMatching`, unless the client names a rule, for example `sn:caseIgnoreOrderingMatch`. OpenLDAP does the same.
+- A rule of the client must fit the syntax of the attribute. The two text rules, `caseIgnoreOrderingMatch` and `caseExactOrderingMatch`, fit each text syntax.
+- Text is ordered by code point (RFC 4517, 4.2.12), so `Çelik` comes after `Zorlu`.
+- The order follows only values that the user may read. An attribute that the access rules hide counts as missing, so the order does not tell its value.
+- A missing value comes last, and first in reverse order. The least of many values decides.
+- The server sorts the whole result before it applies the size limit and makes pages. The sort keys belong to the request of a paged search, so they must stay the same.
+- When the server cannot sort, a critical control refuses the search with `unavailableCriticalExtension`. Any other one gives an unsorted result. The response control names the reason and the first key with an error.
+- A request can have at most 8 keys. More give `unwillingToPerform`.
+- A persistent search has no order. It ignores the control, and refuses it when it is critical.
+
 ## Schema
 
 ### Definitions

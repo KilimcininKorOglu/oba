@@ -37,6 +37,9 @@ type SearchResult struct {
 	// Pages replaces Entries for a request with Paged. A handler can also give all
 	// entries at once.
 	Pages Pages
+	// Sorted answers a request with Sort. Nil tells the client that the server
+	// ignored it.
+	Sorted *SortResult
 
 	controls []ldap.Control // Go with the last response.
 }

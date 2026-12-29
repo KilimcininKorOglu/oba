@@ -52,10 +52,18 @@ func setupHandlers(h *server.Handler, be backend.Backend, cfg *config.Config) er
 	h.SetUserCheck(handlers.checkUser)
 	h.SetBindHandler(handlers.bind)
 	h.SetSearchHandler(func(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
-		if server.IsRootDSESearch(req) {
-			return handlers.searchRootDSE(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req)
+		order, sorted, refusal := handlers.order(req.Sort)
+		if refusal != nil {
+			return refusal
 		}
-		return handlers.search(ctx, conn, req)
+		var result *server.SearchResult
+		if server.IsRootDSESearch(req) {
+			result = handlers.searchRootDSE(rootDSE.GetSearchEntry(saslMechanisms(conn)...), req)
+		} else {
+			result = handlers.search(ctx, conn, req, order)
+		}
+		result.Sorted = sorted
+		return result
 	})
 	h.SetAddHandler(handlers.add)
 	h.SetDeleteHandler(handlers.delete)
@@ -157,7 +165,28 @@ func (h *ldapHandlers) checkUser(bindDN string) *server.OperationResult {
 	}
 }
 
-func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
+// order returns the wanted order of a result and what to tell the client about
+// it. RFC 2891, 2: when the server cannot sort, a critical control refuses the
+// search, and any other one gives an unsorted result.
+func (h *ldapHandlers) order(sort *ldap.Sort) (*backend.Order, *server.SortResult, *server.SearchResult) {
+	if sort == nil {
+		return nil, nil, nil
+	}
+	order, err := h.backend.OrderBy(sort.Keys)
+	if err == nil {
+		return order, &server.SortResult{Code: ldap.ResultSuccess}, nil
+	}
+	sorted := &server.SortResult{Code: err.Code, Attribute: err.Attribute}
+	if !sort.Critical {
+		return nil, sorted, nil
+	}
+	return nil, sorted, &server.SearchResult{
+		OperationResult: server.OperationResult{ResultCode: ldap.ResultUnavailableCriticalExtension, DiagnosticMessage: err.Error()},
+		Sorted:          sorted,
+	}
+}
+
+func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest, order *backend.Order) *server.SearchResult {
 	session := h.backend.As(conn.BindDN())
 	request := backend.SearchRequest{
 		BaseDN:    req.BaseObject,
@@ -165,6 +194,7 @@ func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req 
 		Filter:    convertSearchFilter(req.Filter),
 		SizeLimit: req.SizeLimit,
 		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
+		Order:     order,
 	}
 	if req.Paged {
 		return h.searchPages(ctx, conn.BindDN(), request, req)
@@ -311,7 +341,7 @@ func (v persistentSearchView) Watch(req *ldap.SearchRequest, operations []stream
 func (v persistentSearchView) Unwatch(id stream.SubscriberID) { v.backend.Unwatch(id) }
 
 func (v persistentSearchView) Search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest) *server.SearchResult {
-	return (&ldapHandlers{backend: v.backend}).search(ctx, conn, req)
+	return (&ldapHandlers{backend: v.backend}).search(ctx, conn, req, nil)
 }
 
 func (v persistentSearchView) Show(conn *server.Connection, req *ldap.SearchRequest, stored *storage.Entry) *server.SearchEntry {

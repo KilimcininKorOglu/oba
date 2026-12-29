@@ -161,6 +161,23 @@ type SearchRequest struct {
 	// Paged tells that the client reads the result in pages (RFC 2696). It comes
 	// from a control and not from the operation.
 	Paged bool
+	// Sort is the wanted order of the result, or nil (RFC 2891). It comes from a
+	// control as well.
+	Sort *Sort
+}
+
+// Sort asks for a sorted result.
+type Sort struct {
+	Keys []SortKey // The most important one first
+	// Critical tells that the client does not want an unsorted result.
+	Critical bool
+}
+
+// SortKey is an attribute to sort by.
+type SortKey struct {
+	Attribute string
+	Rule      string // The name or OID of an ordering rule, "" for that of the attribute
+	Reverse   bool
 }
 
 // Errors for SearchRequest parsing

@@ -2,6 +2,7 @@ package schema
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -113,6 +114,40 @@ func (s *Schema) Ordering(at *AttributeType) (Comparison, bool) {
 	name := s.ruleName(at, func(at *AttributeType) string { return at.Ordering })
 	rule, found := equalityRules[orderingRules[name]]
 	return Comparison{schema: s, rule: rule}, found
+}
+
+// textSyntaxes are the syntaxes with the values of a text rule: DirectoryString,
+// its string types (RFC 4517, 4.2.12) and IA5String.
+var textSyntaxes = []string{
+	SyntaxDirectoryString,
+	"1.3.6.1.4.1.1466.115.121.1.11", // Country String
+	"1.3.6.1.4.1.1466.115.121.1.26", // IA5 String
+	"1.3.6.1.4.1.1466.115.121.1.36", // Numeric String
+	"1.3.6.1.4.1.1466.115.121.1.44", // Printable String
+	"1.3.6.1.4.1.1466.115.121.1.50", // Telephone Number
+}
+
+// orderedSyntaxes names for each ordering rule the syntaxes that it can compare.
+var orderedSyntaxes = map[string][]string{
+	"caseexactorderingmatch":       textSyntaxes,
+	"caseignoreorderingmatch":      textSyntaxes,
+	"generalizedtimeorderingmatch": {SyntaxGeneralizedTime},
+	"integerorderingmatch":         {SyntaxInteger},
+	"numericstringorderingmatch":   {"1.3.6.1.4.1.1466.115.121.1.36"},
+	"octetstringorderingmatch":     {"1.3.6.1.4.1.1466.115.121.1.40"},
+	"uuidorderingmatch":            {"1.3.6.1.1.16.1"},
+}
+
+// OrderingBy is Ordering with a rule that a client names. It returns false for a
+// rule that does not order values or that does not fit the type.
+func (s *Schema) OrderingBy(at *AttributeType, ruleNameOrOID string) (Comparison, bool) {
+	known := s.GetMatchingRule(ruleNameOrOID)
+	if known == nil {
+		return Comparison{}, false
+	}
+	name := strings.ToLower(known.Name)
+	rule, found := equalityRules[orderingRules[name]]
+	return Comparison{schema: s, rule: rule}, found && slices.Contains(orderedSyntaxes[name], at.Syntax)
 }
 
 func equalityOf(at *AttributeType) string { return at.Equality }

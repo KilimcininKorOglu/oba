@@ -209,6 +209,19 @@ ldapsearch -x -H ldap://localhost:389 -ZZ \
   "(objectClass=person)" cn mail
 ```
 
+### Sorted Search Results
+
+The server can sort a result. Name the ordering rule for text attributes such as `cn`, `sn` and `mail`, because their definitions have none:
+
+```bash
+# Sort by surname, then by the highest uidNumber
+ldapsearch -x -H ldap://localhost:389 -ZZ \
+  -D "cn=admin,dc=example,dc=com" -W \
+  -b "ou=users,dc=example,dc=com" \
+  -E '!sss=sn:caseIgnoreOrderingMatch/-uidNumber' \
+  "(objectClass=person)" cn sn
+```
+
 ## Configuration Management
 
 ### Viewing Configuration

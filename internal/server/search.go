@@ -29,6 +29,7 @@ func refuseSearch(code ldap.ResultCode, message string) *SearchResult {
 type searchControls struct {
 	persistent *PersistentSearchControl
 	page       *PagedResultsControl
+	sort       *ldap.Sort
 }
 
 // readSearchControls reads the controls of a request. It returns a refusal for a
@@ -41,16 +42,29 @@ func (c *Connection) readSearchControls(controls []ldap.Control) (found searchCo
 	if found.page, err = FindPagedResultsControl(controls); err != nil {
 		return found, refuseSearch(ldap.ResultProtocolError, "invalid paged results control")
 	}
+	if found.sort, err = FindSortControl(controls); err != nil {
+		return found, refuseSearch(ldap.ResultProtocolError, "invalid sort control")
+	}
+	if found.persistent != nil {
+		refusal = c.checkPersistent(&found)
+	}
+	return found, refusal
+}
+
+// checkPersistent refuses critical controls that a persistent search cannot
+// follow. Without a handler for it, the control is ignored.
+func (c *Connection) checkPersistent(found *searchControls) *SearchResult {
 	switch {
-	case found.persistent == nil:
 	case c.persistentSearchHandler == nil && found.persistent.Criticality:
-		return found, refuseSearch(ldap.ResultUnavailableCriticalExtension, "persistent search not supported")
+		return refuseSearch(ldap.ResultUnavailableCriticalExtension, "persistent search not supported")
 	case c.persistentSearchHandler == nil:
 		found.persistent = nil
 	case found.page != nil && found.page.Criticality:
-		return found, refuseSearch(ldap.ResultUnavailableCriticalExtension, "a persistent search has no pages")
+		return refuseSearch(ldap.ResultUnavailableCriticalExtension, "a persistent search has no pages")
+	case found.sort != nil && found.sort.Critical:
+		return refuseSearch(ldap.ResultUnavailableCriticalExtension, "a persistent search has no order")
 	}
-	return found, nil
+	return nil
 }
 
 // handleSearch handles a search request.
@@ -73,6 +87,7 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 		"message_id", msg.MessageID)
 
 	controls, result := c.readSearchControls(msg.Controls)
+	req.Sort = controls.sort
 	switch {
 	case result != nil:
 	case controls.persistent != nil:
@@ -92,6 +107,7 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 		return nil
 	}
 	c.logSearch(req, result, time.Since(start))
+	result.addSortResult(result.Sorted)
 	return c.searchDone(msg.MessageID, result)
 }
 

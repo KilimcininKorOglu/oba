@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -123,6 +124,8 @@ type SearchRequest struct {
 
 	SizeLimit int           // most entries to return, 0 for no limit
 	TimeLimit time.Duration // longest duration, 0 for no limit
+
+	Order *Order // nil for the order of the tree
 }
 
 // Search returns the entries that match the request and that the user may find,
@@ -135,8 +138,33 @@ func (s *Session) Search(ctx context.Context, req SearchRequest) ([]*Entry, erro
 	return results, err
 }
 
-// search calls found for each entry of the result.
+// search calls found for each entry of the result, in the order of the request.
 func (s *Session) search(ctx context.Context, req SearchRequest, found func(schema.Key, *Entry)) error {
+	if req.Order == nil {
+		return s.searchTree(ctx, req, found)
+	}
+
+	// The first entries of the order can stand at the end of the tree, so the size
+	// limit holds only for the sorted result. The user sees only shown attributes,
+	// so the order tells nothing about the others.
+	all, limit := req, req.SizeLimit
+	all.SizeLimit = 0
+	var entries []foundEntry
+	err := s.searchTree(ctx, all, func(key schema.Key, entry *Entry) {
+		entries = append(entries, foundEntry{key: key, entry: entry, place: req.Order.placeOf(entry)})
+	})
+	req.Order.sort(entries)
+	for i, e := range entries {
+		if limit > 0 && i == limit {
+			return cmp.Or(err, ErrSizeLimitExceeded)
+		}
+		found(e.key, e.entry)
+	}
+	return err
+}
+
+// searchTree is search in the order of the tree.
+func (s *Session) searchTree(ctx context.Context, req SearchRequest, found func(schema.Key, *Entry)) error {
 	base, err := s.backend.ParseDN(req.BaseDN)
 	if err != nil {
 		return err
