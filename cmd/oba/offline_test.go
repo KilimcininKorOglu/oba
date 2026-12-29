@@ -68,6 +68,29 @@ func TestUserAddNeedsTheParent(t *testing.T) {
 	testutil.NoError(t, srv.discard())
 }
 
+// RFC 4514: the command reads a name in every spelling. The user gets the value
+// without escapes, and each other spelling names the same user.
+func TestUserAddReadsEscapedNames(t *testing.T) {
+	dir := newDataDir(t)
+	add := func(dn string) (int, string) {
+		return runUserCommand(t, func(u *userCmdImpl) int { return u.userAddCmdImpl([]string{"-dn", dn, "-data-dir", dir}) })
+	}
+	code, stderr := add(`CN=Smith\2C Ann,` + usersDN)
+	testutil.Equal(t, "add: "+stderr, code, 0)
+	for _, dn := range []string{`cn=smith\, ann,` + usersDN, "cn=x,," + usersDN, "nosuchtype=x," + usersDN, " "} {
+		code, _ = add(dn)
+		testutil.Equal(t, "add "+dn, code, 1)
+	}
+
+	srv := testutil.Must(newOfflineServer(directoryConfig(), dir))(t)
+	entry := testutil.Must(srv.backend.GetEntry(`cn=smith\, ann,` + usersDN))(t)
+	testutil.Equal(t, "DN", entry.DN, `CN=Smith\2C Ann,`+usersDN)
+	testutil.Equal(t, "sn", string(entry.Attributes["sn"][0]), "Smith, Ann")
+	below := testutil.Must(srv.backend.As(rootDN).Search(t.Context(), backend.SearchRequest{BaseDN: usersDN, Scope: storage.ScopeOneLevel}))(t)
+	testutil.Equal(t, "users", len(below), 1)
+	testutil.NoError(t, srv.discard())
+}
+
 // docs/security.md: an administrator can unlock an account with the command, also
 // one that failed logins have locked.
 func TestUserUnlockClearsFailedLogins(t *testing.T) {
