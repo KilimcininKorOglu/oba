@@ -2,9 +2,11 @@ package schema
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,14 +56,15 @@ func WithDefinitions(own []byte) (*Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(definitions) == 0 {
+	modified, _ := splitModified(own)
+	if len(definitions) == 0 && modified == "" {
 		return Default(), nil
 	}
 	extended, err := Default().extend(definitions)
 	if err != nil {
 		return nil, err
 	}
-	extended.modified, _ = splitModified(own)
+	extended.modified = modified // Also when the last definition was removed.
 	return extended, nil
 }
 
@@ -76,46 +79,96 @@ func CheckForm(text []byte) error {
 // change. A definition that is already stored changes nothing. On an error
 // nothing is added.
 func Merge(stored, added []byte, now time.Time) ([]byte, error) {
-	definitions, err := readDefinitions(stored)
+	definitions, err := readStored(stored)
 	if err != nil {
-		return nil, fmt.Errorf("the stored schema: %w", err)
+		return nil, err
 	}
 	more, err := readDefinitions(added)
 	if err != nil {
 		return nil, err
 	}
-	if more, err = notDefined(definitions, more); err != nil || len(more) == 0 {
+	definitions, changed, err := combine(definitions, more)
+	if err != nil || !changed {
 		return stored, err
 	}
-	if _, err := Default().extend(append(definitions, more...)); err != nil {
-		return nil, err
-	}
-	modified, text := splitModified(stored)
-	merged := []byte(modifiedLine + nextModified(modified, now) + "\n" + text)
-	for _, d := range more {
-		merged = append(merged, d.line()...)
-	}
-	return merged, nil
+	return store(stored, definitions, now)
 }
 
-// notDefined returns the added definitions that are not among the present ones.
-// It refuses one that differs from a present one with the same OID.
-func notDefined(present, added []definition) ([]definition, error) {
-	known := make(map[string]definition)
-	for _, d := range present {
-		known[d.oid()] = d
+func readStored(stored []byte) ([]definition, error) {
+	definitions, err := readDefinitions(stored)
+	if err != nil {
+		return nil, fmt.Errorf("the stored schema: %w", err)
 	}
-	var missing []definition
+	return definitions, nil
+}
+
+// store checks the definitions and returns the value that takes the place of the
+// stored one.
+func store(stored []byte, definitions []definition, now time.Time) ([]byte, error) {
+	if _, err := Default().extend(definitions); err != nil {
+		return nil, err
+	}
+	modified, _ := splitModified(stored)
+	value := []byte(modifiedLine + nextModified(modified, now) + "\n")
+	for _, d := range definitions {
+		value = append(value, d.line()...)
+	}
+	return value, nil
+}
+
+// combine returns the present definitions with the added ones and tells if they
+// differ from the present ones.
+func combine(present, added []definition) (all []definition, changed bool, err error) {
+	all = slices.Clone(present)
 	for _, d := range added {
-		same, exists := known[d.oid()]
-		if !exists {
-			known[d.oid()] = d
-			missing = append(missing, d)
-		} else if !reflect.DeepEqual(same.at, d.at) || !reflect.DeepEqual(same.class, d.class) {
-			return nil, fmt.Errorf("%w: %s is already defined in another way", ErrDefinition, d.oid())
+		i := slices.IndexFunc(all, func(known definition) bool { return known.oid() == d.oid() })
+		if i < 0 {
+			all, changed = append(all, d), true
+			continue
+		}
+		both, more, err := all[i].combined(d)
+		if err != nil {
+			return nil, false, err
+		}
+		all[i], changed = both, changed || more
+	}
+	return all, changed, nil
+}
+
+// combined returns the definition for one that comes again. Only a class can get
+// something new, the attributes of its MAY, because this breaks no entry.
+func (d definition) combined(again definition) (both definition, changed bool, err error) {
+	if !reflect.DeepEqual(d.withoutMay(), again.withoutMay()) {
+		return d, false, fmt.Errorf("%w: %s is already defined in another way", ErrDefinition, d.oid())
+	}
+	if d.class == nil {
+		return d, false, nil
+	}
+	may := slices.Clone(d.class.May)
+	for _, name := range again.class.May {
+		if !containsName(may, name) {
+			may = append(may, name)
 		}
 	}
-	return missing, nil
+	if len(may) == len(d.class.May) {
+		return d, false, nil
+	}
+	both, err = d.withLists(d.class.Must, may)
+	return both, true, err
+}
+
+// withoutMay returns what cannot change of a definition.
+func (d definition) withoutMay() definition {
+	if d.class == nil {
+		return definition{at: d.at}
+	}
+	class := *d.class
+	class.May = nil
+	return definition{class: &class}
+}
+
+func containsName(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(known string) bool { return strings.EqualFold(known, name) })
 }
 
 // extend returns a schema with the definitions of an operator. The receiver stays
@@ -255,6 +308,9 @@ func readLine(line string) (definition, error) {
 		return definition{}, nil
 	default:
 		err = fmt.Errorf("%w: a schema file has no attribute %s", ErrDefinition, name)
+	}
+	if err != nil && !errors.Is(err, ErrDefinition) {
+		err = fmt.Errorf("%w: %w", ErrDefinition, err)
 	}
 	return d, err
 }

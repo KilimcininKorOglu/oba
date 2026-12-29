@@ -26,6 +26,7 @@ This document provides comprehensive documentation for the Oba LDAP Server REST 
    - [Compare](#compare)
    - [Bulk Operations](#bulk-operations)
    - [ACL Management](#acl-management)
+   - [Schema Management](#schema-management)
    - [Config Management](#config-management)
    - [Log Management](#log-management)
    - [Cluster Management](#cluster-management)
@@ -1807,6 +1808,91 @@ The rules are part of the replicated data, so every member of a cluster uses the
 
 ---
 
+### Schema Management
+
+Add and remove the own attributes of the company without a restart. A change holds on all members of a cluster. These endpoints require admin authentication (rootDN). See [Schema](configuration.md#schema) for the rules. The complete schema, with the standard definitions, is in the entry `cn=subschema`.
+
+#### Get the Own Definitions
+
+```
+GET /api/v1/schema
+```
+
+```json
+{
+  "attributes": [
+    {
+      "oid": "2.25.209388201337462215413811423412341234123",
+      "name": "sicilNo",
+      "type": "text",
+      "singleValue": true,
+      "objectClasses": ["companyEmployee"]
+    }
+  ],
+  "objectClasses": [
+    {
+      "oid": "2.25.118820133746221541381142341234123412341",
+      "name": "companyEmployee",
+      "attributes": ["sicilNo"]
+    }
+  ]
+}
+```
+
+`type` is `text`, `number`, `date` or `boolean`. For an attribute of a schema file with another syntax it is the OID of the syntax.
+
+#### Add an Attribute
+
+```
+POST /api/v1/schema/attributes
+```
+
+```json
+{
+  "name": "sicilNo",
+  "type": "text",
+  "singleValue": true,
+  "objectClass": "companyEmployee"
+}
+```
+
+| Field         | Type   | Required | Description                                                               |
+|---------------|--------|----------|---------------------------------------------------------------------------|
+| `name`        | string | Yes      | Starts with a letter and has only the letters a to z, digits and hyphens  |
+| `type`        | string | Yes      | `text`, `number`, `date` or `boolean`                                     |
+| `singleValue` | bool   | No       | `true` when an entry can have only one value                              |
+| `objectClass` | string | Yes      | An own class, which then allows the attribute, or the name of a new class |
+
+The answer is `201` with the own definitions. An entry can have the attribute when it has the object class:
+
+```bash
+curl -X PATCH "http://localhost:8080/api/v1/entries/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dexample%2Cdc%3Dcom" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"changes": [
+    {"operation": "add", "attribute": "objectClass", "values": ["companyEmployee"]},
+    {"operation": "add", "attribute": "sicilNo", "values": ["4711"]}
+  ]}'
+```
+
+#### Remove an Attribute or Object Class
+
+```
+DELETE /api/v1/schema/{oid}
+```
+
+The answer is `200` with the own definitions that are left. When entries use the definition, the answer is `409`:
+
+```json
+{
+  "error": "definition_in_use",
+  "code": 409,
+  "message": "schema: the definition is in use, number of entries: 12"
+}
+```
+
+---
+
 ### Config Management
 
 Manage server configuration via REST API. These endpoints require admin authentication (rootDN). Sensitive data (passwords, secrets) are masked in responses.
@@ -2375,6 +2461,9 @@ All errors are returned as JSON with consistent structure.
 | `insufficient_access`          | 403         | No ACL rule allows the operation                                     |
 | `forbidden`                    | 403         | Endpoint is only for the administrator                               |
 | `read_only_entry`              | 403         | Only the server changes the entry `cn=subschema`                     |
+| `invalid_definition`           | 400         | The schema cannot take the attribute or object class                 |
+| `definition_not_found`         | 404         | No own attribute or object class has the OID                         |
+| `definition_in_use`            | 409         | Entries or other definitions use the definition                      |
 | `below_itself`                 | 400         | An entry cannot move below itself                                    |
 | `undefined_attribute_type`     | 400         | The schema does not know the attribute                               |
 | `no_such_attribute`            | 400         | The entry lacks the attribute or value                               |
@@ -2731,6 +2820,9 @@ curl -X POST http://localhost:8080/api/v1/compare \
 | POST   | `/api/v1/acl/reload`               | Reload ACL from file           | Admin         |
 | POST   | `/api/v1/acl/save`                 | Save ACL to file               | Admin         |
 | POST   | `/api/v1/acl/validate`             | Validate ACL configuration     | Admin         |
+| GET    | `/api/v1/schema`                   | Get the own definitions        | Admin         |
+| POST   | `/api/v1/schema/attributes`        | Add an attribute               | Admin         |
+| DELETE | `/api/v1/schema/{oid}`             | Remove a definition            | Admin         |
 | GET    | `/api/v1/config`                   | Get full configuration         | Admin         |
 | GET    | `/api/v1/config/{section}`         | Get config section             | Admin         |
 | PATCH  | `/api/v1/config/{section}`         | Update config section          | Admin         |

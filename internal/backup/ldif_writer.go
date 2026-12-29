@@ -28,16 +28,20 @@ func NewLDIFWriter(w io.Writer) (*LDIFWriter, error) {
 
 // Write writes one entry. The names keep their spelling and their order.
 func (l *LDIFWriter) Write(dn string, attributes []LDIFAttribute) error {
+	l.entries++
+	return l.WriteRecord(dn, attributes)
+}
+
+// WriteRecord is Write for a record that is no entry of the directory, so the
+// statistics do not count it.
+func (l *LDIFWriter) WriteRecord(dn string, attributes []LDIFAttribute) error {
 	record := []byte("\n")
 	record = appendLDIFLine(record, "dn", []byte(dn))
 	for _, attribute := range attributes {
 		record = appendLDIFLine(record, attribute.Name, attribute.Value)
 	}
-	if _, err := l.w.Write(record); err != nil {
-		return err
-	}
-	l.entries++
-	return nil
+	_, err := l.w.Write(record)
+	return err
 }
 
 func appendLDIFLine(line []byte, name string, value []byte) []byte {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/config"
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 )
@@ -14,13 +15,30 @@ import (
 // definitions again.
 const schemaRetryInterval = time.Second
 
-// readSchemaFile reads the own definitions of the operator, if there are any.
-func (s *LDAPServer) readSchemaFile() error {
+// setupSchemaFile reads the own definitions of the operator, if there are any, and
+// prepares the watch of their file. The watch comes first, so that it sees each change
+// after the read.
+func (s *LDAPServer) setupSchemaFile() (err error) {
 	path := s.config.Directory.SchemaFile
 	if path == "" {
 		return nil
 	}
-	var err error
+	s.schemaWatcher, err = config.NewConfigWatcher(&config.WatcherConfig{
+		FilePath: path,
+		OnChange: func() error {
+			definitions, err := readDefinitionsFile(path)
+			if err == nil {
+				s.addDefinitions(definitions)
+			}
+			return err
+		},
+		OnError: func(err error) {
+			s.logger.WithSource("system").Error("schema file not loaded, the stored schema stays", "error", err)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to watch the schema file: %w", err)
+	}
 	s.definitions, err = readDefinitionsFile(path)
 	return err
 }
@@ -37,15 +55,15 @@ func readDefinitionsFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// addDefinitions sends the own definitions to the leader until one answers. When
-// the leader refuses them, this server goes on with the stored schema.
-func (s *LDAPServer) addDefinitions() {
-	if len(s.definitions) == 0 {
+// addDefinitions sends own definitions to the leader until one answers. When the
+// leader refuses them, this server goes on with the stored schema.
+func (s *LDAPServer) addDefinitions(definitions []byte) {
+	if len(definitions) == 0 {
 		return
 	}
 	logger := s.logger.WithSource("system")
 	for {
-		err := s.backend.AddDefinitions(s.ctx, s.definitions)
+		err := s.backend.AddDefinitions(s.ctx, definitions)
 		switch {
 		case err == nil:
 			logger.Info("schema file loaded", "file", s.config.Directory.SchemaFile)

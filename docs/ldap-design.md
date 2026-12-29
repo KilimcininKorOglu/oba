@@ -217,7 +217,8 @@ A program can keep a copy of a part of the directory and ask only for what chang
 - **Values in other files**: a value such as `jpegPhoto:< file:///photo.jpg` is refused. A file from somebody else could name a file with secrets, which would then be readable in the directory. The operator can allow it with `--file-urls`, for file URLs with a full path.
 - **Restore**: the entries go through the schema check and the replicated log of a single server, like new ones. They keep `entryUUID`, the times, the names of their authors and the age and history of their passwords. The password policy does not check the passwords of a backup. What is missing gets a new value, and what the server finds itself, such as `structuralObjectClass`, is not taken from the file. Two entries with one `entryUUID` are refused. A password in plain text is stored as a hash.
 - **All or nothing**: the restore builds the database in a directory of its own and moves it to its place at the end. It refuses a data directory that already holds a database.
-- The file does not hold the settings, the access rules, the own schema and the failed logins. The own schema comes from `directory.schemaFile`.
+- **Own schema**: the full form starts with the entry `cn=subschema`, which holds only the own definitions. The restore adds them before the entries, so a field that was added while the server ran comes back. It also reads `directory.schemaFile`. With `--user-attributes` the file has no definitions, because the other server needs them in its own form.
+- The file does not hold the settings, the access rules and the failed logins.
 
 ## Schema
 
@@ -226,11 +227,11 @@ A program can keep a copy of a part of the directory and ask only for what chang
 The schema has two parts:
 
 - **Standard definitions** are in the program. They come from the RFCs, plus the attributes of Oba itself, such as `obaDisabled`. Attributes that only the server uses are operational, so they need no object class.
-- **Own definitions** come from the operator, in a file in the LDIF form of RFC 4512, 4.2 (`directory.schemaFile`). The leader checks them and stores them in the replicated database as a named value, so all servers have the same schema.
+- **Own definitions** come from the operator: through the REST API and the panel, or in a file in the LDIF form of RFC 4512, 4.2 (`directory.schemaFile`). The leader checks them and stores them in the replicated database as a named value, so all servers have the same schema.
 
 The standard definitions come from RFC 4512, 4517, 4519, 4523, 4524, 4530, 5020, 2079, 2307, 2798, 3045, 3296 and 3672. `authPassword` of RFC 3112 is not defined: passwords have one attribute, `userPassword`, and a second one would hold hashes that the login does not use.
 
-An own definition can add attribute types and object classes. It cannot change or remove a standard definition or a stored own definition, because stored entries depend on it. A wrong definition is refused as a whole, with the reason, and the old schema stays.
+An own definition can add attribute types and object classes. It cannot change a standard definition or a stored own definition, because stored entries depend on it. There is one exception: an own class can get more attributes in `MAY`. This breaks no entry. When a class comes again and only its `MAY` differs, the stored class gets the attributes of both, so the order of the files and requests does not count. A wrong definition is refused as a whole, with the reason, and the old schema stays.
 
 The schema is always enforced. No setting turns it off.
 
@@ -241,7 +242,7 @@ The own definitions follow these rules:
 - A type has a `SYNTAX` or a `SUP`. The kinds of classes inherit only as RFC 4512, 2.4 allows.
 - An own type cannot be operational, collective or `NO-USER-MODIFICATION`, because the server would have to maintain it.
 
-Each server reads its file at the start. A file that is missing or has a wrong form stops the start. Then the server sends the definitions to the leader, which adds the new ones to the stored ones. A definition that is already stored with the same content changes nothing, so the files of the servers can be equal or different. When a definition differs from a stored one or names something unknown, the leader refuses the file, and the server that sent it logs the error and runs with the stored schema. Only the leader can decide this, because a file can use the definitions of another server.
+Each server reads its file at the start and again when the file changes. A file that is missing or has a wrong form stops the start. While the server runs, such a file is only an error in the log. Then the server sends the definitions to the leader, which adds the new ones to the stored ones. A definition that is already stored with the same content changes nothing, so the files of the servers can be equal or different. When a definition differs from a stored one or names something unknown, the leader refuses the file, and the server that sent it logs the error and runs with the stored schema. Only the leader can decide this, because a file can use the definitions of another server.
 
 The database engine is the only owner of the present schema. It builds the schema from the stored value:
 
@@ -252,6 +253,24 @@ The database engine is the only owner of the present schema. It builds the schem
 All other parts ask the engine for the schema at each operation and keep no copy.
 
 A new definition changes no comparison form. A value that names an attribute type or an object class is accepted only when the schema knows the name, so an accepted value has its form from the start. The indexes thus stay valid when a definition is added.
+
+#### Fields
+
+The administrator adds a field with a name, a type (text, number, date or yes/no), one or many values, and an object class. No restart is needed. The server that gets the request writes the definitions:
+
+- The type gets the syntax and the rules for equality and order, and a text also those for substrings.
+- The class is an own one, which gets the field in `MAY`, or a new auxiliary class. An entry can only have the field when it has the class.
+- The OID is `2.25.` and a random UUID as a number (ITU-T X.667). It needs no registration, and a name that comes back later gets another OID.
+
+#### Removing a Definition
+
+The administrator can remove an own definition that nothing uses. A standard one always stays.
+
+- The leader counts the entries that would not be valid without the definition: they have the attribute, also with options, or the class, or a value names it, such as a DN in `member`. No entry changes between the count and the removal. When there is one, the leader refuses and tells the number.
+- A removed attribute type also leaves the lists of the own classes. A type or class that inherits from the definition stops the removal.
+- An access rule can still name the attribute. It has no effect until the schema has the name again, as for each unknown name.
+- The removal leaves the schema files alone. A file that still has the definition brings it back when its server starts or when the file changes.
+- An accepted value keeps its form, because no value names the removed definition. So the indexes stay valid here too.
 
 ### Attribute Names
 
@@ -359,5 +378,5 @@ A client reads the schema at `cn=subschema`, which `subschemaSubentry` names in 
 - The entry has the classes `subentry` and `subschema` and holds `attributeTypes`, `objectClasses`, `matchingRules`, `matchingRuleUse` and `ldapSyntaxes`. The texts are those of the definitions, the own ones included.
 - It is no part of the directory tree. Only a search with the entry as base and the scope `base` finds it.
 - Every user who is logged in can read it, without a rule. An anonymous client needs a rule for `cn=subschema`, because the names of the own attributes can tell something about the company.
-- Nobody can change, delete, rename or add it. The result is `unwillingToPerform`.
+- Nobody can change, delete, rename or add it over LDAP. The result is `unwillingToPerform`.
 - `modifyTimestamp` changes with the definitions, so that a client can keep the schema until then. The leader stores the time with the own definitions, and each change gets a later time than the one before. The built-in definitions have a fixed time, which a release that changes them raises. The entry shows the later of the two, so it is the same on all servers and after a restart. When own definitions were added after the date of a release, its changed built-in definitions do not move the time. A client that keeps the schema must then read it again.

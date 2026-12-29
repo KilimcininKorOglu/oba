@@ -18,8 +18,8 @@ const (
 	attrEntryDN           = "entrydn"
 )
 
-// ErrReadOnlyEntry is returned for a change of the subschema entry. Definitions
-// come only from the schema file.
+// ErrReadOnlyEntry is returned for a change of the subschema entry. See Session.AddField
+// for the way to change the schema.
 var ErrReadOnlyEntry = errors.New("backend: only the server changes the entry " + SubschemaDN)
 
 // computedAttributes returns the attributes that the server makes for each request

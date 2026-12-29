@@ -42,7 +42,7 @@ type LDAPServer struct {
 	engine                  storage.StorageEngine
 	store                   *replica.Store // the only writer of engine
 	feed                    *backend.ChangeFeed
-	definitions             []byte        // the content of the schema file
+	definitions             []byte        // the content of the schema file at the start
 	changed                 chan struct{} // wakes followValues
 	listener                net.Listener
 	tlsListener             net.Listener
@@ -54,6 +54,7 @@ type LDAPServer struct {
 	aclManager              *acl.Manager
 	aclWatcher              *acl.FileWatcher
 	configWatcher           *config.ConfigWatcher
+	schemaWatcher           *config.ConfigWatcher
 	pidFile                 string
 	running                 bool
 	mu                      sync.Mutex
@@ -114,9 +115,16 @@ func (s *LDAPServer) startServices() error {
 		s.logger.WithSource("system").Info("config file watcher started", "file", s.configManager.GetConfigFile())
 	}
 	s.workers.Go(s.followLeadership)
-	if s.store.SoleServer() == 0 {
-		s.workers.Go(s.addDefinitions)
-	}
+	s.workers.Go(func() {
+		if s.store.SoleServer() == 0 {
+			s.addDefinitions(s.definitions)
+		}
+		if s.schemaWatcher != nil {
+			s.schemaWatcher.Start() // After the first file, so an older one never comes last.
+			<-s.ctx.Done()
+			s.schemaWatcher.Stop()
+		}
+	})
 	return nil
 }
 

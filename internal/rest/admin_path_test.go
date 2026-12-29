@@ -13,7 +13,7 @@ import (
 func TestSpellingsOfAdminPaths(t *testing.T) {
 	s := newAccessTestServer(t)
 	alice := requestsOf(t, s, bulkTestDN)
-	for _, path := range []string{"/api/v1/config", "/api/v1/acl", "/api/v1/logs", "/api/v1/activities"} {
+	for _, path := range []string{"/api/v1/config", "/api/v1/acl", "/api/v1/logs", "/api/v1/activities", "/api/v1/schema"} {
 		for spelling, want := range map[string]int{
 			path:              http.StatusForbidden,
 			path + "/":        http.StatusForbidden,

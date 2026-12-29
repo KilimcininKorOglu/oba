@@ -129,6 +129,11 @@ func (s *Server) setupRoutes() {
 	s.router.POST("/api/v1/acl/save", s.handlers.HandleSaveACL)
 	s.router.POST("/api/v1/acl/validate", s.handlers.HandleValidateACL)
 
+	// Own definitions of the schema
+	s.router.GET(schemaPath, s.handlers.HandleGetSchema)
+	s.router.POST(schemaPath+"/attributes", s.handlers.HandleAddField)
+	s.router.DELETE(schemaPath+"/{oid}", s.handlers.HandleRemoveDefinition)
+
 	// Config management endpoints
 	s.router.GET("/api/v1/config", s.handlers.HandleGetConfig)
 	s.router.GET("/api/v1/config/{section}", s.handlers.HandleGetConfigSection)
@@ -180,6 +185,7 @@ func (s *Server) setupMiddleware() {
 		s.router.Protect(AdminOnlyMiddleware(s.backend, s.config.AdminDNs, []string{
 			"/api/v1/acl",
 			"/api/v1/config",
+			schemaPath,
 			membersPath,
 			"/api/v1/cluster/repair",
 			"/api/v1/logs",

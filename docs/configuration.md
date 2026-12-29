@@ -107,7 +107,14 @@ directory:
 
 The server checks every new and changed entry against its schema. It refuses, for example, a person without `sn`, a telephone number with letters and an attribute that no object class of the entry allows. The answer names the attribute. The standard attributes and classes of the LDAP RFCs are built in, and the check cannot be turned off.
 
-A company adds its own attributes with a schema file, see `schema.example.ldif`:
+A company adds its own attributes while the server runs, in the panel (**Schema**) or with the [REST API](REST_API.md#schema-management). Choose a name, a type (text, number, date or yes/no) and an object class. An entry can have the attribute when it also has this class.
+
+- All servers of a cluster know the attribute at once. No restart is needed.
+- Only the administrator (`rootDN`) can add and remove attributes.
+- An attribute or class that an entry still uses cannot be removed. The answer tells how many entries use it.
+- A date has the form of LDAP, such as `20260101000000Z`. A yes/no value is `TRUE` or `FALSE`.
+
+A schema file is the way for full definitions, for example from another product. See `schema.example.ldif`:
 
 ```yaml
 directory:
@@ -122,9 +129,10 @@ objectClasses: ( 1.3.6.1.4.1.99999.2.1 NAME 'companyEmployee' SUP top AUXILIARY 
 
 An entry can then have the class `companyEmployee` beside `inetOrgPerson` and the attribute `sicilNo`.
 
-- The server reads the file at the start and stores the definitions in the directory. In a cluster, one server with the file is enough, and all servers use the definitions.
-- A definition stays when the file is removed. A later file can add definitions, but it cannot change or remove a stored one, because entries depend on it.
-- A missing file or a file with a wrong form stops the start. When the definitions contradict the stored ones or name something unknown, the server logs the reason and runs with the stored schema.
+- The server reads the file at the start and again when it changes, and stores the definitions in the directory. In a cluster, one server with the file is enough, and all servers use the definitions.
+- A file only adds. It can give a stored class more `MAY` attributes, but it cannot change anything else of a stored definition.
+- To remove a definition, delete it from the file first and then remove it in the panel. A file that still has it brings it back.
+- A missing file or a file with a wrong form stops the start. While the server runs, and when the definitions contradict the stored ones or name something unknown, the server logs the reason and keeps the stored schema.
 
 ## Storage Configuration
 

@@ -64,8 +64,8 @@ logging:
 func (s testSite) run(fn func(srv *LDAPServer)) {
 	s.t.Helper()
 	srv := testutil.Must(newOfflineServer(s.cfg, s.cfg.Storage.DataDir))(s.t)
-	testutil.NoError(s.t, srv.readSchemaFile())
-	srv.addDefinitions()
+	testutil.NoError(s.t, srv.setupSchemaFile())
+	srv.addDefinitions(srv.definitions)
 	fn(srv)
 	testutil.NoError(s.t, srv.discard())
 }

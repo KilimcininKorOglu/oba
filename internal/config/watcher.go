@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -170,7 +169,7 @@ func (w *ConfigWatcher) checkFileChanged() (bool, error) {
 // triggerReload calls onChange and reports its error.
 func (w *ConfigWatcher) triggerReload() {
 	if err := w.onChange(); err != nil {
-		w.onError(fmt.Errorf("config reload: %w", err))
+		w.onError(err)
 	}
 }
 

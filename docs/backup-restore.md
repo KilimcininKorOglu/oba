@@ -59,7 +59,8 @@ ldapadd -H ldap://other.example.com -D "cn=admin,dc=example,dc=com" -W -f /backu
 The server can run during the export. The configuration names the data directory and the encryption key. `--data-dir` takes the place of the directory in the configuration, and is enough for a database without encryption.
 
 - The file is not encrypted and holds the hashes of the present and the old passwords, with their age. Only its owner can read it. Keep it like a password.
-- The file does not hold the settings and the access rules that were changed at run time, the own schema and the failed logins. A native backup holds all of them.
+- The file does not hold the settings and the access rules that were changed at run time and the failed logins. A native backup holds all of them.
+- The own attributes and object classes come first in the file, as the entry `cn=subschema`, and the restore adds them.
 - With `--user-attributes` the file has only what a client can write to every server. The new server gives new `entryUUID` values and times. A closed account (`obaDisabled`, `pwdAccountLockedTime`) is open there, so close it again.
 - `--compress` uses a format that only `oba restore` reads.
 
@@ -162,7 +163,7 @@ sudo systemctl start oba
 
 - The restore refuses a data directory that already holds a database.
 - A file with an error restores nothing. The message names the line or the entry.
-- The entries keep their passwords, their `entryUUID` and their times. The schema of the server holds for them, so `directory.schemaFile` must have all own attributes. Entries of another LDAP server get the missing values.
+- The entries keep their passwords, their `entryUUID` and their times. The schema of the server holds for them. For a file of another LDAP server, `directory.schemaFile` must have all own attributes, and the entries get the missing values.
 - The first entry is the top of the tree. Each other entry comes after its parent.
 - Changes (`changetype`) are refused. Send such a file to a running server with `ldapmodify`.
 - A value in another file, such as `jpegPhoto:< file:///photos/ayse.jpg`, needs `--file-urls`. Use it only for a file that you trust, because it can name every file that you can read.

@@ -3,11 +3,13 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/backup"
@@ -49,8 +51,36 @@ func exportLDIF(cfg *config.Config, path string, options exportOptions) (stats *
 	}
 	defer fsutil.CloseInto(&err, db)
 	return backup.WriteLDIFFile(path, options.compress, func(l *backup.LDIFWriter) error {
+		if err := writeOwnSchema(db.Schema(), l, options); err != nil {
+			return err
+		}
 		return writeEntries(db, l, options)
 	})
+}
+
+// writeOwnSchema writes the own definitions before the entries that need them. Another
+// server takes its definitions in its own way.
+func writeOwnSchema(s *schema.Schema, l *backup.LDIFWriter, options exportOptions) error {
+	definitions := s.OwnDefinitions()
+	if options.userAttributes || len(definitions) == 0 {
+		return nil
+	}
+	attributes := []backup.LDIFAttribute{{Name: "objectClass", Value: []byte("subschema")}, {Name: "cn", Value: []byte("subschema")}}
+	for _, name := range slices.Sorted(maps.Keys(definitions)) {
+		for _, text := range definitions[name] {
+			attributes = append(attributes, backup.LDIFAttribute{Name: name, Value: []byte(text)})
+		}
+	}
+	return l.WriteRecord(backend.SubschemaDN, attributes)
+}
+
+// ownSchema returns the definitions of a record of writeOwnSchema as a schema file.
+func ownSchema(record backup.LDIFRecord) []byte {
+	var text []byte
+	for _, attribute := range record.Attributes {
+		text = fmt.Appendf(text, "%s:: %s\n", attribute.Name, base64.StdEncoding.EncodeToString(attribute.Value))
+	}
+	return text
 }
 
 // writeEntries writes the entries, each one after its parent.
@@ -156,6 +186,9 @@ func buildDatabase(cfg *config.Config, dir, path string, options backup.LDIFOpti
 		return 0, err
 	}
 	err = backup.ReadLDIFFile(path, options, func(record backup.LDIFRecord) error {
+		if strings.EqualFold(record.DN, backend.SubschemaDN) {
+			return be.AddDefinitions(ctx, ownSchema(record))
+		}
 		return restore.Add(ctx, entryOf(record))
 	})
 	if err != nil {

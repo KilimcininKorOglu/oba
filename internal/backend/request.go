@@ -20,14 +20,15 @@ const entryChanges = "entry"
 type action string
 
 const (
-	addAction    action = "add"
-	modifyAction action = "modify"
-	deleteAction action = "delete"
-	moveAction   action = "move"
-	unlockAction action = "unlock"
-	loginAction  action = "login"
-	schemaAction action = "schema"
-	commitAction action = "commit"
+	addAction      action = "add"
+	modifyAction   action = "modify"
+	deleteAction   action = "delete"
+	moveAction     action = "move"
+	unlockAction   action = "unlock"
+	loginAction    action = "login"
+	schemaAction   action = "schema"
+	undefineAction action = "undefine"
+	commitAction   action = "commit"
 )
 
 // request is a change as the client asked for it. The leader checks the rights
@@ -45,7 +46,7 @@ type request struct {
 	Move    *ModifyDNRequest
 	Account schema.Key // The account of Login
 	Login   recentLogin
-	Schema  []byte    // Own definitions, see AddDefinitions
+	Schema  []byte    // Own definitions to add, or the OID of the one to remove
 	Updates []request // The changes of a Transaction, all by User
 
 	// guess tells that the change fails for a wrong password. It stays on this
@@ -71,7 +72,7 @@ func (b *ObaBackend) send(ctx context.Context, r request) ([]byte, error) {
 // service makes the changes on the leader.
 func (b *ObaBackend) service() replica.Service {
 	// The callers of submit look for the errors with a result code and for these.
-	known := []error{ErrAccountDisabled, ErrStorageError, schema.ErrDefinition}
+	known := []error{ErrAccountDisabled, ErrStorageError, schema.ErrInUse, schema.ErrNoOwnDefinition, schema.ErrDefinition}
 	for _, result := range ldapResults {
 		known = append(known, result.err)
 	}
@@ -119,6 +120,8 @@ func (b *ObaBackend) run(ctx context.Context, w replica.Writer, data []byte) err
 		return b.addLogins(ctx, w, r.Account, r.Login)
 	case schemaAction:
 		return b.addDefinitions(ctx, w, r.Schema)
+	case undefineAction:
+		return b.removeDefinition(ctx, w, string(r.Schema))
 	}
 	return session.change(ctx, w, &r)
 }
@@ -165,6 +168,16 @@ func (s *Session) permit(r *request) error {
 		return nil // moveTree asks permitMove for each entry of the tree.
 	case unlockAction:
 		return s.requireOn(r.DN, acl.Write, AccountLockedAttribute)
+	case schemaAction, undefineAction:
+		return s.requireRoot()
+	}
+	return ErrInsufficientAccess
+}
+
+// requireRoot refuses everybody but the administrator.
+func (s *Session) requireRoot() error {
+	if s.root {
+		return nil
 	}
 	return ErrInsufficientAccess
 }

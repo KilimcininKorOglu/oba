@@ -174,11 +174,11 @@ func (s *LDAPServer) setupConfigWatcher() error {
 // setupDirectory connects the backend and the LDAP handlers to the database.
 func (s *LDAPServer) setupDirectory() error {
 	s.backend = backend.NewBackend(s.store, s.feed, s.config)
-	if err := s.readSchemaFile(); err != nil {
+	if err := s.setupSchemaFile(); err != nil {
 		return err
 	}
 	if s.store.SoleServer() != 0 { // A cluster needs a leader first, see startServices and lead.
-		s.addDefinitions()
+		s.addDefinitions(s.definitions)
 		if err := s.backend.CreateBaseEntries(s.ctx, s.config.Directory.BaseDN); err != nil {
 			return err
 		}

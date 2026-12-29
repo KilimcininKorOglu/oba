@@ -10,6 +10,7 @@ import (
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
+	"github.com/KilimcininKorOglu/oba/internal/storage"
 )
 
 const (
@@ -57,21 +58,73 @@ func (b *ObaBackend) AddDefinitions(ctx context.Context, definitions []byte) err
 	return b.submit(ctx, request{Action: schemaAction, Own: true, Schema: definitions})
 }
 
-// addDefinitions stores the definitions on the leader. No entry changes
+// Schema returns the present schema.
+func (s *Session) Schema() *schema.Schema { return s.backend.attributeTypes() }
+
+// AddField adds an attribute to the schema of all servers. Only the administrator
+// can do it.
+func (s *Session) AddField(ctx context.Context, field schema.Field) error {
+	definitions, err := s.Schema().FieldDefinitions(field)
+	if err != nil {
+		return err
+	}
+	return s.backend.submit(ctx, request{Action: schemaAction, User: s.bindDN, Schema: definitions})
+}
+
+// RemoveDefinition removes an own definition that no entry needs from the schema of
+// all servers. Only the administrator can do it.
+func (s *Session) RemoveDefinition(ctx context.Context, oid string) error {
+	return s.backend.submit(ctx, request{Action: undefineAction, User: s.bindDN, Schema: []byte(oid)})
+}
+
+// changeSchema stores the changed definitions on the leader. No entry changes
 // meanwhile, so each one is checked by the old or by the new schema.
-func (b *ObaBackend) addDefinitions(ctx context.Context, w replica.Writer, added []byte) error {
+func (b *ObaBackend) changeSchema(ctx context.Context, w replica.Writer, change func(stored []byte) ([]byte, error)) error {
 	return backendError(w.WriteTree(ctx, func() (replica.Operation, error) {
 		stored, _, err := b.store.Value(replica.SchemaName)
 		if err != nil {
 			return nil, err
 		}
-		merged, err := schema.Merge(stored, added, time.Now())
+		changed, err := change(stored)
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Equal(merged, stored) {
+		if bytes.Equal(changed, stored) {
 			return nil, errUnchanged
 		}
-		return replica.Set{Name: replica.SchemaName, Value: merged}, nil
+		return replica.Set{Name: replica.SchemaName, Value: changed}, nil
 	}))
+}
+
+func (b *ObaBackend) addDefinitions(ctx context.Context, w replica.Writer, added []byte) error {
+	return b.changeSchema(ctx, w, func(stored []byte) ([]byte, error) {
+		return schema.Merge(stored, added, time.Now())
+	})
+}
+
+func (b *ObaBackend) removeDefinition(ctx context.Context, w replica.Writer, oid string) error {
+	return b.changeSchema(ctx, w, func(stored []byte) ([]byte, error) {
+		left, err := schema.Remove(stored, oid, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		without, err := schema.WithDefinitions(left)
+		if err != nil {
+			return nil, err
+		}
+		count, present := 0, b.attributeTypes()
+		err = b.scan(schema.DN{}, storage.ScopeSubtree, nil, func(entry *storage.Entry) error {
+			if present.Needs(without, entry.Attributes) {
+				count++
+			}
+			return ctx.Err()
+		})
+		if err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			return nil, fmt.Errorf("%w, number of entries: %d", schema.ErrInUse, count)
+		}
+		return left, nil
+	})
 }
