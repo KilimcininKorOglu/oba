@@ -5,6 +5,7 @@ import Header from '../components/Header';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { useToast } from '../context/ToastContext';
+import { entryName, escapeDNValue, sameDN, splitDN } from '../utils/dn';
 
 export default function Groups() {
   const { showToast } = useToast();
@@ -85,7 +86,7 @@ export default function Groups() {
     if (!moveGroup || !moveTarget) return;
     setFormLoading(true);
     try {
-      const rdn = moveGroup.dn.split(',')[0];
+      const rdn = splitDN(moveGroup.dn)[0];
       await api.moveEntry(moveGroup.dn, rdn, moveTarget);
       showToast('Group moved successfully', 'success');
       setShowMoveModal(false);
@@ -104,15 +105,9 @@ export default function Groups() {
     return Array.isArray(val) ? val : val ? [val] : [];
   };
 
-  const extractCN = (dn) => {
-    const match = dn.match(/^cn=([^,]+)/i);
-    return match ? match[1] : dn;
-  };
-
-  const extractUID = (dn) => {
-    const match = dn.match(/^(?:uid|cn)=([^,]+)/i);
-    return match ? match[1] : dn;
-  };
+  // The list of users offers their own DNs, and a member can have another spelling.
+  const memberDNs = (group) =>
+    getAttr(group, 'member').map(member => allUsers.find(user => sameDN(user.dn, member))?.dn || member);
 
   const openAddModal = () => {
     setEditGroup(null);
@@ -123,9 +118,9 @@ export default function Groups() {
   const openEditModal = (group) => {
     setEditGroup(group);
     setForm({
-      cn: extractCN(group.dn),
+      cn: entryName(group.dn),
       description: getAttr(group, 'description')[0] || '',
-      members: getAttr(group, 'member')
+      members: memberDNs(group)
     });
     setShowModal(true);
   };
@@ -151,7 +146,7 @@ export default function Groups() {
         await api.modifyEntry(editGroup.dn, modifications);
         showToast('Group updated', 'success');
       } else {
-        const dn = `cn=${form.cn},ou=groups,${baseDN}`;
+        const dn = `cn=${escapeDNValue(form.cn)},ou=groups,${baseDN}`;
         await api.addEntry(dn, {
           objectClass: ['groupOfNames', 'top'],
           cn: [form.cn],
@@ -173,7 +168,7 @@ export default function Groups() {
 
   const userOptions = allUsers.map(user => ({
     value: user.dn,
-    label: `${getAttr(user, 'cn')[0] || extractUID(user.dn)} (${extractUID(user.dn)})`
+    label: `${getAttr(user, 'cn')[0] || entryName(user.dn)} (${entryName(user.dn)})`
   }));
 
   return (
@@ -210,7 +205,7 @@ export default function Groups() {
               {groups.map((group) => (
                 <tr key={group.dn} className="hover:bg-zinc-700/50">
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="font-medium text-zinc-100">{extractCN(group.dn)}</div>
+                    <div className="font-medium text-zinc-100">{entryName(group.dn)}</div>
                     <div className="text-sm text-zinc-500">{getAttr(group, 'description')[0] || ''}</div>
                   </td>
                   <td className="px-6 py-4">

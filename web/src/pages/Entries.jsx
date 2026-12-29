@@ -6,6 +6,7 @@ import Header from '../components/Header';
 import Table from '../components/Table';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useToast } from '../context/ToastContext';
+import { splitDN } from '../utils/dn';
 
 export default function Entries() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -67,10 +68,10 @@ export default function Entries() {
     setSearchParams({ baseDN: dn, offset: '0' });
   };
 
-  const breadcrumbs = baseDN ? baseDN.split(',').map((part, i, arr) => ({
+  const breadcrumbs = splitDN(baseDN).map((part, i, arr) => ({
     label: part,
     dn: arr.slice(i).join(',')
-  })) : [];
+  }));
 
   const columns = [
     {

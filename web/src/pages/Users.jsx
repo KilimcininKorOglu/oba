@@ -5,6 +5,7 @@ import Header from '../components/Header';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { useToast } from '../context/ToastContext';
+import { entryName, escapeDNValue, sameDN, splitDN } from '../utils/dn';
 
 export default function Users() {
   const { showToast } = useToast();
@@ -130,7 +131,7 @@ export default function Users() {
     if (!moveUser || !moveTarget) return;
     setFormLoading(true);
     try {
-      const rdn = moveUser.dn.split(',')[0];
+      const rdn = splitDN(moveUser.dn)[0];
       await api.moveEntry(moveUser.dn, rdn, moveTarget);
       showToast('User moved successfully', 'success');
       setShowMoveModal(false);
@@ -156,15 +157,9 @@ export default function Users() {
     return val === 'true' || val === '1' || val === 'yes';
   };
 
-  const extractCN = (dn) => {
-    const match = dn.match(/^cn=([^,]+)/i);
-    return match ? match[1] : dn;
-  };
-
   const getUserGroups = (userDN) => {
-    const userDNLower = userDN.toLowerCase();
     return allGroups
-      .filter(g => getAttr(g, 'member').some(m => m.toLowerCase() === userDNLower))
+      .filter(g => getAttr(g, 'member').some(m => sameDN(m, userDN)))
       .map(g => g.dn);
   };
 
@@ -183,7 +178,7 @@ export default function Users() {
     };
     setEditUser(user);
     setForm({
-      uid: getAttrVal('uid') || extractCN(user.dn),
+      uid: getAttrVal('uid') || entryName(user.dn),
       givenName: getAttrVal('givenName'),
       sn: getAttrVal('sn'),
       mail: getAttrVal('mail'),
@@ -222,7 +217,7 @@ export default function Users() {
           setFormLoading(false);
           return;
         }
-        userDN = `uid=${form.uid},ou=users,${baseDN}`;
+        userDN = `uid=${escapeDNValue(form.uid)},ou=users,${baseDN}`;
         await api.addEntry(userDN, {
           objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
           uid: [form.uid],
@@ -241,7 +236,7 @@ export default function Users() {
         if (!newGroups.includes(groupDN)) {
           const group = allGroups.find(g => g.dn === groupDN);
           if (group) {
-            const members = getAttr(group, 'member').filter(m => m !== userDN);
+            const members = getAttr(group, 'member').filter(m => !sameDN(m, userDN));
             if (members.length > 0) {
               await api.modifyEntry(groupDN, [{ operation: 'replace', attribute: 'member', values: members }]);
             }
@@ -273,7 +268,7 @@ export default function Users() {
 
   const groupOptions = allGroups.map(group => ({
     value: group.dn,
-    label: extractCN(group.dn)
+    label: entryName(group.dn)
   }));
 
   return (
@@ -342,7 +337,7 @@ export default function Users() {
                         <div className="flex flex-wrap gap-1">
                           {userGroups.map(gdn => (
                             <span key={gdn} className="px-2 py-0.5 bg-zinc-700 text-zinc-300 text-xs rounded">
-                              {extractCN(gdn)}
+                              {entryName(gdn)}
                             </span>
                           ))}
                         </div>

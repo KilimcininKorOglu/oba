@@ -9,6 +9,7 @@ import Modal from '../components/Modal';
 import { useToast } from '../context/ToastContext';
 import { useEntryDN } from '../hooks/useEntryDN';
 import { formatDate } from '../utils/dateFormat';
+import { parentDN } from '../utils/dn';
 
 const formatLdapTimestamp = (value) => {
   // LDAP GeneralizedTime format: YYYYMMDDHHmmssZ or YYYYMMDDHHmmss.fffZ
@@ -134,8 +135,6 @@ export default function EntryDetail() {
     );
   }
 
-  const parentDN = decodedDN.split(',').slice(1).join(',');
-
   return (
     <div>
       <Header
@@ -177,7 +176,7 @@ export default function EntryDetail() {
       />
 
       <Link
-        to={`/entries?baseDN=${encodeURIComponent(parentDN)}`}
+        to={`/entries?baseDN=${encodeURIComponent(parentDN(decodedDN))}`}
         className="flex items-center gap-2 text-sm text-blue-500 hover:text-blue-400 mb-4"
       >
         <ArrowLeft className="w-4 h-4" />

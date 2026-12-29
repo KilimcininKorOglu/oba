@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { escapeDNValue } from '../utils/dn';
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -36,7 +37,7 @@ export default function Login() {
     setError('');
     setLoading(true);
 
-    const dn = `cn=${username},${baseDN}`;
+    const dn = `cn=${escapeDNValue(username)},${baseDN}`;
 
     try {
       const result = await login(dn, password);
