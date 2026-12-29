@@ -3,6 +3,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -236,8 +237,14 @@ func parseDuration(s string) (time.Duration, error) {
 	return dur, nil
 }
 
-// parseBool parses a boolean string.
-func parseBool(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
-	return s == "true" || s == "yes" || s == "1" || s == "on"
+// parseBool refuses an unknown value, because a switch that is read as false can
+// turn off the encryption or allow what a deny rule wanted to forbid.
+func parseBool(s string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "yes", "on", "1":
+		return true, nil
+	case "false", "no", "off", "0":
+		return false, nil
+	}
+	return false, fmt.Errorf("%w: %s", ErrInvalidBool, s)
 }

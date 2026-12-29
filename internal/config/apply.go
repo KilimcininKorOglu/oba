@@ -74,10 +74,7 @@ func setDuration(target *time.Duration) yamlSetter {
 }
 
 func setBool(target *bool) yamlSetter {
-	return func(node *yamlNode) error {
-		*target = parseBool(node.value)
-		return nil
-	}
+	return parsed(target, parseBool)
 }
 
 // setList accepts an inline array or list items.
@@ -164,7 +161,7 @@ func applyLogStoreConfig(node *yamlNode, config *LogStoreConfig) error {
 
 func applySecurityConfig(node *yamlNode, config *SecurityConfig) error {
 	return applyFields(node, map[string]yamlSetter{
-		"allowPlaintextBind": setStrictBool(&config.AllowPlaintextBind),
+		"allowPlaintextBind": setBool(&config.AllowPlaintextBind),
 		"passwordPolicy":     section(applyPasswordPolicyConfig, &config.PasswordPolicy),
 		"rateLimit":          section(applyRateLimitConfig, &config.RateLimit),
 		"encryption":         section(applyEncryptionConfig, &config.Encryption),
@@ -219,21 +216,6 @@ func applyACLConfig(node *yamlNode, config *ACLConfig) error {
 	})
 }
 
-// setStrictBool refuses an unknown value. It is for a setting whose wrong value
-// causes damage: a deny rule that is read as false allows what its author wanted
-// to forbid, and a server that does not know its cluster starts one of its own.
-func setStrictBool(target *bool) yamlSetter {
-	return parsed(target, func(s string) (bool, error) {
-		switch strings.ToLower(s) {
-		case "true", "yes", "on", "1":
-			return true, nil
-		case "false", "no", "off", "0":
-			return false, nil
-		}
-		return false, fmt.Errorf("%w: %s", ErrInvalidBool, s)
-	})
-}
-
 func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 	*rules = nil
 	for _, child := range node.children {
@@ -244,7 +226,7 @@ func applyACLRules(node *yamlNode, rules *[]ACLRuleConfig) error {
 			"scope":      setString(&rule.Scope),
 			"rights":     setList(&rule.Rights),
 			"attributes": setList(&rule.Attributes),
-			"deny":       setStrictBool(&rule.Deny),
+			"deny":       setBool(&rule.Deny),
 		})
 		if err != nil {
 			return err
@@ -268,13 +250,13 @@ func applyRESTConfig(node *yamlNode, config *RESTConfig) error {
 
 func applyClusterConfig(node *yamlNode, config *ClusterConfig) error {
 	return applyFields(node, map[string]yamlSetter{
-		"enabled":          setStrictBool(&config.Enabled),
+		"enabled":          setBool(&config.Enabled),
 		"listen":           setString(&config.Listen),
 		"address":          setString(&config.Address),
 		"caCert":           setString(&config.CACert),
 		"cert":             setString(&config.Cert),
 		"key":              setString(&config.Key),
-		"join":             setStrictBool(&config.Join),
+		"join":             setBool(&config.Join),
 		"peers":            section(applyClusterPeers, &config.Peers),
 		"snapshotInterval": setUint(&config.SnapshotInterval),
 	})

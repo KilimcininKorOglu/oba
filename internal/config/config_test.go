@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -504,17 +505,28 @@ func TestParseBool(t *testing.T) {
 		{"no", false},
 		{"0", false},
 		{"off", false},
-		{"", false},
-		{"invalid", false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			result := parseBool(tt.input)
-			if result != tt.expected {
-				t.Errorf("expected %v, got %v", tt.expected, result)
-			}
+			testutil.Equal(t, "value", testutil.Must(parseBool(tt.input))(t), tt.expected)
 		})
+	}
+}
+
+// A switch with a typing error must not turn off, because nobody would notice
+// that the data is not encrypted.
+func TestUnknownSwitchValueIsRefused(t *testing.T) {
+	for _, text := range []string{
+		"security:\n  encryption:\n    enabled: ture\n",
+		"security:\n  passwordPolicy:\n    enabled: enabled\n",
+		"security:\n  rateLimit:\n    enabled: 2\n",
+		"logging:\n  store:\n    compress: y\n",
+		"rest:\n  enabled: true#x\n",
+	} {
+		if _, err := ParseConfig([]byte(text)); !errors.Is(err, ErrInvalidBool) {
+			t.Errorf("%q: error = %v, want %v", text, err, ErrInvalidBool)
+		}
 	}
 }
 
