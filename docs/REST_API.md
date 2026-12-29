@@ -1077,7 +1077,7 @@ The delete also removes the links to the entry, such as its `member` value in a 
 {
   "error": "link_required",
   "code": 409,
-  "message": "backend: another entry must keep its link to this one, such as a group its only member: cn=staff,ou=groups,dc=example,dc=com"
+  "message": "backend: the entry is the only member of a group, or another entry cannot be without a link to it: cn=staff,ou=groups,dc=example,dc=com"
 }
 ```
 

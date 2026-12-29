@@ -15,7 +15,7 @@ import (
 
 // ErrLinkRequired is returned for the delete of an entry that another entry must
 // name, such as the only member of a group.
-var ErrLinkRequired = errors.New("backend: another entry must keep its link to this one, such as a group its only member")
+var ErrLinkRequired = errors.New("backend: the entry is the only member of a group, or another entry cannot be without a link to it")
 
 // linkAttributes hold the links that follow a moved entry and go with a deleted
 // one. See "Links Between Entries" in docs/ldap-design.md. Each one has an index.
