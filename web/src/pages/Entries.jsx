@@ -26,8 +26,8 @@ export default function Entries() {
 
   useEffect(() => {
     if (baseDN) return;
-    api.getConfig().then(
-      (config) => setSearchParams({ baseDN: config.directory.baseDN }, { replace: true }),
+    api.getBaseDN().then(
+      (base) => setSearchParams({ baseDN: base }, { replace: true }),
       (err) => showToast(err.message, 'error')
     );
   }, [baseDN, setSearchParams, showToast]);
