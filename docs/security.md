@@ -326,14 +326,28 @@ acl:
 
 ### ACL Rights
 
-| Right   | Description              |
-|---------|--------------------------|
-| read    | Read entry attributes    |
-| write   | Modify entry attributes  |
-| add     | Create new entries       |
-| delete  | Remove entries           |
-| search  | Search for entries       |
-| compare | Compare attribute values |
+| Right   | Description                                                |
+|---------|------------------------------------------------------------|
+| read    | Read entry attributes                                      |
+| write   | Modify entry attributes                                    |
+| add     | Create new entries                                         |
+| delete  | Remove entries                                             |
+| search  | Search for entries                                         |
+| compare | Compare attribute values                                   |
+| all     | All rights above                                           |
+| proxy   | Work in the name of the target user, not included in `all` |
+
+### Programs That Work for Their Users
+
+A program such as an employee portal changes data for the user who sits in front of it. With the right `proxy` it logs in with its own account and sends each request in the name of that user (RFC 4370). The request then has only the rights of the user, so the portal needs neither the password of the user nor an account that may change everybody.
+
+```yaml
+- target: "ou=users,dc=example,dc=com"
+  subject: "uid=portal,ou=users,dc=example,dc=com"
+  rights: ["proxy"]
+```
+
+Who has the password of such an account can do everything that the users in the target can do. Keep the target small, and give the account no other rights. Nobody can work in the name of `rootDN`. The log line `work in the name of another user` names the program and the user.
 
 ### ACL Subjects
 

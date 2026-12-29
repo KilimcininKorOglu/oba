@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"math"
 	"slices"
 
@@ -29,13 +30,15 @@ type requestKey [sha256.Size]byte
 // keyOf returns the key of a request: its operation, its sort keys (RFC 2891, 3)
 // and its user, without the message ID and the control with the cookie.
 func keyOf(msg *request) requestKey {
-	data := slices.Clone(msg.Operation.Data)
+	// The length keeps the user apart from the operation, which the client writes.
+	user := msg.options.User
+	data := slices.Concat(binary.AppendUvarint(nil, uint64(len(user))), []byte(user), msg.Operation.Data)
 	for _, control := range msg.Controls {
 		if control.OID == SortRequestOID {
 			data = append(data, control.Value...)
 		}
 	}
-	return sha256.Sum256(append(data, msg.options.User...))
+	return sha256.Sum256(data)
 }
 
 // pagedSearch is a search whose client has not read all pages.

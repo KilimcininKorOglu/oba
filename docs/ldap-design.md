@@ -88,7 +88,7 @@ A program that is logged in with its own account can ask the server to run a sin
 - An anonymous client has no other identity. Nobody but the root account itself can work as the root account. An account that is missing, or that an administrator has closed, cannot be used. Each of these cases gives the same answer, `authorizationDenied`. Every logged-in user can work as an anonymous one.
 - The operation then has exactly the rights of the other user, and none of the program. A change names the other user as its author.
 - The server checks the right for each request, for each event of a persistent search, and at the end of a transaction. Each page of a paged search needs the same user.
-- The control fits search, compare, add, delete, modify, rename, Password Modify, Who am I and Start Transaction. A transaction belongs to the user of its start, so the control on its updates or on its end gives `protocolError`.
+- The control fits search, compare, add, delete, modify, rename, Password Modify, Who am I and Start Transaction. A transaction belongs to the user of its start, so the control on its updates or on its end gives `protocolError`. The refused end leaves the transaction open.
 - A control that is not critical, or a second one, gives `protocolError` on every operation.
 - The log names both users: `login` is the program and `other_user` is the other one. A refused request has only the `identity` that the program sent.
 

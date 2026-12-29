@@ -62,7 +62,7 @@ rules:
 #             "all" does not include it. Example:
 #
 #   - target: "ou=users,dc=example,dc=com"
-#     subject: "cn=portal,ou=services,dc=example,dc=com"
+#     subject: "uid=portal,ou=users,dc=example,dc=com"
 #     rights: ["proxy"]
 
 # Available scopes:

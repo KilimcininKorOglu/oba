@@ -11,6 +11,7 @@ import (
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // Tests of RFC 4370. The rules that the RFC leaves open are in docs/ldap-design.md,
@@ -81,6 +82,38 @@ func TestProgramHasTheRightsOfTheUser(t *testing.T) {
 		}
 	}
 	testutil.Equal(t, "user of the next request", bob.user(), "dn:"+bobDN)
+}
+
+// docs/cluster-design.md: the leader checks the rights of a change that another
+// server took. It must know the user, and not the program.
+func TestProgramWorksOnEachServer(t *testing.T) {
+	c := newServerCluster(t, 3)
+	c.start(1, 2, 3)
+	leader := c.leader()
+	root := c.root(leader)
+	testutil.Equal(t, "add alice", root.add(aliceDN, userAttributes("alice")), ldap.ResultSuccess)
+	testutil.Equal(t, "add bob", root.add(bobDN, userAttributes("bob")), ldap.ResultSuccess)
+	testutil.NoError(t, c.servers[leader].aclManager.Change(acl.InsertRule(acl.NewACL(aliceDN, bobDN, acl.Proxy), 0)))
+	c.checkEqual()
+
+	for id, s := range c.servers {
+		bob := connectAs(t, s.LDAPServer, bobDN, userSecret)
+		before := entriesOf(t, s.LDAPServer)
+		for dn, want := range map[string]ldap.ResultCode{aliceDN: ldap.ResultInsufficientAccessRights, rootDN: ldap.ResultAuthorizationDenied} {
+			own := replaceStep(bobDN, "mail", "new@example.com")
+			code, _ := bob.changed(own.tag, own.op, actingAs(dn))
+			testutil.Equal(t, fmt.Sprintf("server %d: mail of bob as %s", id, dn), code, want)
+		}
+		checkEntries(t, s.LDAPServer, before)
+
+		address := fmt.Sprintf("alice%d@example.com", id)
+		mail := replaceStep(aliceDN, "mail", address)
+		code, _ := bob.changed(mail.tag, mail.op, actingAs(aliceDN))
+		testutil.Equal(t, fmt.Sprintf("server %d: mail of alice", id), code, ldap.ResultSuccess)
+		entry := entriesOf(t, s.LDAPServer)[aliceDN].attributes
+		testutil.Equal(t, "mail and author", fmt.Sprint(entry["mail"], entry["modifiersName"]), "["+address+"] ["+aliceDN+"]")
+		c.checkEqual()
+	}
 }
 
 // The rights of the program do not come on top of those of the user.
@@ -269,11 +302,15 @@ func TestTransactionForAnotherUser(t *testing.T) {
 	code, _ := bob.changed(mail.tag, mail.op, within(id), actingAs(aliceDN))
 	testutil.Equal(t, "on an update", code, ldap.ResultProtocolError)
 	bob.receiveAborted(id, ldap.ResultProtocolError)
-	bob.sendExtended(endTransaction, nil, actingAs(aliceDN))
-	testutil.Equal(t, "on the end", bob.receiveExtended().code, ldap.ResultProtocolError)
 
 	id = bob.begin()
 	bob.store(id, mail)
+	end := bertest.NewEncoder(64)
+	pos := end.BeginSequence()
+	end.WriteOctetString([]byte(id))
+	end.EndSequence(pos)
+	testutil.Equal(t, "on the end", bob.extendedAs(aliceDN, endTransaction, end.Bytes()).code, ldap.ResultProtocolError)
+	checkEntries(t, srv, before)
 	testutil.Equal(t, "with the own rights", bob.end(true, id).code, ldap.ResultInsufficientAccessRights)
 
 	id = start()
