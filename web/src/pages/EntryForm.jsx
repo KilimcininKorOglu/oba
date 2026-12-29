@@ -20,6 +20,7 @@ export default function EntryForm() {
   const [saving, setSaving] = useState(false);
   const [formDN, setFormDN] = useState('');
   const [attributes, setAttributes] = useState([{ key: 'objectClass', values: [''] }]);
+  const [loaded, setLoaded] = useState({}); // The attributes before the edit
 
   useEffect(() => {
     if (isEdit) {
@@ -27,10 +28,8 @@ export default function EntryForm() {
         try {
           const data = await api.getEntry(decodedDN);
           setFormDN(data.dn);
-          const attrs = Object.entries(data.attributes || {}).map(([key, values]) => ({
-            key,
-            values: Array.isArray(values) ? values : [values]
-          }));
+          setLoaded(data.attributes || {});
+          const attrs = Object.entries(data.attributes || {}).map(([key, values]) => ({ key, values: [...values] }));
           setAttributes(attrs.length > 0 ? attrs : [{ key: '', values: [''] }]);
         } catch (err) {
           showToast(err.message, 'error');
@@ -74,36 +73,47 @@ export default function EntryForm() {
     setAttributes(newAttrs);
   };
 
+  // formAttributes returns the attributes of the form. Two rows with one name are one
+  // attribute, and the case of a name has no meaning.
+  const formAttributes = () => {
+    const names = Object.keys(loaded);
+    const result = {};
+    for (const { key, values } of attributes) {
+      const filled = values.filter(v => v);
+      const typed = key.trim();
+      if (!typed || filled.length === 0) continue;
+      const known = names.find(name => name.toLowerCase() === typed.toLowerCase());
+      if (!known) names.push(typed);
+      result[known ?? typed] = [...(result[known ?? typed] ?? []), ...filled];
+    }
+    return result;
+  };
+
+  // entryChanges compares the form with what it showed at the start. So it takes back
+  // no change that somebody else made meanwhile.
+  const entryChanges = (current) => {
+    const changes = [];
+    for (const [attribute, values] of Object.entries(current)) {
+      if (!loaded[attribute]) {
+        changes.push({ operation: 'add', attribute, values });
+      } else if (JSON.stringify(loaded[attribute]) !== JSON.stringify(values)) {
+        changes.push({ operation: 'replace', attribute, values });
+      }
+    }
+    for (const attribute of Object.keys(loaded)) {
+      if (!current[attribute]) changes.push({ operation: 'delete', attribute, values: [] });
+    }
+    return changes;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
-
-    const attrObj = {};
-    attributes.forEach(attr => {
-      if (attr.key && attr.values.some(v => v)) {
-        attrObj[attr.key] = attr.values.filter(v => v);
-      }
-    });
+    const attrObj = formAttributes();
 
     try {
       if (isEdit) {
-        const original = await api.getEntry(decodedDN);
-        const changes = [];
-        
-        Object.keys(attrObj).forEach(key => {
-          if (!original.attributes[key]) {
-            changes.push({ operation: 'add', attribute: key, values: attrObj[key] });
-          } else if (JSON.stringify(original.attributes[key]) !== JSON.stringify(attrObj[key])) {
-            changes.push({ operation: 'replace', attribute: key, values: attrObj[key] });
-          }
-        });
-        
-        Object.keys(original.attributes).forEach(key => {
-          if (!attrObj[key]) {
-            changes.push({ operation: 'delete', attribute: key, values: [] });
-          }
-        });
-
+        const changes = entryChanges(attrObj);
         if (changes.length > 0) {
           await api.modifyEntry(decodedDN, changes);
         }
