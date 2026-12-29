@@ -29,6 +29,7 @@ Commands:
   user        User management
   config      Configuration management
   cluster     Certificates of a cluster
+  reload      Reload the access rules without a restart
   version     Show version information
 
 Use "oba <command> -h" for more information about a command.
