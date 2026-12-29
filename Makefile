@@ -125,7 +125,7 @@ verify-cluster:
 help:
 	@echo "Available targets:"
 	@echo "  build        - Build the binary to bin/"
-	@echo "  licenses     - Write the license texts for a release to bin/ (not in build.bat)"
+	@echo "  licenses     - Write the license texts for a release to bin/"
 	@echo "  clean        - Remove build artifacts"
 	@echo "  test         - Run all tests"
 	@echo "  test-race    - Run tests with race detector"

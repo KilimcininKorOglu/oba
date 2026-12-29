@@ -62,7 +62,7 @@ These setups are for tests. They have a known password and accept logins without
 
 ### From Source
 
-You need Go 1.27.5 or later and `make`. On Windows, use `build.bat` in place of `make`.
+You need Go 1.27.5 or later and `make`. On Windows, run `make` in WSL or Git Bash, because the targets need a Unix shell.
 
 ```bash
 git clone https://github.com/KilimcininKorOglu/oba.git
