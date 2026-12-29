@@ -40,6 +40,11 @@ func TestIsUserEntry(t *testing.T) {
 			expectedUser: true,
 		},
 		{
+			name:         "another case (RFC 4512, 1.4)",
+			objectClass:  []string{"INETORGPERSON"},
+			expectedUser: true,
+		},
+		{
 			name:         "inetOrgPerson",
 			objectClass:  []string{"top", "person", "inetOrgPerson"},
 			expectedUser: true,

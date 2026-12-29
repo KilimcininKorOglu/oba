@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -418,14 +419,11 @@ func (u *userCmdImpl) listUsers(db storage.Reader, base string) (int, error) {
 
 // isUserEntry checks if an entry is a user entry.
 func isUserEntry(entry *storage.Entry) bool {
-	objectClasses := entry.GetAttribute(objectClassAttr)
-	for _, oc := range objectClasses {
-		ocStr := string(oc)
-		if ocStr == "person" || ocStr == "inetOrgPerson" || ocStr == "organizationalPerson" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(entry.GetAttribute(objectClassAttr), func(class []byte) bool {
+		return slices.ContainsFunc([]string{"person", "inetOrgPerson", "organizationalPerson"}, func(user string) bool {
+			return strings.EqualFold(string(class), user)
+		})
+	})
 }
 
 // isAccountLocked checks if an account is locked.
