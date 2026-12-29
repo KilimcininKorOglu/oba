@@ -9,7 +9,7 @@
 // 4.2. Merge adds such a file to the stored definitions, and WithDefinitions
 // builds the schema from the result:
 //
-//	stored, err = schema.Merge(stored, file)
+//	stored, err = schema.Merge(stored, file, time.Now())
 //	s, err := schema.WithDefinitions(stored)
 //
 // A schema never changes. The database engine owns the present one, so ask the
