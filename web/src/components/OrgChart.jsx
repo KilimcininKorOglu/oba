@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import PersonPhoto from './PersonPhoto';
+import { Button } from './controls';
 import { entryName } from '../utils/dn';
 import { attributeValues } from '../utils/filter';
 import { personName } from '../utils/userFields';
@@ -34,35 +35,46 @@ function Person({ person, dn, department, selected, reports, isOpen, onSelect, o
 }
 
 function Branch({ id, depth, chart }) {
-  const { tree, people, departmentOf, openKey, isOpen, onSelect, onToggle } = chart;
-  const reports = tree.reportsOf(id);
-  const open = reports.length > 0 && isOpen(id, depth);
+  const { dnOf, teamOf, people, departmentOf, openKey, isOpen, onSelect, onToggle } = chart;
+  const { size } = teamOf(id);
+  const open = size > 0 && isOpen(id, depth);
   return (
     <li>
       <Person
         person={people.get(id)}
         department={people.get(id) && departmentOf(people.get(id))}
-        dn={tree.dnOf(id)}
+        dn={dnOf(id)}
         selected={id === openKey}
-        reports={reports.length}
+        reports={size}
         isOpen={open}
-        onSelect={() => onSelect(tree.dnOf(id))}
+        onSelect={() => onSelect(dnOf(id))}
         onToggle={() => onToggle(id, !open)}
       />
-      {open && (
-        <ul>
-          {reports.map(report => <Branch key={report} id={report} depth={depth + 1} chart={chart} />)}
-        </ul>
-      )}
+      {open && <ul><Team manager={id} depth={depth + 1} chart={chart} /></ul>}
     </li>
   );
 }
 
-/** Draws the people of a tree from buildTree, each manager before the own team. */
-export default function OrgChart({ tops, ...chart }) {
+function Team({ manager, depth, chart }) {
+  const { size, shown } = chart.teamOf(manager);
+  return (
+    <>
+      {shown.map(id => <Branch key={id} id={id} depth={depth} chart={chart} />)}
+      {size > shown.length && (
+        <li><Button className="my-4.5" onClick={() => chart.onMore(manager)}>Show more</Button></li>
+      )}
+    </>
+  );
+}
+
+/**
+ * Draws people, each manager before the own team. `teamOf(manager)` gives the size
+ * of a team and the keys of the people to show, and for null those at the top.
+ */
+export default function OrgChart(chart) {
   return (
     <ul className="org-chart" aria-label="Organization chart">
-      {tops.map(id => <Branch key={id} id={id} depth={0} chart={chart} />)}
+      <Team manager={null} depth={0} chart={chart} />
     </ul>
   );
 }

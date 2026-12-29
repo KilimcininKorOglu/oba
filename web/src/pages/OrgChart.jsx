@@ -6,7 +6,7 @@ import Page from '../components/Page';
 import Pane from '../components/Pane';
 import PersonFacts from '../components/PersonFacts';
 import PersonPhoto from '../components/PersonPhoto';
-import { Button, Facts } from '../components/controls';
+import { Facts } from '../components/controls';
 import { useOrgChart, useVisiblePeople } from '../hooks/useOrgChart';
 import { dnKey, entryName } from '../utils/dn';
 import { attributeValues } from '../utils/filter';
@@ -14,7 +14,7 @@ import { inputClass, linkClass } from '../utils/styles';
 import { personName } from '../utils/userFields';
 
 const smallCompany = 60; // Up to so many people the chart opens in full.
-const topsPerPage = 50;
+const peoplePerTeam = 50; // "Show more" adds as many again.
 
 function PersonPane({ person, department, onClose }) {
   const first = (name) => attributeValues(person, name)[0];
@@ -40,29 +40,34 @@ function DepartmentFilter({ departments, value, onChange }) {
 }
 
 /** Returns the keys that the chart shows, from the top down. */
-function visibleKeys(tree, tops, isOpen) {
+function visibleKeys(teamOf, isOpen) {
   const visible = [];
-  const visit = (keys, depth) => {
-    for (const key of keys) {
+  const visit = (manager, depth) => {
+    for (const key of teamOf(manager).shown) {
       visible.push(key);
-      if (isOpen(key, depth)) visit(tree.reportsOf(key), depth + 1);
+      if (isOpen(key, depth)) visit(key, depth + 1);
     }
   };
-  visit(tops, 0);
+  visit(null, 0);
   return visible;
 }
 
 function Chart({ data, department, openDN, onSelect }) {
   const { tree, people } = data;
   const [toggled, setToggled] = useState(() => new Map());
-  const [shownTops, setShownTops] = useState(topsPerPage);
+  const [limits, setLimits] = useState(() => new Map()); // The shown people of a team, by its manager
   const chart = useRef(null);
   // Another department starts at its top, not where the last chart was scrolled to.
   useEffect(() => { chart.current?.scrollIntoView({ block: 'start', inline: 'start' }); }, []);
 
   const isOpen = (key, depth) => toggled.get(key) ?? (depth === 0 || tree.count <= smallCompany);
-  const tops = tree.tops.slice(0, shownTops);
-  const shown = visibleKeys(tree, tops, isOpen).map(tree.dnOf);
+  const limitOf = (manager) => limits.get(manager) ?? peoplePerTeam;
+  // Without a manager, the team is the people at the top.
+  const teamOf = (manager) => {
+    const team = manager === null ? tree.tops : tree.reportsOf(manager);
+    return { size: team.length, shown: team.slice(0, limitOf(manager)) };
+  };
+  const shown = visibleKeys(teamOf, isOpen).map(tree.dnOf);
   useVisiblePeople(openDN ? [...shown, openDN] : shown, data);
 
   if (tree.count === 0) {
@@ -73,18 +78,16 @@ function Chart({ data, department, openDN, onSelect }) {
   return (
     <div ref={chart} className="w-max min-w-full p-2 lg:p-4">
       <OrgChart
-        tops={tops}
-        tree={tree}
+        dnOf={tree.dnOf}
+        teamOf={teamOf}
         people={people}
         departmentOf={data.departmentOf}
         openKey={openDN && dnKey(openDN)}
         isOpen={isOpen}
         onSelect={onSelect}
         onToggle={(key, open) => setToggled(new Map(toggled).set(key, open))}
+        onMore={(manager) => setLimits(new Map(limits).set(manager, limitOf(manager) + peoplePerTeam))}
       />
-      {tree.tops.length > shownTops && (
-        <Button className="mt-6" onClick={() => setShownTops(shownTops + topsPerPage)}>Show more</Button>
-      )}
     </div>
   );
 }
