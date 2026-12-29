@@ -40,6 +40,7 @@ export default function Modal({ isOpen, onClose, title, children }) {
           <div className="p-4 overflow-y-auto flex-1">
             {children}
           </div>
+          {footer && <div className="flex justify-end gap-3 p-4 border-t border-zinc-700 flex-shrink-0">{footer}</div>}
         </div>
       </div>
     </div>
