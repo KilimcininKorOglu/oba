@@ -94,10 +94,14 @@ export default function Logs() {
     try {
       const params = { format };
       if (filters.level) params.level = filters.level;
+      if (filters.source) params.source = filters.source;
       if (filters.search) params.search = filters.search;
 
-      const blob = await api.exportLogs(params);
-      const url = URL.createObjectURL(blob);
+      const { file, missing } = await api.exportLogs(params);
+      if (missing) {
+        showToast(`No logs from node ${missing} in the file: it does not answer`, 'warning');
+      }
+      const url = URL.createObjectURL(file);
       const a = document.createElement('a');
       a.href = url;
       a.download = `logs.${format}`;

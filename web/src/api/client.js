@@ -196,15 +196,14 @@ class ObaAPI {
     const query = new URLSearchParams(params).toString();
     const response = await this.send('GET', `/logs?${query}`);
 
-    if (response.status === 503) {
+    const answer = await response.json().catch(() => ({}));
+    if (answer.error === 'log_store_disabled') {
       return { entries: [], total_count: 0, disabled: true };
     }
-    
     if (!response.ok) {
-      throw new Error('Failed to fetch logs');
+      throw new Error(answer.message || 'Failed to fetch logs');
     }
-    
-    return response.json();
+    return answer;
   }
 
   async getLogStats() {
@@ -221,7 +220,7 @@ class ObaAPI {
     const query = new URLSearchParams(params).toString();
     const response = await this.send('GET', `/logs/export?${query}`);
     if (!response.ok) throw new Error('Export failed');
-    return response.blob();
+    return { file: await response.blob(), missing: response.headers.get('X-Missing-Nodes') };
   }
 
   async streamSearch(params, onEntry) {
