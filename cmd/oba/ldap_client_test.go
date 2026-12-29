@@ -153,6 +153,9 @@ type searchOptions struct {
 	baseOnly bool
 	// belowRoot searches the entries below the root of the tree with this scope.
 	belowRoot ldap.SearchScope
+	// oneLevel searches the entries directly below the base.
+	oneLevel bool
+	aliases  ldap.DerefAliases
 }
 
 // Encode makes a search a request with one answer, which is right for a search
@@ -165,6 +168,9 @@ func (o searchOptions) encode() []byte {
 	if o.rootDSE || o.baseOnly {
 		scope = ldap.ScopeBaseObject
 	}
+	if o.oneLevel {
+		scope = ldap.ScopeSingleLevel
+	}
 	if o.belowRoot != 0 {
 		scope = o.belowRoot
 	}
@@ -173,7 +179,7 @@ func (o searchOptions) encode() []byte {
 	}
 	e.WriteOctetString([]byte(base))
 	e.WriteEnumerated(int64(scope))
-	e.WriteEnumerated(0) // derefAliases: never
+	e.WriteEnumerated(int64(o.aliases))
 	e.WriteInteger(o.sizeLimit)
 	e.WriteInteger(o.timeLimit)
 	e.WriteBoolean(o.typesOnly)

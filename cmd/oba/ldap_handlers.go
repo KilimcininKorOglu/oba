@@ -142,6 +142,9 @@ func operationResult(err error) *server.OperationResult {
 // missing, it names the nearest entry above dn that the user may find.
 func resultFor(session *backend.Session, dn string, err error) *server.OperationResult {
 	result := operationResult(err)
+	if alias, ok := errors.AsType[*backend.AliasError](err); ok {
+		result.MatchedDN = alias.DN // RFC 4511, 4.1.9: the last entry on the way.
+	}
 	if result.ResultCode != ldap.ResultNoSuchObject {
 		return result
 	}
@@ -188,22 +191,37 @@ func (h *ldapHandlers) order(sort *ldap.Sort) (*backend.Order, *server.SortResul
 
 func (h *ldapHandlers) search(ctx context.Context, conn *server.Connection, req *ldap.SearchRequest, order *backend.Order) *server.SearchResult {
 	session := h.backend.As(conn.BindDN())
+	base, err := findBase(session, req)
+	if err != nil {
+		return h.searchResult(session, req, nil, err)
+	}
+	req.BaseObject = base.DN
 	request := backend.SearchRequest{
-		BaseDN:    req.BaseObject,
-		Scope:     storage.Scope(req.Scope),
-		Filter:    convertSearchFilter(req.Filter),
-		SizeLimit: req.SizeLimit,
-		TimeLimit: time.Duration(req.TimeLimit) * time.Second,
-		Order:     order,
+		BaseDN:        base.DN,
+		Scope:         storage.Scope(req.Scope),
+		Filter:        convertSearchFilter(req.Filter),
+		SizeLimit:     req.SizeLimit,
+		TimeLimit:     time.Duration(req.TimeLimit) * time.Second,
+		Order:         order,
+		FollowAliases: req.DerefAliases == ldap.DerefInSearching || req.DerefAliases == ldap.DerefAlways,
 	}
 	if req.Paged {
-		return h.searchPages(ctx, conn.BindDN(), request, req)
+		return h.searchPages(ctx, conn.BindDN(), request, req, base)
 	}
 	entries, err := session.Search(ctx, request)
 	if err == nil && len(entries) == 0 {
-		err = checkBase(ctx, session, req.BaseObject)
+		err = checkBase(ctx, session, base)
 	}
 	return h.searchResult(session, req, entries, err)
+}
+
+// findBase returns the base of a search, without its aliases when the client asks
+// for that.
+func findBase(session *backend.Session, req *ldap.SearchRequest) (backend.SearchBase, error) {
+	if req.DerefAliases == ldap.DerefFindingBaseObj || req.DerefAliases == ldap.DerefAlways {
+		return session.FollowBase(req.BaseObject)
+	}
+	return backend.SearchBase{DN: req.BaseObject}, nil
 }
 
 // searchResult makes the result of a search. A search that ends at a limit has
@@ -218,11 +236,11 @@ func (h *ldapHandlers) searchResult(session *backend.Session, req *ldap.SearchRe
 }
 
 // searchPages begins a search whose result the client reads in pages.
-func (h *ldapHandlers) searchPages(ctx context.Context, user string, request backend.SearchRequest, req *ldap.SearchRequest) *server.SearchResult {
+func (h *ldapHandlers) searchPages(ctx context.Context, user string, request backend.SearchRequest, req *ldap.SearchRequest, base backend.SearchBase) *server.SearchResult {
 	session := h.backend.As(user)
 	found, err := session.Find(ctx, request)
 	if err == nil && found.Size() == 0 {
-		err = checkBase(ctx, session, req.BaseObject)
+		err = checkBase(ctx, session, base)
 	}
 	if err != nil || found.Size() == 0 {
 		return h.searchResult(session, req, nil, err)
@@ -249,22 +267,22 @@ func (p *searchPages) Next(ctx context.Context, size int) (*server.SearchResult,
 	return p.handlers.searchResult(session, p.req, entries, err), more
 }
 
-// checkBase returns ErrEntryNotFound for a search base that is missing. A base
-// that the user may not find gives the same answer, unless the user may find an
-// entry below it, because the name of that entry tells of the base.
-func checkBase(ctx context.Context, session *backend.Session, dn string) error {
-	if dn == "" { // The root of the tree is always there.
+// checkBase returns the error for a search base that is missing. A base that the
+// user may not find gives the same answer, unless the user may find an entry below
+// it, because the name of that entry tells of the base.
+func checkBase(ctx context.Context, session *backend.Session, base backend.SearchBase) error {
+	if base.DN == "" { // The root of the tree is always there.
 		return nil
 	}
-	exists, err := session.Exists(dn)
+	exists, err := session.Exists(base.DN)
 	if err != nil || exists {
 		return err
 	}
-	below, err := session.Search(ctx, backend.SearchRequest{BaseDN: dn, Scope: storage.ScopeSubtree, SizeLimit: 1})
+	below, err := session.Search(ctx, backend.SearchRequest{BaseDN: base.DN, Scope: storage.ScopeSubtree, SizeLimit: 1})
 	if len(below) > 0 {
 		return nil
 	}
-	return cmp.Or(err, backend.ErrEntryNotFound)
+	return cmp.Or(err, session.MissingBase(base))
 }
 
 func (h *ldapHandlers) add(conn *server.Connection, req *ldap.AddRequest) *server.OperationResult {
@@ -329,11 +347,15 @@ type persistentSearchView struct {
 	backend *backend.ObaBackend
 }
 
-func (v persistentSearchView) Watch(req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *server.OperationResult) {
+func (v persistentSearchView) Watch(conn *server.Connection, req *ldap.SearchRequest, operations []stream.OperationType) (*stream.Subscriber, *server.OperationResult) {
+	base, err := findBase(v.backend.As(conn.BindDN()), req)
+	if err != nil {
+		return nil, operationResult(err)
+	}
+	req.BaseObject = base.DN
 	sub, err := v.backend.Watch(req.BaseObject, storage.Scope(req.Scope), operations...)
 	if err != nil {
-		code, message := backend.LDAPResult(err)
-		return nil, &server.OperationResult{ResultCode: code, DiagnosticMessage: message}
+		return nil, operationResult(err)
 	}
 	return sub, nil
 }

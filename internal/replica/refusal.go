@@ -22,6 +22,7 @@ const (
 	TooLarge                   // The entry or the moved tree is over a limit.
 	InvalidDN                  // The DN cannot be read.
 	BelowItself                // An entry cannot move below itself.
+	BelowAlias                 // An alias has no entries below it.
 	endOfRefusals
 )
 
@@ -36,6 +37,7 @@ var refusalTexts = [endOfRefusals]string{
 		engine.MaxDNSize, engine.MaxEntrySize>>20),
 	InvalidDN:   "the DN is invalid",
 	BelowItself: "an entry cannot move below itself",
+	BelowAlias:  "an alias has no entries below it",
 }
 
 func (r Refusal) Error() string {

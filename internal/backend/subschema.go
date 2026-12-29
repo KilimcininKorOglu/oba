@@ -61,11 +61,11 @@ func (b *ObaBackend) getShown(key schema.Key) (*storage.Entry, error) {
 	return b.getStored(key)
 }
 
-// scanShown is scan with the subschema, which is no part of the directory tree.
+// scanShown is scanIn with the subschema, which is no part of the directory tree.
 // So only a search of the entry itself finds it (RFC 3672, 3).
-func (b *ObaBackend) scanShown(base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
+func (b *ObaBackend) scanShown(txn any, base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
 	if base.Key() != SubschemaDN {
-		return b.scan(base, scope, f, visit)
+		return b.scanIn(txn, base, scope, f, visit)
 	}
 	if scope != storage.ScopeBase {
 		return nil

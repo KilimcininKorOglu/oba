@@ -45,16 +45,22 @@ func (b *ObaBackend) getStored(key schema.Key) (*storage.Entry, error) {
 	var entry *storage.Entry
 	err := b.view(func(txn any) error {
 		var err error
-		entry, err = b.data.GetKey(txn, key)
-		if errors.Is(err, engine.ErrEntryNotFound) {
-			return ErrEntryNotFound
-		}
-		return wrapStorageError(err)
+		entry, err = b.getStoredIn(txn, key)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return entry, nil
+}
+
+// getStoredIn is getStored in a transaction of the caller.
+func (b *ObaBackend) getStoredIn(txn any, key schema.Key) (*storage.Entry, error) {
+	entry, err := b.data.GetKey(txn, key)
+	if errors.Is(err, engine.ErrEntryNotFound) {
+		return nil, ErrEntryNotFound
+	}
+	return entry, wrapStorageError(err)
 }
 
 // rootKey returns the key of the root account of the configuration, or "" when

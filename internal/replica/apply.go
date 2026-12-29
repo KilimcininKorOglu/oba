@@ -71,6 +71,9 @@ func (c *change) below(name schema.DN, top bool) (schema.DN, error) {
 		}
 		return schema.DN{}, NoParent
 	}
+	if c.db.Schema().IsAlias(parent.Attributes) {
+		return schema.DN{}, BelowAlias
+	}
 	above, err := c.name(parent.DN)
 	return name.Lowest(1).Below(above), err
 }

@@ -88,6 +88,17 @@ A search with an empty base and the scope `base` reads the root DSE (RFC 4512, 5
 - `supportedControl`, `supportedExtension` and `supportedFeatures` name only what the server does. A new control, operation or feature is added there together with its code.
 - A search below the root does not find the root DSE. The scope `one` holds only entries with a name of one part, such as `o=company`. A client finds the top entries of the server in `namingContexts`.
 
+### Aliases
+
+An entry of the class `alias` is another name for the entry in its `aliasedObjectName` (RFC 4512, 2.6). Only a search follows it, and only as `derefAliases` asks (RFC 4511, 4.5.1.3). Every other operation, REST included, works on the alias itself.
+
+- For the base (`derefFindingBaseObj`, `derefAlways`), the server replaces the part of the name that is an alias. So with `cn=staff` as an alias for `ou=users`, the base `uid=alice,cn=staff` is `uid=alice,ou=users`. This repeats until no alias is left.
+- Below the base (`derefInSearching`, `derefAlways`), the target of each alias in the scope becomes a place of the search, and the alias itself is no result. For the scope `one` this is only the target, for `sub` everything below it too. The filter does not have to match the alias. A place inside another place is searched once, so each entry comes once.
+- The user must be able to find the alias and read its `aliasedObjectName`. An alias that the user may not find is the same as a missing entry. The access rules of each found entry apply as always.
+- For the base, a target that is missing or hidden gives `aliasProblem`, an alias that the user may not follow gives `aliasDereferencingProblem`, and more than 32 steps give `loopDetect`. Below the base, such an alias is left out.
+- An alias has no entries below it. The rule belongs to the ordered write, so an add or a move below an alias gives `aliasProblem` on each server.
+- A persistent search follows the base. It reports no changes at the targets of aliases below the base, because they are outside of its scope.
+
 ### Paged Results
 
 A client can read the result of a search in pages (RFC 2696). The first page fixes the list of entries. The server keeps only their names, and reads the entries for each page.

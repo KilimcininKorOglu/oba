@@ -2386,6 +2386,7 @@ All errors are returned as JSON with consistent structure.
 | `not_implemented`              | 501         | No endpoint has the method                                           |
 | `parent_not_found`             | 404         | Parent of the new entry does not exist                               |
 | `new_superior_not_found`       | 404         | New parent of the move does not exist                                |
+| `parent_is_alias`              | 409         | An alias cannot have entries below it                                |
 | `entry_exists`                 | 409         | Entry already exists                                                 |
 | `not_allowed_on_non_leaf`      | 409         | Cannot delete entry with children                                    |
 | `entry_too_large`              | 413         | DN over 1024 bytes or entry over 64 MB                               |

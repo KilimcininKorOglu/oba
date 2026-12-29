@@ -18,7 +18,20 @@ var (
 const (
 	topClass        = "top"
 	extensibleClass = "extensibleObject"
+
+	// AliasClass is the class of an entry that is another name for an entry
+	// (RFC 4512, 2.6).
+	AliasClass = "alias"
 )
+
+// IsAlias tells if a stored entry is an alias. A stored entry names all its
+// classes.
+func (s *Schema) IsAlias(attributes map[string][][]byte) bool {
+	alias := s.GetObjectClass(AliasClass)
+	return slices.ContainsFunc(attributes["objectclass"], func(value []byte) bool {
+		return s.GetObjectClass(string(value)) == alias
+	})
+}
 
 // EntryClasses are the object classes of an entry with all their superiors.
 type EntryClasses struct {

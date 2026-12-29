@@ -16,7 +16,7 @@ type failingSearchBackend struct {
 	unwatched bool
 }
 
-func (b *failingSearchBackend) Watch(*ldap.SearchRequest, []stream.OperationType) (*stream.Subscriber, *OperationResult) {
+func (b *failingSearchBackend) Watch(*Connection, *ldap.SearchRequest, []stream.OperationType) (*stream.Subscriber, *OperationResult) {
 	return &stream.Subscriber{ID: 1, Channel: make(chan stream.ChangeEvent)}, nil
 }
 

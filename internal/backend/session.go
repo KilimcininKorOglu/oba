@@ -126,6 +126,16 @@ type SearchRequest struct {
 	TimeLimit time.Duration // longest duration, 0 for no limit
 
 	Order *Order // nil for the order of the tree
+
+	// FollowAliases searches the targets of the aliases below the base instead of
+	// the aliases. FollowBase does this for the base.
+	FollowAliases bool
+}
+
+// followsAliases tells if the search has aliases to follow. A search of the base
+// alone has no entries below it.
+func (r *SearchRequest) followsAliases() bool {
+	return r.FollowAliases && r.Scope != storage.ScopeBase
 }
 
 // Search returns the entries that match the request and that the user may find,
@@ -172,7 +182,7 @@ func (s *Session) searchTree(ctx context.Context, req SearchRequest, found func(
 	limit := startTimeLimit(req.TimeLimit)
 	evaluator := filter.NewEvaluator(s.backend.attributeTypes())
 	count := 0
-	return s.backend.scanShown(base, req.Scope, req.Filter, func(stored *storage.Entry) error {
+	return s.scanRegions(ctx, limit, base, &req, func(stored *storage.Entry) error {
 		if err := limit.check(ctx); err != nil {
 			return err
 		}
@@ -488,19 +498,22 @@ func (s *Session) LockStatus(dn string) (bool, error) {
 // error. Errors of visit are returned unchanged. The filter only spares reads:
 // visit gets every entry that matches and also others. A nil filter gives all.
 func (b *ObaBackend) scan(base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
-	return b.view(func(txn any) error {
-		iter := b.data.SearchByFilter(txn, base.String(), scope, b.indexFilter(f))
-		defer iter.Close()
+	return b.view(func(txn any) error { return b.scanIn(txn, base, scope, f, visit) })
+}
 
-		for iter.Next() {
-			if entry := iter.Entry(); entry != nil {
-				if err := visit(entry); err != nil {
-					return err
-				}
+// scanIn is scan in a transaction of the caller.
+func (b *ObaBackend) scanIn(txn any, base schema.DN, scope storage.Scope, f *filter.Filter, visit func(*storage.Entry) error) error {
+	iter := b.data.SearchByFilter(txn, base.String(), scope, b.indexFilter(f))
+	defer iter.Close()
+
+	for iter.Next() {
+		if entry := iter.Entry(); entry != nil {
+			if err := visit(entry); err != nil {
+				return err
 			}
 		}
-		return wrapStorageError(iter.Error())
-	})
+	}
+	return wrapStorageError(iter.Error())
 }
 
 func toStrings(values [][]byte) []string {

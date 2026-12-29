@@ -42,6 +42,7 @@ var refusals = map[replica.Refusal]error{
 	replica.TooLarge:    fmt.Errorf("%w: %w", engine.ErrEntryTooLarge, replica.TooLarge),
 	replica.InvalidDN:   ErrInvalidDN,
 	replica.BelowItself: ErrBelowItself,
+	replica.BelowAlias:  ErrAliasParent,
 }
 
 // view runs fn in a read transaction. Errors of fn are returned unchanged.

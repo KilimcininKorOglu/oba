@@ -205,6 +205,7 @@ func TestAcceptedCommands(t *testing.T) {
 func TestRefusedCommandsChangeNothing(t *testing.T) {
 	s := newDirectory(t)
 	s.accept(Add{Entry: user("bob")}, Add{Entry: newEntry("cn=dup,"+groups, "uid", "alice")},
+		Add{Entry: newEntry("cn=link,"+groups, "objectclass", "alias")},
 		SetLogin{Key: alice, State: []byte("1")})
 	huge := newEntry("cn=huge,"+groups, "photo", strings.Repeat("x", engine.MaxEntrySize))
 	for _, tt := range []struct {
@@ -231,6 +232,8 @@ func TestRefusedCommandsChangeNothing(t *testing.T) {
 		{NotFound, Move{DN: "uid=carol," + users, Entry: user("dora")}},
 		{Exists, Move{DN: alice, Entry: user("bob")}},
 		{NoParent, Move{DN: alice, Entry: newEntry("uid=alice,ou=missing," + base)}},
+		{BelowAlias, Add{Entry: newEntry("cn=a,cn=link," + groups)}},
+		{BelowAlias, Move{DN: alice, Entry: newEntry("uid=alice,cn=link," + groups)}},
 		{BelowItself, Move{DN: users, Entry: newEntry("ou=users," + users)}},
 		{UIDTaken, Move{DN: "cn=dup," + groups, Entry: newEntry("cn=dup,"+users, "uid", "alice")}},
 		{NotFound, SetLogin{Key: "uid=carol," + users, State: []byte("1")}},
