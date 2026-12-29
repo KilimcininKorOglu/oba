@@ -174,6 +174,22 @@ A client can group updates so that all of them take effect or none (RFC 5805). S
 - An identifier that is not open, also one of another connection, gives `unwillingToPerform`.
 - Password Modify needs a new password in the request, because the response to End Transaction has no place for a generated one.
 
+### Copies of the Directory
+
+A program can keep a copy of a part of the directory and ask only for what changed (Content Synchronization, RFC 4533). With `refreshOnly` it asks from time to time. With `refreshAndPersist` the search stays open and the server sends each change at once. The base, the scope and the filter of the search select the content.
+
+- **Cookie**: each answer ends with a cookie. It holds the origin of the data, the position in the replicated log, and a hash of everything that decides about the content: the user, the search without its limits, the access rules and the schema. The cookie is good on every server of the cluster. It is no secret and gives no right, because the server checks the rights at each request.
+- **What changed**: the server reads the list of recent changes (see "Recent Changes" in `docs/cluster-design.md`). It sends each changed entry that is in the content, and the `entryUUID` of each one that is not. An entry can leave the content because it was deleted or moved, or because the filter does not match any more.
+- **Away for too long**: when the list does not reach back to the cookie, the server looks through the content. It sends the entries that changed after the cookie, and only the `entryUUID` of all others. The client removes what the server did not name. It never gets the whole content again for this reason.
+- **Another content**: when the hash or the origin is different, or the cookie cannot be read, the position means nothing. The client gets the whole content if it set `reloadHint`, and else `e-syncRefreshRequired` (4096) without a cookie. This happens after a change of the access rules or the schema and after a restore.
+- **Position ahead**: a server that is behind the cookie waits until it has applied that position. After the time limit of the search, or 10 seconds, it answers `busy`. It never says that nothing changed.
+- **Rights**: the client gets only entries and attributes that a search would show. The `entryUUID` of a removed entry comes only when the user may find its old name, and always without the name. It can name an entry that never matched the filter. The client ignores an `entryUUID` that it does not know.
+- **Open search**: the server waits for changes, then sends the difference to the last cookie. Many changes of one entry thus become one message, and a slow client loses nothing. When the client falls behind the list of changes, or the access rules or the schema change, the search ends with `e-syncRefreshRequired`. The state is `add` for an entry that is new in the content and `modify` for one that was there.
+- A base that is deleted or renamed ends the search with `noSuchObject`. Like a persistent search, the open search checks the account and the right to work in the name of another user before each answer.
+- Referral entries give references with their `entryUUID`, or are normal entries with `ManageDsaIT`. An alias counts only for the base. The two other values of `derefAliases` give `protocolError`.
+- The size limit and the time limit hold until the first answer is complete. The open search after it has no limit.
+- The content cannot come in pages, sorted, or together with a persistent search. The server ignores such a control, and refuses it when it is critical. The schema and the root DSE have no `entryUUID` and cannot be the base.
+
 ## Schema
 
 ### Definitions

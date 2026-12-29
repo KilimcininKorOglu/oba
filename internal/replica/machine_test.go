@@ -113,6 +113,9 @@ func (s *server) content() map[string]string {
 		var text strings.Builder
 		fmt.Fprintf(&text, "key=%s;", entry.Key)
 		for _, name := range slices.Sorted(maps.Keys(entry.Attributes)) {
+			if name == ChangeIndexAttribute {
+				continue // See history_test.go.
+			}
 			fmt.Fprintf(&text, "%s=%s;", name, bytes.Join(entry.Attributes[name], []byte("|")))
 		}
 		found[entry.DN] = text.String()

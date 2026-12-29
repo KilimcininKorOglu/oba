@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/KilimcininKorOglu/oba/internal/replica"
 	"github.com/KilimcininKorOglu/oba/internal/schema"
@@ -21,6 +22,7 @@ type Store interface {
 	Data() storage.Reader
 	Submit(ctx context.Context, kind string, change []byte) (reply []byte, err error)
 	Try(fn func(tx any, do func(replica.Operation) error) error) error
+	ReadHistory(fn func(tx any, history replica.History) error) error
 	Handle(kind string, service replica.Service)
 	Value(name string) ([]byte, bool, error)
 	Login(key schema.Key) ([]byte, error)
@@ -73,13 +75,34 @@ type ChangeFeed struct {
 
 	// OnReplace is called when the whole content is new and must not block.
 	OnReplace func()
+
+	mu   sync.Mutex
+	next chan struct{} // Closes at the next change
 }
 
 // NewChangeFeed returns a feed without watchers.
-func NewChangeFeed() *ChangeFeed { return &ChangeFeed{Broker: stream.NewBroker()} }
+func NewChangeFeed() *ChangeFeed {
+	return &ChangeFeed{Broker: stream.NewBroker(), next: make(chan struct{})}
+}
+
+// Next returns a channel that closes at the next change of any kind.
+func (f *ChangeFeed) Next() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.next
+}
+
+// Wake tells everyone who waits for Next that something changed.
+func (f *ChangeFeed) Wake() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	close(f.next)
+	f.next = make(chan struct{})
+}
 
 // Changed implements replica.Listener.
 func (f *ChangeFeed) Changed(changes replica.Changes) {
+	defer f.Wake()
 	for _, event := range changes.Entries {
 		f.Publish(event)
 	}
@@ -93,6 +116,7 @@ func (f *ChangeFeed) Changed(changes replica.Changes) {
 
 // Replaced implements replica.Listener.
 func (f *ChangeFeed) Replaced() {
+	defer f.Wake()
 	if f.OnReplace != nil {
 		f.OnReplace()
 	}

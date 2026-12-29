@@ -68,9 +68,11 @@ type Connection struct {
 	clientCert *x509.Certificate
 	// persistentSearchHandler handles persistent search requests
 	persistentSearchHandler *PersistentSearchHandler
+	// syncBackend answers synchronizations, or is nil
+	syncBackend SyncBackend
 	// requests holds the unfinished operations
 	requests *requests
-	// persistent waits for the persistent searches, which run beside the worker
+	// persistent waits for the searches that stay open, which run beside the worker
 	persistent sync.WaitGroup
 	// paged holds the searches whose client has not read all pages
 	paged pagedSearches
@@ -266,7 +268,7 @@ var operations = map[ldap.OperationType]operation{
 	ldap.ApplicationBindRequest: {handle: (*Connection).handleBind, response: ldap.ApplicationBindResponse},
 	ldap.ApplicationSearchRequest: {
 		handle: (*Connection).handleSearch, response: ldap.ApplicationSearchResultDone,
-		controls:      []string{ManageDsaITOID, AssertionOID, ProxyOID, PersistentSearchOID, PagedResultsOID, SortRequestOID},
+		controls:      []string{ManageDsaITOID, AssertionOID, ProxyOID, PersistentSearchOID, PagedResultsOID, SortRequestOID, SyncRequestOID},
 		interruptible: true,
 	},
 	ldap.ApplicationAddRequest: {
@@ -886,6 +888,9 @@ func (c *Connection) SetLogger(logger logging.Logger) {
 	defer c.mu.Unlock()
 	c.logger = logger
 }
+
+// SetSyncBackend makes the connection answer synchronizations. Call it before Handle.
+func (c *Connection) SetSyncBackend(backend SyncBackend) { c.syncBackend = backend }
 
 // SetPersistentSearchHandler sets the persistent search handler for this connection.
 func (c *Connection) SetPersistentSearchHandler(handler *PersistentSearchHandler) {

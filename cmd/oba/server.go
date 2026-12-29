@@ -314,6 +314,7 @@ func (s *LDAPServer) handleConnection(conn net.Conn, isTLS bool) {
 		}
 	}
 	c.SetPersistentSearchHandler(s.persistentSearchHandler)
+	c.SetSyncBackend(syncView{s.backend})
 	c.Handle()
 }
 

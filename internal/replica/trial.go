@@ -1,6 +1,9 @@
 package replica
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // StepError tells which part of a change failed, counted from 0. It keeps this on
 // the way between two servers.
@@ -29,7 +32,9 @@ func (m *Machine) Try(fn func(tx any, do func(Operation) error) error) error {
 	if err != nil {
 		return err
 	}
-	c := &change{db: m.db, tx: tx}
+	// The place in the log is not known yet. The longest number makes the entries at
+	// least as large as they will be, so the Batch cannot fail at the size limit.
+	c := &change{db: m.db, tx: tx, index: math.MaxUint64}
 	err = fn(tx, func(operation Operation) error {
 		err := operation.apply(c)
 		if refusal, known := refusalOf(err); known {

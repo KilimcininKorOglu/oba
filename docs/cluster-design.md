@@ -45,7 +45,7 @@ The replicated log gives the order of all changes. The database is the result of
 - The log is synced to disk before a node confirms an entry. The commit of the database needs no sync of its own, because the log can repeat it.
 - The log is shortened only up to an index that the database has synced to disk.
 
-The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the key for the REST tokens, the failed logins and the results of recent requests. They change in the same transaction as the entries.
+The database holds, next to the entries, named values that no search returns: the applied index and its term, the cluster ID, the members, the replicated settings, the access rules, the key for the REST tokens, the failed logins, the results of recent requests and the list of recent changes. They change in the same transaction as the entries.
 
 ## Commands
 
@@ -90,6 +90,16 @@ Each request has an ID. The state machine stores the results of the last 10,000 
 A client can ask for a copy of the entry from before or after its change (see "Changes with Conditions and Copies" in `docs/ldap-design.md`). The leader makes the copy with the rights of the user while it holds the lock, and puts it into the command as the reply. The state machine stores the reply with the result, so a repeated request gets the same reply, also from a new leader. The stored replies together take at most 16 MB. The oldest ones go first, and their results stay. One reply cannot be larger than that.
 
 When no leader answers within 10 seconds, the client gets `unavailable` (LDAP 52, HTTP 503). The message says that the result is not known if the request was already sent. The server never reports such a write as failed.
+
+### Recent Changes
+
+Programs that keep a copy of the directory ask what changed after a position of the log (see "Copies of the Directory" in `docs/ldap-design.md`). Each server must give the same answer, so the state machine stores what it needs in the transaction of the change:
+
+- Each entry holds the index of the command that last changed it, in the operational attribute `obaChangeIndex`. A move changes the whole tree. An entry without the attribute is older than every cookie.
+- The list of changes holds, for each changed entry, the index, the `entryUUID`, and the key before and after the change. It keeps the last 10,000 changed entries. The oldest commands go first, always as a whole, and the list knows after which index it is complete. A command that alone changes more entries than that leaves an empty list.
+- The origin names the data. It is the request ID of the first command that changes an entry, so no server needs a random value of its own. A restore sets a new origin, because the positions before and after it do not belong together. A modify that turns an entry with children into a referral, or back, also sets a new origin: it hides or shows entries that did not change.
+
+A reader gets a snapshot of the database together with the position and the list that belong to it. The state machine applies no command while it opens this snapshot.
 
 ## Reads
 

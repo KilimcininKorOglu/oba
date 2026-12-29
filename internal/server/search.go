@@ -30,11 +30,12 @@ type searchControls struct {
 	persistent *PersistentSearchControl
 	page       *PagedResultsControl
 	sort       *ldap.Sort
+	sync       *SyncControl
 }
 
 // readSearchControls reads the controls of a request. It returns a refusal for a
 // control with a wrong value and for critical ones that do not work together.
-func (c *Connection) readSearchControls(controls []ldap.Control) (found searchControls, refusal *SearchResult) {
+func (c *Connection) readSearchControls(req *ldap.SearchRequest, controls []ldap.Control) (found searchControls, refusal *SearchResult) {
 	var err error
 	if found.persistent, err = FindPersistentSearchControl(controls); err != nil {
 		return found, refuseSearch(ldap.ResultProtocolError, "invalid persistent search control")
@@ -45,7 +46,13 @@ func (c *Connection) readSearchControls(controls []ldap.Control) (found searchCo
 	if found.sort, err = FindSortControl(controls); err != nil {
 		return found, refuseSearch(ldap.ResultProtocolError, "invalid sort control")
 	}
-	if found.persistent != nil {
+	if found.sync, err = FindSyncControl(controls); err != nil {
+		return found, refuseSearch(ldap.ResultProtocolError, "invalid sync request control")
+	}
+	if found.sync != nil {
+		refusal = c.checkSync(&found, req)
+	}
+	if found.sync == nil && found.persistent != nil {
 		refusal = c.checkPersistent(&found)
 	}
 	return found, refusal
@@ -87,10 +94,13 @@ func (c *Connection) handleSearch(msg *request) *ldap.LDAPMessage {
 		"time_limit", req.TimeLimit,
 		"message_id", msg.MessageID)
 
-	controls, result := c.readSearchControls(msg.Controls)
+	controls, result := c.readSearchControls(req, msg.Controls)
 	req.Sort = controls.sort
 	switch {
 	case result != nil:
+	case controls.sync != nil:
+		c.startSync(msg, req, controls.sync)
+		return nil // The same as for a persistent search
 	case controls.persistent != nil:
 		c.startPersistentSearch(msg, req, controls.persistent)
 		return nil // The search sends its own responses.

@@ -18,7 +18,7 @@ Current Version: 1.1.0
 - REST API management for ACL and config
 - Password policy enforcement
 - Encryption at rest (AES-256-GCM)
-- Change streams via LDAP Persistent Search
+- Change streams via LDAP Persistent Search and Content Synchronization (RFC 4533)
 - Write-Ahead Logging (WAL) for crash recovery
 - MVCC for concurrent access
 - Backup and restore with automatic timestamps

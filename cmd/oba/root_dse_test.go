@@ -27,11 +27,11 @@ func TestAnonymousReadsRootDSE(t *testing.T) {
 		"subschemaSubentry":    {"cn=subschema"},
 		// RFC 2696, 2: paged results. RFC 2891, 1.1: sorting. RFC 4528, 4:
 		// assertion. RFC 4527, 5: pre-read and post-read. RFC 3296, 3: ManageDsaIT.
-		// RFC 5805, 3.1: transactions. RFC 4370, 3: proxied authorization. The last one
-		// is the persistent search.
+		// RFC 5805, 3.1: transactions. RFC 4370, 3: proxied authorization.
+		// RFC 4533, 2.2: synchronization. The last one is the persistent search.
 		"supportedControl": {
 			"1.2.840.113556.1.4.319", "1.2.840.113556.1.4.473", "1.3.6.1.1.12", "1.3.6.1.1.13.1", "1.3.6.1.1.13.2",
-			"1.3.6.1.1.21.2", "2.16.840.1.113730.3.4.18", "2.16.840.1.113730.3.4.2", server.PersistentSearchOID,
+			"1.3.6.1.1.21.2", syncRequest, "2.16.840.1.113730.3.4.18", "2.16.840.1.113730.3.4.2", server.PersistentSearchOID,
 		},
 		// RFC 4525, 3: increment. RFC 3673, 2: "+". RFC 4529, 3: attributes of a
 		// class. RFC 4526, 2: true and false filters. RFC 3866, 4: language tags and

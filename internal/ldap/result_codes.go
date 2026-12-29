@@ -230,6 +230,10 @@ const (
 	// ResultAuthorizationDenied indicates that the client may not work in the name
 	// of the user (RFC 4370, 3).
 	ResultAuthorizationDenied ResultCode = 123
+
+	// ResultSyncRefreshRequired indicates that a client must synchronize its copy
+	// again (RFC 4533, 2.6).
+	ResultSyncRefreshRequired ResultCode = 4096
 )
 
 var resultCodeNames = map[ResultCode]string{
@@ -278,6 +282,7 @@ var resultCodeNames = map[ResultCode]string{
 	ResultCannotCancel:                 "cannotCancel",
 	ResultAssertionFailed:              "assertionFailed",
 	ResultAuthorizationDenied:          "authorizationDenied",
+	ResultSyncRefreshRequired:          "e-syncRefreshRequired",
 }
 
 // String returns the string representation of the result code.

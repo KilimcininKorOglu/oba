@@ -135,6 +135,7 @@ func (s *LDAPServer) followValues() {
 			if err := errors.Join(s.configManager.Refresh(), s.aclManager.Refresh()); err != nil {
 				s.logger.WithSource("system").Error("changed settings not applied", "error", err)
 			}
+			s.feed.Wake() // Other rules can show other entries.
 		}
 	}
 }

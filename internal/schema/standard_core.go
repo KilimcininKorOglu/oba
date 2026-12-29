@@ -49,10 +49,11 @@ var coreAttributeTypes = []string{
 	`( 1.3.6.1.1.20 NAME 'entryDN' DESC 'DN of the entry' EQUALITY distinguishedNameMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 SINGLE-VALUE NO-USER-MODIFICATION USAGE directoryOperation )`,
 }
 
-// ownAttributeTypes are the attributes that close an account. An administrator
-// sets them, so they have no NO-USER-MODIFICATION.
+// ownAttributeTypes are the attributes of this server. An administrator sets those
+// that close an account, so they have no NO-USER-MODIFICATION.
 var ownAttributeTypes = []string{
-	// The OID is a UUID under 2.25 (ITU-T X.667), which needs no registration.
+	// The OIDs are below a UUID under 2.25 (ITU-T X.667), which needs no registration.
+	`( 2.25.265702854647189507341064759532703157306.1.2 NAME 'obaChangeIndex' DESC 'Place of the last change of the entry in the order of all changes' EQUALITY integerMatch ORDERING integerOrderingMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.27 SINGLE-VALUE NO-USER-MODIFICATION USAGE directoryOperation )`,
 	`( 2.25.265702854647189507341064759532703157306.1.1 NAME 'obaDisabled' DESC 'TRUE closes the account' EQUALITY booleanMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.7 SINGLE-VALUE USAGE directoryOperation )`,
 
 	// draft-behera-ldap-password-policy

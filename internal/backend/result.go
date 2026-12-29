@@ -56,6 +56,9 @@ var ldapResults = []struct {
 	{ErrAccountLocked, ldap.ResultUnwillingToPerform, "the account is locked"},
 	{ErrBelowItself, ldap.ResultUnwillingToPerform, ""},
 	{ErrReadOnlyEntry, ldap.ResultUnwillingToPerform, ""},
+	{ErrNoSyncBase, ldap.ResultUnwillingToPerform, "the entry has no entryUUID"},
+	{ErrRefreshRequired, ldap.ResultSyncRefreshRequired, "the server cannot tell what changed"},
+	{ErrBehind, ldap.ResultBusy, "the server does not have the latest changes yet"},
 	{replica.ErrUnknown, ldap.ResultUnavailable, "the result is not known, the change can still take effect"},
 	{replica.ErrUnavailable, ldap.ResultUnavailable, "no server takes changes now, nothing was changed"},
 }

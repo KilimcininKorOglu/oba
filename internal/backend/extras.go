@@ -124,6 +124,8 @@ func (s *Session) copyOf(stored *storage.Entry, attributes []string) *Entry {
 	if shown == nil {
 		return NewEntry(stored.DN) // The user knows the name from the request.
 	}
+	// The leader makes the copy before the change has its place in the log.
+	delete(shown.Attributes, replica.ChangeIndexAttribute)
 	return s.backend.Select(attributes...).keep(shown)
 }
 

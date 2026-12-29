@@ -33,6 +33,8 @@ type AccessPolicy interface {
 	// AccessTo returns the access of a user to an entry, with the names in the
 	// rules read by the schema. An empty user is an anonymous one.
 	AccessTo(types *schema.Schema, user, target schema.Key) acl.Access
+	// Text returns the present rules. Equal rules have the same text.
+	Text() string
 }
 
 // SetAccessPolicy sets the access policy. Call it before the server answers

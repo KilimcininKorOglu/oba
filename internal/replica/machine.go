@@ -22,6 +22,8 @@ const (
 	setPrefix     = "set/"
 	loginPrefix   = "login/"
 	requestPrefix = "request/"
+	historyName   = "history"
+	changePrefix  = "change/"
 )
 
 // SchemaName is the name of the value from which the database builds its schema.
@@ -50,20 +52,34 @@ type Machine struct {
 	listener Listener
 	results  *results
 
-	// The lock keeps Try apart from everything that changes the database.
+	keptChanges int
+
+	// The lock keeps Try and the start of ReadHistory apart from everything that
+	// changes the database.
 	mu      sync.Mutex
 	damaged error // Why the database can differ from the others, or nil
+	history History
 }
 
 var _ consensus.StateMachine = (*Machine)(nil)
 
 // NewMachine returns the machine of a database. Nothing else may write to it.
 func NewMachine(db *engine.ObaDB, listener Listener) (*Machine, error) {
-	m := &Machine{db: db, listener: listener, results: newResults(keptResults)}
-	if err := m.results.load(db); err != nil {
+	m := &Machine{db: db, listener: listener, results: newResults(keptResults), keptChanges: keptChanges}
+	if err := m.load(); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// load reads what the machine keeps in the memory.
+func (m *Machine) load() error {
+	history, err := loadHistory(m.db)
+	if err := errors.Join(err, m.results.load(m.db)); err != nil {
+		return err
+	}
+	m.history = history
+	return nil
 }
 
 // Value returns what Set stored under a name.
@@ -154,11 +170,16 @@ func (m *Machine) applyEntry(entry consensus.Applied) (any, error) {
 }
 
 func (m *Machine) applyCommand(entry consensus.Applied, command Command) (Refusal, error) {
-	c := &change{db: m.db}
+	c := &change{db: m.db, index: entry.Index}
 	answer := keptResult{index: entry.Index, id: command.ID, result: Accepted}
+	history := m.history
 	err := m.commit(entry, func(tx any) error {
 		c.tx = tx
 		if err := command.Operation.apply(c); err != nil {
+			return err
+		}
+		var err error
+		if history, err = m.storeHistory(c, command.ID); err != nil {
 			return err
 		}
 		answer.reply = c.reply
@@ -177,6 +198,8 @@ func (m *Machine) applyCommand(entry consensus.Applied, command Command) (Refusa
 	}
 	m.results.keep(answer)
 	if answer.result == Accepted {
+		history.Position = entry.Index
+		m.history = history
 		m.listener.Changed(c.done)
 	}
 	return answer.result, nil
@@ -195,7 +218,11 @@ func (m *Machine) commit(entry consensus.Applied, fn func(tx any) error) error {
 		}
 		return err
 	}
-	return m.db.CommitLazy(tx)
+	if err := m.db.CommitLazy(tx); err != nil {
+		return err
+	}
+	m.history.Position = entry.Index
+	return nil
 }
 
 func (m *Machine) storeState(tx any, entry consensus.Applied) error {
@@ -279,7 +306,7 @@ func (i *incoming) Install() error {
 	if err := i.machine.db.Replace(i.Image); err != nil {
 		return err
 	}
-	if err := i.machine.results.load(i.machine.db); err != nil {
+	if err := i.machine.load(); err != nil {
 		return err
 	}
 	i.machine.listener.Replaced()

@@ -4,10 +4,11 @@ This document describes the real-time change notification features of Oba LDAP S
 
 ## Overview
 
-Change Streams allow you to monitor entry changes (add, update, delete) in the LDAP directory in real-time. This feature can be used in two ways:
+Change Streams allow you to monitor entry changes (add, update, delete) in the LDAP directory in real-time. This feature can be used in three ways:
 
 1. **LDAP Persistent Search** - For standard LDAP clients (RFC draft-ietf-ldapext-psearch)
-2. **Go Internal API** - For applications using Oba as a library
+2. **LDAP Content Synchronization** - For programs that keep a copy of the directory (RFC 4533)
+3. **Go Internal API** - For applications using Oba as a library
 
 ## LDAP Persistent Search
 
@@ -162,6 +163,38 @@ When returnECs=1, a control is sent with each SearchResultEntry:
 | changeType   | 1=add, 2=delete, 4=modify, 8=modDN |
 | previousDN   | Previous DN (only for modDN)       |
 | changeNumber | Change sequence number             |
+
+## LDAP Content Synchronization
+
+A program that keeps a copy of a part of the directory, such as a mail server, asks only for what changed since its last request. The control has the OID 1.3.6.1.4.1.4203.1.9.1.1 and two modes:
+
+- `refreshOnly`: the server sends the changes and ends the search. The program asks again later.
+- `refreshAndPersist`: the search stays open, and the server sends each change at once.
+
+```bash
+# First request: all entries below ou=users and a cookie
+ldapsearch -H ldap://localhost:1389 \
+  -x -D "cn=admin,dc=example,dc=com" -w admin \
+  -b "ou=users,dc=example,dc=com" \
+  -E '!sync=ro' \
+  "(objectClass=*)"
+
+# The search stays open and shows each change
+ldapsearch -H ldap://localhost:1389 \
+  -x -D "cn=admin,dc=example,dc=com" -w admin \
+  -b "ou=users,dc=example,dc=com" \
+  -E '!sync=rp' \
+  "(objectClass=*)"
+```
+
+Rules for the program:
+
+- Store the cookie of each answer together with the copy, and send it with the next request. The cookie is good on every server of a cluster.
+- Use the `entryUUID` as the key of the copy, because the DN of an entry can change.
+- The result code 4096 (`e-syncRefreshRequired`) means that the cookie is not valid any more, for example after a change of the access rules, the schema or the search, or after a restore. Start again without a cookie, or set `reloadHint` in the request to get the whole content at once.
+- Give the account of the program the rights `read` and `search` on the content. It gets only what a normal search of that account shows, and never a password.
+
+The server keeps the last 10,000 changes. A program that was away for longer gets the entries that changed and the `entryUUID` of all others, and removes from its copy what the server did not name.
 
 ## Go Internal API
 

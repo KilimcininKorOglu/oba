@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/KilimcininKorOglu/oba/internal/consensus"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -78,8 +80,16 @@ func leaveLog(db *engine.ObaDB, members consensus.Members) (consensus.Position, 
 	if err != nil {
 		return position, err
 	}
-	for name := range requests {
-		names = append(names, name)
+	changes, err := db.Values(changePrefix)
+	if err != nil {
+		return position, err
+	}
+	for _, stored := range []map[string][]byte{requests, changes} {
+		names = slices.AppendSeq(names, maps.Keys(stored))
+	}
+	origin, err := newRequestID() // Positions from before the restore mean nothing now.
+	if err != nil {
+		return position, err
 	}
 	data, err := json.Marshal(members)
 	if err != nil {
@@ -94,6 +104,8 @@ func leaveLog(db *engine.ObaDB, members consensus.Members) (consensus.Position, 
 				return err
 			}
 		}
-		return errors.Join(db.SetValue(tx, positionName, w.Data()), db.SetValue(tx, membersName, data))
+		restored := History{Origin: origin, start: position.Index}
+		return errors.Join(db.SetValue(tx, positionName, w.Data()), db.SetValue(tx, membersName, data),
+			storeHistory(db, tx, restored, nil, changedBy{}))
 	})
 }

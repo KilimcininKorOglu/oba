@@ -425,6 +425,10 @@ func (b *ObaBackend) WatchWithResume(filter stream.WatchFilter, resumeToken uint
 	return b.changeStream.SubscribeWithResume(filter, resumeToken)
 }
 
+// Changed returns a channel that closes at the next change of an entry, of the access
+// rules or of the schema.
+func (b *ObaBackend) Changed() <-chan struct{} { return b.changeStream.Next() }
+
 // Unwatch removes a subscription by ID.
 func (b *ObaBackend) Unwatch(id stream.SubscriberID) {
 	b.changeStream.Unsubscribe(id)

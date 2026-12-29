@@ -334,6 +334,9 @@ func (m *Manager) AccessTo(types *schema.Schema, user, target schema.Key) Access
 	return m.GetEvaluator().AccessTo(types, user, target)
 }
 
+// Text returns the present rules in the form of the ACL file.
+func (m *Manager) Text() string { return configToYAML(m.GetConfig()) }
+
 // Stats returns reload statistics.
 func (m *Manager) Stats() ManagerStats {
 	m.mu.RLock()

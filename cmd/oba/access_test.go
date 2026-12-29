@@ -152,7 +152,7 @@ func TestSearchAttributeList(t *testing.T) {
 	srv := newDirectoryServer(t, exampleRules())
 	root := connectAs(t, srv, rootDN, rootPW)
 	user := []string{"cn", "mail", "objectClass", "sn", "uid"}
-	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "structuralObjectClass", "subschemaSubentry"}
+	operational := []string{"createTimestamp", "creatorsName", "entryDN", "entryUUID", "modifiersName", "modifyTimestamp", "obaChangeIndex", "structuralObjectClass", "subschemaSubentry"}
 	all := append(slices.Clone(user), operational...)
 	slices.Sort(all)
 

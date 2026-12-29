@@ -2,6 +2,7 @@ package replica
 
 import (
 	"errors"
+	"strconv"
 
 	"github.com/KilimcininKorOglu/oba/internal/schema"
 	"github.com/KilimcininKorOglu/oba/internal/storage"
@@ -17,6 +18,10 @@ type change struct {
 	done  Changes
 	size  int    // Of all entries that it stored
 	reply []byte // See Answered.
+
+	index   uint64         // The place of the command in the log
+	changed []ChangedEntry // For the history
+	restart bool           // The history before the command is of no use any more.
 }
 
 // name reads the DN of an entry in a command.
@@ -80,9 +85,10 @@ func (c *change) below(name schema.DN, top bool) (schema.DN, error) {
 	return name.Lowest(1).Below(above), err
 }
 
-// put stores an entry. The limit counts the data before the encryption, because
-// each server can encrypt with its own key.
-func (c *change) put(event stream.ChangeEvent) error {
+// put stores an entry that had the key before. The limit counts the data before the
+// encryption, because each server can encrypt with its own key.
+func (c *change) put(event stream.ChangeEvent, before schema.Key) error {
+	event.Entry.Attributes[ChangeIndexAttribute] = [][]byte{strconv.AppendUint(nil, c.index, 10)}
 	size, err := engine.EntrySize(event.Entry)
 	if err != nil {
 		return err
@@ -95,6 +101,7 @@ func (c *change) put(event stream.ChangeEvent) error {
 	}
 	event.DN, event.Key = event.Entry.DN, event.Entry.Key
 	c.done.Entries = append(c.done.Entries, event)
+	c.record(event.Entry, before, event.Key)
 	return nil
 }
 
@@ -124,7 +131,7 @@ func (o Add) apply(c *change) error {
 		return err
 	}
 	o.Entry.DN = name.String()
-	return c.put(stream.ChangeEvent{Operation: stream.OpInsert, Entry: o.Entry})
+	return c.put(stream.ChangeEvent{Operation: stream.OpInsert, Entry: o.Entry}, "")
 }
 
 func (o Modify) apply(c *change) error {
@@ -133,7 +140,15 @@ func (o Modify) apply(c *change) error {
 		return err
 	}
 	o.Entry.DN = stored.DN // Only a Move changes the spelling.
-	return c.put(stream.ChangeEvent{Operation: stream.OpUpdate, Entry: o.Entry})
+	if types := c.db.Schema(); types.IsReferral(stored.Attributes) != types.IsReferral(o.Entry.Attributes) {
+		// This hides or shows the entries below, which do not change themselves.
+		children, err := c.db.HasChildren(c.tx, stored.DN)
+		if err != nil {
+			return err
+		}
+		c.restart = c.restart || children
+	}
+	return c.put(stream.ChangeEvent{Operation: stream.OpUpdate, Entry: o.Entry}, stored.Key)
 }
 
 func (o Delete) apply(c *change) error {
@@ -149,6 +164,7 @@ func (o Delete) apply(c *change) error {
 		return HasChildren
 	}
 	c.done.Entries = append(c.done.Entries, stream.ChangeEvent{Operation: stream.OpDelete, DN: entry.DN, Key: entry.Key})
+	c.record(entry, entry.Key, "")
 	return errors.Join(c.db.Delete(c.tx, entry.DN), c.db.DeleteValue(c.tx, loginName(entry.Key)))
 }
 
@@ -166,7 +182,7 @@ func (o Move) apply(c *change) error {
 	}
 	o.Entry.DN = to.String()
 	if from.DN == o.Entry.DN {
-		return c.put(stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: o.Entry, OldDN: from.DN})
+		return c.put(stream.ChangeEvent{Operation: stream.OpModifyDN, Entry: o.Entry, OldDN: from.DN}, from.Key)
 	}
 	moved, err := c.movedTree(from, o.Entry, to)
 	if err != nil {
@@ -238,7 +254,7 @@ func (c *change) move(moved []movedEntry) error {
 		}
 	}
 	for _, entry := range moved {
-		if err := c.put(entry.event); err != nil {
+		if err := c.put(entry.event, entry.from); err != nil {
 			return err
 		}
 		if err := c.moveLogin(entry.from, entry.event.Entry.Key); err != nil {
