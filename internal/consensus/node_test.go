@@ -430,6 +430,28 @@ func TestMembersChangeWhileRunning(t *testing.T) {
 	testutil.Equal(t, "members", len(c.leader().Status().Members), 2)
 }
 
+// A leader notes regularly anew who answers. A request to remove it that comes
+// just then must be tried again, and only a sole member is refused for good.
+func TestLeaderLeavesWhileNobodyAnsweredYet(t *testing.T) {
+	for size, want := range map[uint64]error{3: ErrNotLeader, 1: ErrInvalidChange} {
+		leader := newCluster(t, size).leader()
+		result := make(chan error, 1)
+		posted := leader.post(func() {
+			for _, peer := range leader.core.peers {
+				peer.active = false
+			}
+			result <- leader.handOver()
+		})
+		testutil.Equal(t, "posted", posted, true)
+		if err := <-result; !errors.Is(err, want) {
+			t.Errorf("%d members: %v, want %v", size, err, want)
+		}
+		if leader.Status().Role != Leader {
+			t.Errorf("%d members: the leader left without a successor", size)
+		}
+	}
+}
+
 // After a failed change the data is unknown, so the node must not go on.
 func TestFailedMachineStopsNode(t *testing.T) {
 	c := newCluster(t, 1)

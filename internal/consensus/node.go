@@ -387,16 +387,26 @@ func (n *Node) RemoveMember(ctx context.Context, id uint64) error {
 	return err
 }
 
-// handOver starts a transfer to the member that has the most entries.
+// handOver starts a transfer to the member that has the most entries. No member
+// counts as active right after checkQuorum. The caller then tries again, as it
+// does after a transfer.
 func (n *Node) handOver() error {
 	var next, match uint64
+	voters := 0
 	for id, peer := range n.core.peers {
-		if n.core.log.current().members.isVoter(id) && peer.active && peer.match >= match {
+		if !n.core.log.current().members.isVoter(id) {
+			continue
+		}
+		voters++
+		if peer.active && peer.match >= match {
 			next, match = id, peer.match
 		}
 	}
-	if next == 0 {
+	switch {
+	case voters == 0:
 		return fmt.Errorf("%w: no other member can take over", ErrInvalidChange)
+	case next == 0:
+		return ErrNotLeader
 	}
 	if err := n.core.Transfer(next); err != nil {
 		return err
