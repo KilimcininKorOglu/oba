@@ -31,6 +31,7 @@ Oba is a zero-dependency LDAP server written in pure Go. It uses only the Go sta
 | macOS    | amd64         | Supported |
 | macOS    | arm64 (M1/M2) | Supported |
 | Windows  | amd64         | Supported |
+| Windows  | arm64         | Supported |
 
 ## Installation Methods
 
