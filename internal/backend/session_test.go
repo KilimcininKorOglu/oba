@@ -131,19 +131,22 @@ func TestRefusalHidesMissingEntries(t *testing.T) {
 func TestPasswordsAreNeverReturned(t *testing.T) {
 	b := newSecuredDirectory(t, acl.NewACL("*", "*", acl.All))
 	stored := storedPasswords(t, b, testAliceDN)[0]
-	testutil.NoError(t, b.Modify(testAliceDN, []Modification{
-		{Type: ModReplace, Attribute: "userPassword;x-old", Values: []string{"Other-3"}},
-	}))
+	for _, name := range otherPasswordNames {
+		testutil.NoError(t, b.Modify(testAliceDN, []Modification{
+			{Type: ModReplace, Attribute: name, Values: []string{"Other-3"}},
+		}))
+	}
 	for _, user := range []string{testRootDN, testAliceDN, ""} {
 		s := b.As(user)
 		for _, entry := range testutil.Must(s.Search(subtree("", nil)))(t) {
-			for name := range entry.Attributes {
-				if isPasswordAttribute(name) {
+			for _, name := range append([]string{"userPassword"}, otherPasswordNames...) {
+				if entry.HasAttribute(name) {
 					t.Errorf("%q reads %s of %s", user, name, entry.DN)
 				}
 			}
 		}
 		for _, f := range []*filter.Filter{
+			filter.NewPresentFilter("2.5.4.35"),
 			filter.NewPresentFilter("userPassword"),
 			filter.NewEqualityFilter("userPassword", []byte(stored)),
 			filter.NewEqualityFilter("USERPASSWORD", []byte(stored)),

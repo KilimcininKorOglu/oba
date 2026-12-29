@@ -120,10 +120,12 @@ func TestRenameChangesTheNamingValues(t *testing.T) {
 
 func TestRenameRefusesAPasswordAsName(t *testing.T) {
 	b := newDirectory(t)
-	checkUnchanged(t, b, func() {
-		err := b.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: "userPassword=secret"})
-		if !errors.Is(err, ErrPasswordRefused) {
-			t.Errorf("ModifyDN() = %v, want %v", err, ErrPasswordRefused)
-		}
-	})
+	for _, name := range []string{"userPassword", "2.5.4.35"} {
+		checkUnchanged(t, b, func() {
+			err := b.ModifyDN(&ModifyDNRequest{DN: testAliceDN, NewRDN: name + "=secret"})
+			if !errors.Is(err, ErrPasswordRefused) {
+				t.Errorf("ModifyDN() to %s = %v, want %v", name, err, ErrPasswordRefused)
+			}
+		})
+	}
 }

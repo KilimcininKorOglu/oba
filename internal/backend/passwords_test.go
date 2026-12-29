@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -63,14 +64,29 @@ func TestDeletePasswordByValue(t *testing.T) {
 	}
 }
 
-// An attribute with an option is a password too (RFC 4512, 2.5).
-func TestPasswordWithOptionIsHashed(t *testing.T) {
+// otherPasswordNames describe the type userPassword too: RFC 4512, 2.5 allows
+// options and the OID, which RFC 4519, 2.41 sets.
+var otherPasswordNames = []string{"userPassword;x-old", "2.5.4.35", "2.5.4.35;x-old"}
+
+func TestPasswordUnderOtherNamesIsHashed(t *testing.T) {
 	b := newDirectory(t)
-	testutil.NoError(t, b.Modify(testAliceDN, []Modification{
-		{Type: ModReplace, Attribute: "userPassword;x-old", Values: []string{"Other-3"}},
-	}))
-	entry := testutil.Must(b.getEntry(testAliceDN))(t)
-	checkHashed(t, entry.GetAttribute("userPassword;x-old"), 1)
+	for i, name := range otherPasswordNames {
+		for _, kind := range []ModificationType{ModAdd, ModReplace} {
+			testutil.NoError(t, b.Modify(testAliceDN, []Modification{
+				{Type: kind, Attribute: name, Values: []string{"Other-3"}},
+			}))
+			checkHashed(t, testutil.Must(b.getEntry(testAliceDN))(t).GetAttribute(name), 1)
+		}
+		user := newUser(fmt.Sprintf("uid=new%d,ou=users,dc=example,dc=com", i), fmt.Sprintf("new%d", i))
+		user.SetAttribute(name, "Other-3")
+		testutil.NoError(t, b.Add(user))
+		checkHashed(t, testutil.Must(b.getEntry(user.DN))(t).GetAttribute(name), 1)
+
+		testutil.NoError(t, b.Modify(testAliceDN, []Modification{
+			{Type: ModDelete, Attribute: name, Values: []string{"Other-3"}},
+		}))
+		testutil.Equal(t, name+" after the delete", testutil.Must(b.getEntry(testAliceDN))(t).HasAttribute(name), false)
+	}
 }
 
 func TestImportedHashIsKept(t *testing.T) {
