@@ -39,7 +39,7 @@ function DefaultPolicy({ policy, onChange }) {
             type="button"
             aria-pressed={policy === choice}
             onClick={() => onChange(choice)}
-            className={`h-11 rounded-lg px-5 font-semibold capitalize ${policy === choice ? 'bg-ink text-white' : 'hover:bg-section-tint'}`}
+            className={`h-11 rounded-lg px-5 font-semibold capitalize ${policy === choice ? 'bg-section-tint ring-2 ring-ink ring-inset' : 'text-muted hover:text-ink'}`}
           >
             {choice}
           </button>
