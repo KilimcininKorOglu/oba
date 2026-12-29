@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/KilimcininKorOglu/oba/internal/backend"
 	"github.com/KilimcininKorOglu/oba/internal/logging"
+	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
 
 // A success status with a cut off body would tell the client that it has the
@@ -26,6 +28,14 @@ func TestUnencodableResponseIsServerError(t *testing.T) {
 	if body.Code != http.StatusInternalServerError || body.Error == "" {
 		t.Errorf("body = %+v, want an error with code 500", body)
 	}
+}
+
+// RFC 9110, 15.5.9: 408 blames a client that sent its request too slowly, and some
+// clients then send it again by themselves. A slow search is no such case.
+func TestSlowSearchDoesNotBlameTheClient(t *testing.T) {
+	status, code, _ := mapBackendError(backend.ErrTimeLimitExceeded)
+	testutil.Equal(t, "status", status, http.StatusGatewayTimeout)
+	testutil.Equal(t, "error", code, "time_limit_exceeded")
 }
 
 // docs/REST_API.md describes the endpoint as a stream, so each line must leave

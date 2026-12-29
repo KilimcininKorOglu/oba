@@ -2388,7 +2388,7 @@ All errors are returned as JSON with consistent structure.
 | `not_allowed_on_non_leaf`      | 409         | Cannot delete entry with children                                    |
 | `entry_too_large`              | 413         | DN over 1024 bytes or entry over 64 MB                               |
 | `request_too_large`            | 413         | Body over 96 MB, or over 64 KB for a login                           |
-| `time_limit_exceeded`          | 408         | Search time limit exceeded                                           |
+| `time_limit_exceeded`          | 504         | Search time limit exceeded                                           |
 | `rate_limited`                 | 429         | Too many requests                                                    |
 | `internal_error`               | 500         | Internal server error                                                |
 | `unavailable`                  | 503         | No majority, nothing was changed                                     |
@@ -2401,7 +2401,7 @@ All errors are returned as JSON with consistent structure.
 | 0 (Success)                       | 200         | Operation successful  |
 | 1 (Operations Error)              | 500         | Internal server error |
 | 2 (Protocol Error)                | 400         | Bad request           |
-| 3 (Time Limit Exceeded)           | 408         | Request timeout       |
+| 3 (Time Limit Exceeded)           | 504         | Gateway timeout       |
 | 4 (Size Limit Exceeded)           | 413         | Payload too large     |
 | 7 (Auth Method Not Supported)     | 501         | Not implemented       |
 | 8 (Stronger Auth Required)        | 401         | Unauthorized          |
