@@ -147,8 +147,9 @@ func TestRootDSEProvider_GetRootDSE_WithExtendedDispatcher(t *testing.T) {
 	dse := provider.GetRootDSE()
 
 	// Check that extensions are populated
-	if len(dse.SupportedExtension) != 1 {
-		t.Errorf("SupportedExtension length = %d, want 1", len(dse.SupportedExtension))
+	// Cancel (RFC 3909) needs no handler.
+	if len(dse.SupportedExtension) != 2 {
+		t.Errorf("SupportedExtension length = %d, want 2", len(dse.SupportedExtension))
 	}
 
 	found := slices.Contains(dse.SupportedExtension, WhoAmIOID)
@@ -172,6 +173,7 @@ func TestRootDSEProvider_GetSearchEntry(t *testing.T) {
 		{Type: "objectClass", Values: text("top")},
 		{Type: "namingContexts", Values: text("dc=example,dc=com")},
 		{Type: "supportedLDAPVersion", Values: text("3")},
+		{Type: "supportedExtension", Values: text("1.3.6.1.1.8")}, // Cancel needs no handler.
 		{Type: "vendorName", Values: text("Oba")},
 		{Type: "vendorVersion", Values: text("1.0.0")},
 	}}
@@ -496,20 +498,6 @@ func TestRootDSEProvider_GetSearchEntry_NoNamingContexts(t *testing.T) {
 	for _, attr := range entry.Attributes {
 		if attr.Type == "namingContexts" {
 			t.Error("namingContexts should not be present when empty")
-		}
-	}
-}
-
-// TestRootDSEProvider_GetSearchEntry_NoExtensions tests entry without extensions.
-func TestRootDSEProvider_GetSearchEntry_NoExtensions(t *testing.T) {
-	config := NewRootDSEConfig()
-	provider := NewRootDSEProvider(config)
-	entry := provider.GetSearchEntry()
-
-	// Check that supportedExtension is not present when empty
-	for _, attr := range entry.Attributes {
-		if attr.Type == "supportedExtension" {
-			t.Error("supportedExtension should not be present when empty")
 		}
 	}
 }

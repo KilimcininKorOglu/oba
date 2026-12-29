@@ -151,6 +151,10 @@ ldapcompare -x -H ldap://localhost:389 \
 
 ### Extended Operations
 
+#### Cancel (RFC 3909)
+
+A client can stop its own search or a request that still waits. The canceled operation ends with the result `canceled` (118). A change that already runs is completed, and the cancel request gets `tooLate` (120). `ldapsearch` sends this request with `-E '!cancel'` when the user interrupts it.
+
 #### Password Modify (RFC 3062)
 
 Change a user's password using the Password Modify extended operation. The connection must use TLS, through LDAPS or StartTLS (`-ZZ`), so the server needs a certificate. See [TLS Configuration](security.md#tls-configuration). Without TLS the server answers `confidentialityRequired` and changes nothing.

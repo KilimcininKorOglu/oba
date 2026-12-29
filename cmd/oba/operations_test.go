@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/server"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
+	"github.com/KilimcininKorOglu/oba/internal/testutil/bertest"
 )
 
 // Tests of the operations of one connection. The rules are in docs/ldap-design.md,
@@ -130,6 +132,80 @@ func TestAbandonWithAnUnknownCriticalControl(t *testing.T) {
 	rest, next := c.receiveRest(search)
 	testutil.Equal(t, "messages of the search", len(rest), 5)
 	testutil.Equal(t, "next answer", next.MessageID, c.nextID)
+}
+
+// The result codes of RFC 3909, 2.3.
+const (
+	canceled        ldap.ResultCode = 118
+	noSuchOperation ldap.ResultCode = 119
+
+	cancelOID = "1.3.6.1.1.8"
+)
+
+func (c *ldapClient) sendCancel(id int) {
+	c.t.Helper()
+	e := bertest.NewEncoder(16)
+	pos := e.BeginSequence()
+	e.WriteInteger(int64(id))
+	e.EndSequence(pos)
+	c.sendExtended(cancelOID, e.Bytes())
+}
+
+// receiveCanceled reads the end of a canceled search and the answer to the cancel
+// request, which can come in any order.
+func (c *ldapClient) receiveCanceled(id int) {
+	c.t.Helper()
+	ends := map[int]*ldap.LDAPMessage{}
+	for entries := 0; len(ends) < 2; {
+		message := c.receive()
+		if message.Operation.Tag == ldap.ApplicationSearchResultEntry {
+			if entries++; entries > 1 {
+				c.t.Fatal("the search goes on after the cancel request")
+			}
+			continue
+		}
+		ends[message.MessageID] = message
+	}
+	if ends[id] == nil || ends[c.nextID] == nil {
+		c.t.Fatalf("answers to %v, want %d and %d", ends, id, c.nextID)
+	}
+	testutil.Equal(c.t, "operation", ends[id].Operation.Tag, ldap.ApplicationSearchResultDone)
+	testutil.Equal(c.t, "result of the search", resultCode(c.t, ends[id]), canceled)
+	testutil.Equal(c.t, "result of the cancel", parseExtended(c.t, ends[c.nextID]).code, ldap.ResultSuccess)
+}
+
+// RFC 3909, 3: the canceled operation fails with canceled, and the cancel request
+// succeeds.
+func TestCancelStopsASearch(t *testing.T) {
+	c := connectAs(t, newDirectoryServer(t, nil), rootDN, rootPW)
+	search := c.startSearch()
+	c.sendCancel(search)
+	c.receiveCanceled(search)
+	c.sendCancel(search)
+	testutil.Equal(t, "second cancel", c.receiveExtended().code, noSuchOperation)
+
+	c.send(ldap.ApplicationSearchRequest, searchOptions{equal: [2]string{"uid", "bob"}}.encode(), persistentSearch())
+	search = c.nextID
+	testutil.Equal(t, "persistent search", c.receiveChanges(1)[0].dn, bobDN)
+	c.sendCancel(search)
+	c.receiveCanceled(search)
+}
+
+func TestCancelWithoutAnOperation(t *testing.T) {
+	c := connect(t, newDirectoryServer(t, nil))
+	c.sendCancel(77)
+	testutil.Equal(t, "unknown ID", c.receiveExtended().code, noSuchOperation)
+	for name, value := range map[string][]byte{
+		"no value": nil, "empty": {}, "no sequence": {0x02, 0x01, 0x01}, "no ID": {0x30, 0x00},
+		"more than the ID": {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01}, "data behind": {0x30, 0x03, 0x02, 0x01, 0x01, 0x05, 0x00},
+	} {
+		testutil.Equal(t, name, c.extended(cancelOID, value).code, ldap.ResultProtocolError)
+	}
+	entries, code := c.search(searchOptions{rootDSE: true})
+	testutil.Equal(t, "root DSE", code, ldap.ResultSuccess)
+	if oids := entries[""].attributes["supportedExtension"]; !slices.Contains(oids, cancelOID) {
+		t.Errorf("supportedExtension = %v, want also %s", oids, cancelOID)
+	}
 }
 
 // A new login stops the running search. A request that came before it still has

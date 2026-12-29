@@ -137,9 +137,11 @@ func (p *RootDSEProvider) GetRootDSE() *RootDSE {
 	// Copy naming contexts
 	copy(dse.NamingContexts, p.config.NamingContexts)
 
-	// Get supported extensions from dispatcher
+	// Every connection handles Cancel itself, the others come from the dispatcher.
+	dse.SupportedExtension = []string{CancelOID}
 	if p.config.ExtendedDispatcher != nil {
-		dse.SupportedExtension = p.config.ExtendedDispatcher.SupportedOIDs()
+		dse.SupportedExtension = append(dse.SupportedExtension, p.config.ExtendedDispatcher.SupportedOIDs()...)
+		sort.Strings(dse.SupportedExtension)
 	}
 
 	// Copy supported controls

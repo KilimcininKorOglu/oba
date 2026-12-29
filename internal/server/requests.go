@@ -33,6 +33,7 @@ type request struct {
 	busy     bool // Another operation was not finished at the arrival.
 	running  bool
 	stopped  bool
+	canceled bool // It was stopped by a cancel request, so it owes a response.
 	finished bool
 }
 
@@ -225,6 +226,11 @@ func (c *Connection) accept(msg *ldap.LDAPMessage) bool {
 	case ldap.ApplicationBindRequest:
 		// RFC 4511, 4.2.1: no operation is left when the bind runs.
 		c.requests.stopSearches()
+	case ldap.ApplicationExtendedRequest:
+		if extended, err := ParseExtendedRequest(msg.Operation.Data); err == nil && extended.OID == CancelOID {
+			c.cancel(req, extended.Value)
+			return true
+		}
 	}
 	if !c.requests.add(req) {
 		return false
@@ -271,6 +277,7 @@ func (c *Connection) work() {
 
 func (c *Connection) process(req *request) {
 	if c.requests.isStopped(req) {
+		c.logEnd(c.reply(req, nil))
 		return
 	}
 	if req.OperationType() == ldap.ApplicationBindRequest {
@@ -286,7 +293,11 @@ func (c *Connection) process(req *request) {
 	if req.detached {
 		return
 	}
-	err := c.complete(req, response)
+	c.logEnd(c.complete(req, response))
+}
+
+// logEnd logs an error of the last response, unless nobody waits for it.
+func (c *Connection) logEnd(err error) {
 	if err != nil && !errors.Is(err, errStopped) && !errors.Is(err, ErrConnectionClosed) {
 		c.Logger().Warn("connection ended", "error", err.Error(), "client", c.RemoteAddr().String())
 	}
@@ -309,11 +320,18 @@ func (c *Connection) send(req *request, msg *ldap.LDAPMessage) error {
 	return c.write(msg, func() bool { return c.requests.answer(req, false) })
 }
 
-// reply writes the last message of an operation, or none for nil.
+// reply writes the last message of an operation, or none for nil. A canceled
+// operation ends with the result canceled instead.
 func (c *Connection) reply(req *request, msg *ldap.LDAPMessage) error {
-	if msg == nil {
-		c.requests.answer(req, true)
-		return nil
+	allowed := func() bool { return c.requests.answer(req, true) }
+	var err error
+	if msg != nil {
+		err = c.write(msg, allowed)
+	} else if !allowed() {
+		err = errStopped
 	}
-	return c.write(msg, func() bool { return c.requests.answer(req, true) })
+	if errors.Is(err, errStopped) && c.requests.isCanceled(req) {
+		return c.write(c.canceledResponse(req), func() bool { return true })
+	}
+	return err
 }

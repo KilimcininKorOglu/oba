@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KilimcininKorOglu/oba/internal/ber"
 	"github.com/KilimcininKorOglu/oba/internal/ldap"
 	"github.com/KilimcininKorOglu/oba/internal/testutil"
 )
@@ -68,6 +69,22 @@ func abandonMessage(t *testing.T, messageID, target int) []byte {
 	return testutil.Must(message.Encode())(t)
 }
 
+func cancelMessage(t *testing.T, messageID, target int) []byte {
+	t.Helper()
+	value := []byte{0x30, 0x03, 0x02, 0x01, byte(target)}
+	data := append([]byte{0x80, 0x0b}, "1.3.6.1.1.8"...)
+	data = append(append(data, 0x81, byte(len(value))), value...)
+	message := &ldap.LDAPMessage{MessageID: messageID, Operation: &ldap.RawOperation{Tag: ldap.ApplicationExtendedRequest, Data: data}}
+	return testutil.Must(message.Encode())(t)
+}
+
+// messageResult returns the result code of the response to a message.
+func messageResult(t *testing.T, message *ldap.LDAPMessage, messageID int) ldap.ResultCode {
+	t.Helper()
+	testutil.Equal(t, "message ID", message.MessageID, messageID)
+	return ldap.ResultCode(testutil.Must(ber.NewBERDecoder(message.Operation.Data).ReadEnumerated())(t))
+}
+
 func wait[T any](t *testing.T, what string, c <-chan T) T {
 	t.Helper()
 	select {
@@ -105,6 +122,29 @@ func TestRunningSearchStops(t *testing.T) {
 	}
 }
 
+// RFC 3909, 3: a request that waits can be canceled, but not a bind and not the
+// cancel request itself.
+func TestCancelOfAWaitingRequest(t *testing.T) {
+	const canceled, cannotCancel ldap.ResultCode = 118, 121
+	s := startSlowServer(t)
+	s.send(t, createAddRequestMessage(1, "cn=first,dc=example,dc=com"))
+	wait(t, "the first add runs", s.started)
+	s.send(t, createAddRequestMessage(2, "cn=second,dc=example,dc=com"))
+	s.send(t, createBindRequestMessage(3, 3, "", ""))
+	for _, tt := range []struct {
+		target int
+		want   ldap.ResultCode
+	}{{2, ldap.ResultSuccess}, {3, cannotCancel}, {4, cannotCancel}} {
+		s.send(t, cancelMessage(t, 4, tt.target))
+		testutil.Equal(t, "result of the cancel", messageResult(t, s.receive(t), 4), tt.want)
+	}
+	close(s.release)
+	testutil.Equal(t, "first add", messageResult(t, s.receive(t), 1), ldap.ResultSuccess)
+	testutil.Equal(t, "second add", messageResult(t, s.receive(t), 2), canceled)
+	testutil.Equal(t, "bind", messageResult(t, s.receive(t), 3), ldap.ResultSuccess)
+	testutil.Equal(t, "adds that started later", len(s.started), 0)
+}
+
 // A change that runs is completed, whatever the client does.
 func TestRunningChangeIsCompleted(t *testing.T) {
 	t.Run("abandon", func(t *testing.T) {
@@ -117,6 +157,17 @@ func TestRunningChangeIsCompleted(t *testing.T) {
 		answer := s.receive(t)
 		testutil.Equal(t, "message ID", answer.MessageID, 1)
 		testutil.Equal(t, "operation", answer.Operation.Tag, ldap.ApplicationAddResponse)
+	})
+	// RFC 3909, 3: tooLate has no effect on the operation.
+	t.Run("cancel", func(t *testing.T) {
+		s := startSlowServer(t)
+		s.send(t, createAddRequestMessage(1, "cn=test,dc=example,dc=com"))
+		wait(t, "the add runs", s.started)
+		s.send(t, cancelMessage(t, 2, 1))
+		testutil.Equal(t, "result of the cancel", messageResult(t, s.receive(t), 2), ldap.ResultCode(120))
+		close(s.release)
+		wait(t, "the add ends", s.added)
+		testutil.Equal(t, "result of the add", messageResult(t, s.receive(t), 1), ldap.ResultSuccess)
 	})
 	t.Run("unbind", func(t *testing.T) {
 		s := startSlowServer(t)

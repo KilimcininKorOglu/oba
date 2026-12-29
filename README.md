@@ -116,6 +116,7 @@ See `acl.example.yaml` for ACL configuration format.
 | ModifyDN  | Rename or move entries    |
 | Compare   | Compare attribute values  |
 | Abandon   | Cancel pending operations |
+| Cancel    | Cancel with a response    |
 
 ## Web Admin Panel
 

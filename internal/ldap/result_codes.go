@@ -209,6 +209,19 @@ const (
 
 	// ResultOther indicates an error not covered by other result codes.
 	ResultOther ResultCode = 80
+
+	// ResultCanceled is the result of an operation that the client canceled
+	// (RFC 3909, 2.3).
+	ResultCanceled ResultCode = 118
+
+	// ResultNoSuchOperation indicates that the operation to cancel is not known.
+	ResultNoSuchOperation ResultCode = 119
+
+	// ResultTooLate indicates that the operation can no longer be canceled.
+	ResultTooLate ResultCode = 120
+
+	// ResultCannotCancel indicates that the operation does not support cancel.
+	ResultCannotCancel ResultCode = 121
 )
 
 var resultCodeNames = map[ResultCode]string{
@@ -251,6 +264,10 @@ var resultCodeNames = map[ResultCode]string{
 	ResultObjectClassModsProhibited:    "objectClassModsProhibited",
 	ResultAffectsMultipleDSAs:          "affectsMultipleDSAs",
 	ResultOther:                        "other",
+	ResultCanceled:                     "canceled",
+	ResultNoSuchOperation:              "noSuchOperation",
+	ResultTooLate:                      "tooLate",
+	ResultCannotCancel:                 "cannotCancel",
 }
 
 // String returns the string representation of the result code.
